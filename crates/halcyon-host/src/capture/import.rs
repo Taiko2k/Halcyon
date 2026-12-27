@@ -8,7 +8,7 @@ use anyhow::Result;
 use ash::vk;
 
 use super::dmabuf::{ImportedImage, Importer, PixFmt};
-use super::stream::{self, Capture, Frame};
+use super::stream::{self, Capture, ExplicitSync, Frame};
 use crate::gfx::image::GpuImage;
 
 pub struct Cached {
@@ -36,6 +36,13 @@ pub struct InFlightCopy {
     pub temp_sem: Option<vk::Semaphore>,
 }
 
+/// What a stream has already complained about.
+#[derive(Default)]
+pub struct Warned {
+    explicit: bool,
+    implicit: bool,
+}
+
 pub type Cache = HashMap<u64, Cached>;
 
 pub fn drop_cached(importer: &Importer, c: Cached) {
@@ -50,6 +57,17 @@ pub fn drop_cached(importer: &Importer, c: Cached) {
 
 pub type Prepared = (Vec<vk::SemaphoreSubmitInfo<'static>>, Vec<vk::SemaphoreSubmitInfo<'static>>, Option<vk::Semaphore>);
 
+fn import_timelines(importer: &Importer, s: &ExplicitSync) -> Result<(vk::Semaphore, vk::Semaphore)> {
+    let acquire = importer.import_timeline(s.acquire_fd)?;
+    match importer.import_timeline(s.release_fd) {
+        Ok(release) => Ok((acquire, release)),
+        Err(e) => {
+            importer.destroy_semaphore(acquire);
+            Err(e)
+        }
+    }
+}
+
 /// Imports (once per buffer) and sets up sync for a frame. Returns None if the buffer went
 /// away meanwhile. All access to buffer memory happens under the `live` lock; the fds are ours.
 pub fn prepare_frame(
@@ -58,7 +76,7 @@ pub fn prepare_frame(
     cache: &mut HashMap<u64, Cached>,
     f: &Frame,
     stats: &mut ImportStats,
-    implicit_warned: &mut bool,
+    warned: &mut Warned,
 ) -> Result<Option<Prepared>> {
     let miss = !cache.contains_key(&f.serial);
     if capture.shared.live.lock().unwrap().get(&f.pwb) != Some(&f.serial) {
@@ -68,7 +86,16 @@ pub fn prepare_frame(
         let t = Instant::now();
         let img = importer.import_dmabuf(f.neg.fmt.vk(), f.neg.width, f.neg.height, f.neg.modifier, &f.planes)?;
         let (acquire, release) = match &f.sync {
-            Some(s) => (Some(importer.import_timeline(s.acquire_fd)?), Some(importer.import_timeline(s.release_fd)?)),
+            Some(s) => match import_timelines(importer, s) {
+                Ok((a, r)) => (Some(a), Some(r)),
+                // The release point is then signalled from the CPU, after the copy (Feeds::finish).
+                Err(e) => {
+                    if !std::mem::replace(&mut warned.explicit, true) {
+                        log::warn!("explicit sync unavailable ({e:#}); trying implicit sync");
+                    }
+                    (None, None)
+                }
+            },
             None => (None, None),
         };
         log::info!(
@@ -101,8 +128,8 @@ pub fn prepare_frame(
                         waits.push(vk::SemaphoreSubmitInfo::default().semaphore(sem).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS));
                         temp = Some(sem);
                     }
-                    Err(e) if !*implicit_warned => {
-                        *implicit_warned = true;
+                    Err(e) if !warned.implicit => {
+                        warned.implicit = true;
                         log::warn!("implicit sync unavailable ({e:#}); copying without waiting");
                     }
                     Err(_) => {}

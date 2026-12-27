@@ -8,3 +8,4 @@ pub mod feeds;
 pub mod import;
 pub mod mutter;
 pub mod stream;
+pub mod syncobj;

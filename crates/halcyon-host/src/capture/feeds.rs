@@ -28,7 +28,7 @@ pub struct Feed {
     copy: Option<StreamCopy>,
     /// The size of the stream's buffers: no picture is larger.
     room: (f32, f32),
-    implicit_warned: bool,
+    warned: import::Warned,
     /// The copy changes in this frame.
     fresh: bool,
     paused: bool,
@@ -66,8 +66,8 @@ pub struct Pending {
 
 impl Feed {
     fn start(node: u32, size: Option<(u32, u32)>, modifiers: &Arc<Modifiers>, importer: &Importer) -> Result<Self> {
-        let capture = Capture::start(node, size, modifiers.clone(), importer.opaque_fd_timeline_ok)?;
-        Ok(Self { capture, cache: Cache::new(), copy: None, room: (0.0, 0.0), implicit_warned: false, fresh: false, paused: false })
+        let capture = Capture::start(node, size, modifiers.clone(), importer.card.clone())?;
+        Ok(Self { capture, cache: Cache::new(), copy: None, room: (0.0, 0.0), warned: import::Warned::default(), fresh: false, paused: false })
     }
 
     /// Drops the imports of buffers that are gone; the error, if the stream failed.
@@ -90,13 +90,14 @@ impl Feed {
     fn take(&mut self, vkc: &VkContext, importer: &Importer, stats: &mut ImportStats) -> Result<Option<(InFlightCopy, Prepared)>> {
         self.fresh = false;
         let Some(frame) = self.capture.take_frame() else { return Ok(None) };
-        let prepared = match import::prepare_frame(importer, &self.capture, &mut self.cache, &frame, stats, &mut self.implicit_warned) {
+        let prepared = match import::prepare_frame(importer, &self.capture, &mut self.cache, &frame, stats, &mut self.warned) {
             Ok(Some(p)) => p,
             Ok(None) => {
                 self.capture.release(&frame);
                 return Ok(None);
             }
             Err(e) => {
+                frame.signal_release(importer.card.as_deref());
                 self.capture.release(&frame);
                 log::error!("[stream] frame: {e:#}");
                 return Ok(None);
@@ -219,6 +220,10 @@ impl Feeds {
     pub fn finish(&mut self, pending: Vec<Pending>) {
         for p in pending {
             if let Some(f) = self.feed(p.node) {
+                let frame = &p.copy.frame;
+                if f.cache.get(&frame.serial).is_some_and(|c| c.release.is_none()) {
+                    frame.signal_release(self.importer.card.as_deref());
+                }
                 f.capture.release(&p.copy.frame);
             }
             if let Some(sem) = p.copy.temp_sem {

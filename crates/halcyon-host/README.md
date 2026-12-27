@@ -6,6 +6,12 @@ dashboard windows (one quad per window, flat for 1-2, curved for 3+, popups in f
 full pointer input on windows and module panels. It also offers a local dev control interface.
 Headset checks: [TESTING.md](TESTING.md).
 
+## Sync with the desktop
+
+At start the host makes a DRM syncobj and checks that Vulkan sees it signalled (`capture/syncobj.rs`).
+If so, streams use explicit sync; if not (a driver that doesn't share syncobjs), implicit sync. The
+log says which. `HALCYON_NO_EXPLICIT_SYNC=1` turns explicit sync off, to test the other path.
+
 ## SteamVR (OpenVR overlay)
 
 Build from the repository root. With SteamVR already running under the same user, run

@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
@@ -233,6 +234,18 @@ pub struct Frame {
     _fds: Fds,
 }
 
+impl Frame {
+    /// Signals the release point from the CPU, if the submission doesn't. GNOME draws into a
+    /// buffer again only after that, promised or not. The GPU must be done with the buffer.
+    pub fn signal_release(&self, card: Option<&File>) {
+        if let (Some(s), Some(card)) = (&self.sync, card)
+            && let Err(e) = super::syncobj::signal(card, s.release_fd, s.release_point)
+        {
+            log::warn!("[stream] giving a buffer back: {e:#}");
+        }
+    }
+}
+
 /// Our own duplicates of a buffer's fds, one per `spa_data` (`None` for memory without one).
 /// PipeWire may close its fds shortly before it says that the buffer is gone.
 type Fds = Arc<Vec<Option<OwnedFd>>>;
@@ -291,13 +304,13 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// `size`: the virtual monitor's size, or `None` for a window (does not wait for the
+    /// `card`: the render node, to ask for explicit sync. `size`: the virtual monitor's size, or `None` for a window (does not wait for the
     /// connection then; failures arrive as [`Event::StreamError`]).
     pub fn start(
         node_id: u32,
         size: Option<(u32, u32)>,
         modifiers: Arc<Modifiers>,
-        explicit_sync_ok: bool,
+        card: Option<Arc<File>>,
     ) -> Result<Self> {
         let shared = Arc::new(Shared {
             live: Mutex::new(HashMap::new()),
@@ -313,7 +326,7 @@ impl Capture {
         let dashboard_cmd = cmd_tx.clone();
         let thread = std::thread::Builder::new().name("pipewire".into()).spawn(move || {
             DASHBOARD_STREAMS.lock().unwrap().insert(node_id, dashboard_cmd);
-            let result = run(node_id, size, modifiers, explicit_sync_ok, sh, ev_tx.clone(), cmd_rx, ready_tx);
+            let result = run(node_id, size, modifiers, card, sh, ev_tx.clone(), cmd_rx, ready_tx);
             DASHBOARD_STREAMS.lock().unwrap().remove(&node_id);
             if let Err(e) = result {
                 log::error!("pipewire thread: {e:#}");
@@ -370,7 +383,8 @@ struct LoopState {
     fds: HashMap<usize, Fds>,
     modifiers: Arc<Modifiers>,
     size: Option<(u32, u32)>,
-    explicit_sync_ok: bool,
+    /// The render node, if frames come with explicit sync.
+    card: Option<Arc<File>>,
     format: Option<Negotiated>,
     resize_job: u64,
     resized_frame_job: u64,
@@ -400,7 +414,7 @@ fn run(
     node_id: u32,
     size: Option<(u32, u32)>,
     modifiers: Arc<Modifiers>,
-    explicit_sync_ok: bool,
+    card: Option<Arc<File>>,
     shared: Arc<Shared>,
     events: mpsc::Sender<Event>,
     cmd_rx: pw::channel::Receiver<Cmd>,
@@ -420,7 +434,7 @@ fn run(
         fds: HashMap::new(),
         modifiers,
         size,
-        explicit_sync_ok,
+        card,
         format: None,
         resize_job: 0,
         resized_frame_job: 0,
@@ -563,7 +577,7 @@ fn on_param_changed(stream: &pw::stream::Stream, state: &std::rc::Rc<std::cell::
     st.layout_logged = false;
     let _ = st.events.send(Event::Format(neg));
     let size = (neg.width, neg.height);
-    let sync = st.explicit_sync_ok;
+    let sync = st.card.is_some();
     drop(st);
     let mut params = Vec::new();
     if sync {
@@ -658,6 +672,7 @@ fn on_process(stream: &pw::stream::Stream, state: &std::rc::Rc<std::cell::RefCel
                 let old = st.shared.mailbox.lock().unwrap().replace(frame);
                 if let Some(old) = old {
                     st.shared.superseded.fetch_add(1, Ordering::Relaxed);
+                    old.signal_release(st.card.as_deref());
                     unsafe { pw_sys::pw_stream_queue_buffer(raw, old.pwb as *mut pw_sys::pw_buffer) };
                 }
             }

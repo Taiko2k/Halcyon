@@ -10,6 +10,7 @@
 //! - VK_KHR_external_semaphore_fd: sync_file (implicit sync) / syncobj (explicit)
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use ash::{khr, vk};
@@ -85,7 +86,9 @@ pub struct Importer {
     ext_mem_fd: khr::external_memory_fd::Device,
     ext_sem_fd: khr::external_semaphore_fd::Device,
     pub sync_file_import_ok: bool,
-    pub opaque_fd_timeline_ok: bool,
+    /// The GPU's render node, to signal syncobjs with. Only if the driver takes the desktop's
+    /// syncobjs: streams then ask for explicit sync.
+    pub card: Option<Arc<std::fs::File>>,
 }
 
 impl Importer {
@@ -111,7 +114,7 @@ impl Importer {
         log::info!(
             "semaphore import: SYNC_FD binary={sync_file_import_ok}, OPAQUE_FD timeline={opaque_fd_timeline_ok}"
         );
-        Self {
+        let mut importer = Self {
             mem_props: vkc.memory_props,
             instance,
             pdev,
@@ -120,8 +123,19 @@ impl Importer {
             ext_mem_fd,
             ext_sem_fd,
             sync_file_import_ok,
-            opaque_fd_timeline_ok,
+            card: None,
+        };
+        if std::env::var_os("HALCYON_NO_EXPLICIT_SYNC").is_some_and(|v| !v.is_empty() && v != "0") {
+            log::info!("explicit sync with the desktop is off (HALCYON_NO_EXPLICIT_SYNC)");
+        } else if opaque_fd_timeline_ok {
+            let checked = super::syncobj::render_node(&vkc.instance, pdev)
+                .and_then(|card| super::syncobj::check(&importer, &card, &vkc.device).map(|()| card));
+            match checked {
+                Ok(card) => importer.card = Some(Arc::new(card)),
+                Err(e) => log::warn!("no explicit sync with the desktop, using implicit sync: {e:#}"),
+            }
         }
+        importer
     }
 
     /// DRM modifiers for `fmt` that we can import from a DMA-BUF and use as a
