@@ -1,4 +1,4 @@
-//! Fading slot outlines for placeholders and drop targets (FEATURES 2.23).
+//! Fading slot outlines for placeholders and drop targets.
 
 use std::collections::HashMap;
 

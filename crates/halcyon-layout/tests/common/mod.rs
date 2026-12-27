@@ -20,7 +20,7 @@ pub fn tile(id: &str, x: f32, w: f32, h: f32) -> ExtTile {
     }
 }
 
-/// Mimic the extension's tiling (DBUS.md "Tiling rules") for `n` default tiles at 1920x1080 logical, scale 2.
+/// Mimic the extension's tiling for `n` default tiles at 1920x1080 logical, scale 2.
 pub fn layout_n(n: usize) -> ExtLayout {
     let g = 16.0;
     let base_phys = if n <= 1 { 3840.0 } else { 2.0 * (3840.0f32 * 1.10 / 4.0).round() * n.min(3) as f32 };

@@ -1,4 +1,4 @@
-//! Gizmos and menu items of scaffolds: folders with a program each (CONCEPT/SCAFFOLDS.md), which
+//! Gizmos and menu items of scaffolds: folders with a program each, which
 //! `halcyon-scaffold` finds and runs. Here its events become what gizmos say. The files that a
 //! scaffold makes are temporary ones like Halcyon's own.
 //!

@@ -12,7 +12,7 @@ use halcyon_ui::render::{EnvId, GlassView, GpuCtx, RenderStats, Renderer};
 use super::device::VkContext;
 use super::icons::Icons;
 
-/// The glass lighting map's size (FEATURES 9.8: 256 x 128).
+/// The glass lighting map's size (256 x 128).
 const ENV_W: u32 = 256;
 const ENV_H: u32 = 128;
 

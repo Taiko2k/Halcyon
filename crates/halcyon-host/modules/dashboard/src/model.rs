@@ -7,7 +7,7 @@ use halcyon_layout::{Anchor, ExtLayout, Instance, LayoutSettings, PinState, Plac
 use halcyon_proto::windows::{WindowInstance, WindowLayout, WindowPanel};
 use halcyon_proto::{Placement, Pose};
 
-/// One `ListItems` entry (DBUS.md), plus `icon_ok` added by the host.
+/// One `ListItems` entry, plus `icon_ok` added by the host.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Item {
     pub id: String,
@@ -33,7 +33,7 @@ pub struct Item {
     pub icon_ok: bool,
 }
 
-/// FEATURES 3.4: what the item's indicator shows.
+/// What the item's indicator shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemState {
     /// No pill, no glow.
@@ -55,13 +55,13 @@ impl Item {
         }
     }
 
-    /// FEATURES 3.6: the app name, or "App — Window title" for windows.
+    /// The app name, or "App — Window title" for windows.
     pub fn tooltip(&self) -> String {
         let name = if self.name.is_empty() { self.app_id.trim_end_matches(".desktop") } else { &self.name };
         if self.kind == "window" && !self.title.is_empty() { format!("{name} \u{2014} {}", self.title) } else { name.to_string() }
     }
 
-    /// FEATURES 3.3: apps without an icon show the uppercase initial.
+    /// Apps without an icon show the uppercase initial.
     pub fn initial(&self) -> String {
         let src = if self.name.is_empty() { self.app_id.rsplit('.').nth(1).unwrap_or(&self.app_id) } else { &self.name };
         src.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
@@ -81,23 +81,23 @@ pub fn parse_layout(json: &str) -> Result<ExtLayout, String> {
     serde_json::from_str(json).map_err(|e| format!("LayoutChanged: {e}"))
 }
 
-/// What a click on the launcher does (PLAN 3.3, DBUS.md `ActivateItem`). The extension decides
+/// What a click on the launcher does (`ActivateItem`). The extension decides
 /// launch / show / hide from the id, so every item is `ActivateItem(id)`.
 pub fn activate(item: &Item) -> (&'static str, String) {
     ("ActivateItem", serde_json::json!([item.id]).to_string())
 }
 
-/// Brings a window that is shown to the front (DBUS.md `FocusWindow`), where `activate` would hide it.
+/// Brings a window that is shown to the front (`FocusWindow`), where `activate` would hide it.
 pub fn focus(item: &Item) -> (&'static str, String) {
     ("FocusWindow", serde_json::json!([item.id]).to_string())
 }
 
-/// The Halcyon symbol (FEATURES 3.12): with windows shown it hides all of them.
+/// The Halcyon symbol: with windows shown it hides all of them.
 pub fn halcyon_symbol(items: &[Item]) -> Option<(&'static str, String)> {
     items.iter().any(|i| i.shown).then(|| ("HideAll", "[]".to_string()))
 }
 
-/// The dock item menu's Close (DBUS.md `CloseWindow`): the extension closes only windows that
+/// The dock item menu's Close (`CloseWindow`): the extension closes only windows that
 /// are on the dashboard, a tile (`shown`) or a pinned window (the layout's `pinned`).
 pub fn closable(item: &Item, layout: Option<&ExtLayout>) -> bool {
     item.kind == "window" && (item.shown || layout.is_some_and(|l| l.pinned.iter().any(|p| p.id == item.id)))
@@ -107,7 +107,7 @@ pub fn close(item: &Item) -> (&'static str, String) {
     ("CloseWindow", serde_json::json!([item.id]).to_string())
 }
 
-/// What the item menu offers (FEATURES 3.16), in the order it is shown.
+/// What the item menu offers, in the order it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     NewWindow,

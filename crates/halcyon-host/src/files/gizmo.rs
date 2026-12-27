@@ -1,6 +1,6 @@
 //! Gizmos that do something: what one has (inputs, an output, an action, menu items) and what is set
-//! there, and how Halcyon talks with whoever makes it work ([`Maker`]). The messages are those of the
-//! contract in CONCEPT/SCAFFOLDS.md; nothing here knows what a gizmo is for.
+//! there, and how Halcyon talks with whoever makes it work ([`Maker`]). The messages are those of
+//! the scaffolds (crates/halcyon-scaffold); nothing here knows what a gizmo is for.
 
 use std::path::{Path, PathBuf};
 

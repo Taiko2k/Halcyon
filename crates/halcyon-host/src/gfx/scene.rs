@@ -53,9 +53,9 @@ pub struct LaserScene {
     pub beams: Vec<(Mat4, Vec4)>,
     /// (unit quad scaled to the outer radius, linear colour with alpha = outer radius in mm).
     pub rings: Vec<(Mat4, Vec4)>,
-    /// Window borders (FEATURES 2.23), drawn before the beams.
+    /// Window borders, drawn before the beams.
     pub borders: Vec<BorderDraw>,
-    /// Window buttons (FEATURES 4.6), drawn after the borders.
+    /// Window buttons, drawn after the borders.
     pub buttons: Vec<ButtonDraw>,
 }
 

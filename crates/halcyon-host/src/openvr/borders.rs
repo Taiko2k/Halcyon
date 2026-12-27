@@ -1,4 +1,4 @@
-//! Window slot outlines (FEATURES 2.23) as world overlays. SteamVR gets no projection layer, so
+//! Window slot outlines as world overlays. SteamVR gets no projection layer, so
 //! each outline is four corners and four edges that share the look of MODE_BORDER in scene.frag.
 //! Their textures never depend on the slot's size, so a slot can move and resize without a redraw.
 use super::{

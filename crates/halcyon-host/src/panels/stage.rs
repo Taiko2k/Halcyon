@@ -1,4 +1,4 @@
-//! Window staging (FEATURES 2.24, 2.25): what is on screen for each window slot while the real
+//! Window staging: what is on screen for each window slot while the real
 //! layout and the stream catch up with a request.
 //!
 //! * **Prediction.** Every VR-side command that changes the layout (window mode, show or hide a
@@ -210,7 +210,7 @@ impl Stage {
         true
     }
 
-    /// Drop preview (FEATURES 2.25): the layout after dropping `window` on the main or the side
+    /// Drop preview: the layout after dropping `window` on the main or the side
     /// slot, or none.
     pub fn set_preview(&mut self, drop: Option<(&str, DropTarget)>) {
         self.preview = match (drop, self.base, self.expected()) {

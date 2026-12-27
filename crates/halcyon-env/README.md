@@ -1,6 +1,6 @@
 # halcyon-env
 
-Halcyon's home environment (FEATURES.md section 10) includes the Aurora night sky, the
+Halcyon's home environment includes the Aurora night sky, the
 Afterglow sunset and a shared floor grid. The host bakes both skies and their glass lighting
 maps at startup. Each sky uses 288 MiB at 12288 × 6144 in B10G11R11 (128 MiB at 8192 × 4096,
 used on GPUs with less than 6 GiB of memory). Switching selects
@@ -23,7 +23,7 @@ let mut env = Env::new(&DeviceContext { instance, physical_device, device, queue
 
 env.set_afterglow(true);         // returns false if unavailable, keeps the primary sky
 env.set_mode(EnvMode::Home);      // Halcyon alone: sky + grid
-env.set_mode(EnvMode::OverGame);  // another XR app in front: draws nothing (PLAN 3.6)
+env.set_mode(EnvMode::OverGame);  // another XR app in front: draws nothing
 
 env.record_draw(cmd, extent, &[View { view_proj, eye }, View { view_proj, eye }]);
 

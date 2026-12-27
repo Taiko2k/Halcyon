@@ -1,6 +1,6 @@
 //! A small, soft lighting map of the sky, computed on the CPU from the sky parameters alone.
 //!
-//! This is the glass material's backdrop (FEATURES 9.8): a low-resolution equirect of the
+//! This is the glass material's backdrop: a low-resolution equirect of the
 //! sky's broad light, not its detail. It follows the built-in `sky_bake.frag` term by term but
 //! replaces every noise and star field by its average, so the result is already smooth, needs
 //! no GPU work or readback, and costs a few milliseconds at 256 x 128 (see the timing test).

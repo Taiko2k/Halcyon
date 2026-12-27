@@ -450,7 +450,7 @@ fn run_inner(
     };
     // Running VR games for the dashboard's games sub-dock.
     let mut games = rt.as_mut().filter(|_| !args.direct).map(Runtime::games);
-    // Device batteries for the dashboard's status row (concept2), read through libmonado.
+    // Device batteries for the dashboard's status row, read through libmonado.
     let batteries = libmonado.then(crate::input::monado::Batteries::start);
     // Data for the dashboard's pages (apps, patch bay, system monitor, files).
     let mut pages = crate::pages::Pages::new(args.headless || args.fake_bridge, icons.clone());
@@ -518,7 +518,7 @@ fn run_inner(
     let mut dev_actions: Vec<(usize, Action)> = Vec::new();
     let mut press_info: [(Option<String>, String, u64); 2] = [(None, String::new(), 0), (None, String::new(), 0)];
     let mut last_voice_json = String::new();
-    // The desktop keymap for the VR keyboard (FEATURES 7.5), re-sent when the layout changes.
+    // The desktop keymap for the VR keyboard, re-sent when the layout changes.
     let keymap_rx = crate::keymap::watch();
     let mut last_keymap_json = String::new();
     let mut last_agent_rev = (u64::MAX, 0);
@@ -560,7 +560,7 @@ fn run_inner(
     let mut last_frame_time = Instant::now();
     let mut borders = Borders::default();
     let mut buttons = Buttons::default();
-    // Window staging (FEATURES 2.24, 2.25): predicted layouts, slides, placeholders.
+    // Window staging: predicted layouts, slides, placeholders.
     let mut stage = Stage::default();
     stage.debug_hold = std::env::var_os("HALCYON_DEBUG_PLACEHOLDERS").is_some();
     let mut stage_gen = u64::MAX;
@@ -1050,7 +1050,7 @@ fn run_inner(
             }
         }
 
-        // ---- toggle (PLAN 3.6)
+        // ---- toggle
         if let Some(src) = toggles.first() {
             visible = !visible;
             log::info!(
@@ -1167,7 +1167,7 @@ fn run_inner(
         }
         let layout_json = layout_seen.1.clone();
         // ---- staging: the extension's layout feeds the predictor; while a layout change is
-        // predicted (or previewed) the windows are placed from the predicted layout (FEATURES 2.25).
+        // predicted (or previewed) the windows are placed from the predicted layout.
         if let Some(l) = &link {
             let g = l.state().layout_gen.load(Ordering::SeqCst);
             if g != stage_gen {
@@ -1274,7 +1274,7 @@ fn run_inner(
         }
         // Dragging a detached window over the row previews the layout; leaving it restores it.
         stage.set_preview(win_grab.drop_preview());
-        // The empty side slot (FEATURES 2.12a) while a window is carried, unless the preview
+        // The empty side slot while a window is carried, unless the preview
         // already shows the window in it. Outlined like an insertion slot, drawn below.
         // Both hint outlines (main and side) keep the default slot's shape, whatever window is
         // carried; the one a release would use is drawn brighter, below.
@@ -1328,7 +1328,7 @@ fn run_inner(
                 let icon = app.filter(|a| icons.path(a).is_some()).unwrap_or_else(|| HALCYON_ICON.to_owned());
                 windows.icon_slots.push(IconSlot { icon, pos: p.pos, rot: p.rot, curve_radius: p.curve_radius, size: p.size });
             }
-            // The incoming slot of a drop preview (FEATURES 2.23).
+            // The incoming slot of a drop preview.
             // The drop target's outline is bright: green over an empty slot, yellow over a window;
             // the other empty slots' are dim hints. The previewed window's own shape is not outlined.
             let target = win_grab.target();
@@ -1392,7 +1392,7 @@ fn run_inner(
         let resize_preview = resizer.shown();
         // Which hand's laser is on a Halcyon surface (set below, after the hits are known).
         let mut halcyon_hit = [false; 2];
-        // Window buttons (FEATURES 4.6) are hidden, and cannot be pointed at, during a resize or grip drag.
+        // Window buttons are hidden, and cannot be pointed at, during a resize or grip drag.
         let hide_buttons = resizer.is_dragging() || win_grab.holding(0) || win_grab.holding(1);
         let floor_y = env.params().grid.floor_y;
         let mut wire_ends = [None; 2];
@@ -2116,7 +2116,7 @@ fn run_inner(
             last_orb_hit[h] = on_orb;
         }
 
-        // ---- desktop pointer (one owner; holds; PLAN 4)
+        // ---- desktop pointer (one owner; holds)
         let hits = raw.map(|hit| hit.map(|r| r.0.px));
         let owner = pressed_by.or(right_down_by).unwrap_or(if hits[active_hand].is_some() || hold.active() { active_hand } else { 1 - active_hand });
         if dragging_keyboard[owner] && hold.active() {
@@ -2218,7 +2218,7 @@ fn run_inner(
                     }
                     let Some(at) = hold.press(now, hand_live) else { continue };
                     active_hand = hand;
-                    // PLAN 4: a click on a window that is not focused focuses it first.
+                    // A click on a window that is not focused focuses it first.
                     let target_win = placement::panel_at_px(shown_panels, at.px).map(|i| win_panels[i].popup_of.clone().unwrap_or_else(|| win_panels[i].window.clone()));
                     if let Some(id) = target_win.filter(|id| id.starts_with("win:") && layout_json["focused_id"].as_str() != Some(id.as_str())) {
                         send(InputCmd::Focus(id));
@@ -2425,7 +2425,7 @@ fn run_inner(
             }
         }
 
-        // ---- B / Y gestures -> actions (PLAN 4)
+        // ---- B / Y gestures -> actions
         let capture_press = |hand: usize| -> (Target, Option<String>, String) {
             let hand_live = if hand == owner { live } else { raw[hand].map(|r| r.0) };
             let t = match (mhit[hand], hand_live) {

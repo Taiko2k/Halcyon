@@ -3,11 +3,10 @@
 (Instructions for coding agents.)
 
 Halcyon is an app-centric VR dashboard for GNOME on Monado.
-Design and features: see `CONCEPT/`.
 
 ## Independence rule
 All code is original. Never copy or paraphrase source code from other projects whose licences don't allow it (for example copyleft code).
-Work only from `CONCEPT/`, public specs (OpenXR, Vulkan, PipeWire, Mutter D-Bus) and crate docs.
+Work only from public specs (OpenXR, Vulkan, PipeWire, Mutter D-Bus) and crate docs.
 The GNOME extension in `gnome-extension/` is the user's own code and may be used freely.
 
 ## Layout

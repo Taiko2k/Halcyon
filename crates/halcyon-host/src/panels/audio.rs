@@ -1,4 +1,4 @@
-//! Preferred audio devices for the settings page's Audio tab (FEATURES 8.3-8.6, PLAN "audio"):
+//! Preferred audio devices for the settings page's Audio tab:
 //! the user may prefer one output (sink) and one input (source). While Halcyon runs the preferred
 //! devices are the desktop's defaults; on exit the desktop's own defaults come back.
 //!

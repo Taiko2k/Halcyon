@@ -1,4 +1,4 @@
-//! Blocking the game's controller input while the user points at Halcyon (FEATURES 6.10, PLAN 3.6).
+//! Blocking the game's controller input while the user points at Halcyon.
 //!
 //! `BlockMachine` is the pure decision: each frame it gets whether the overlay is shown over a
 //! game, whether a hand is engaged with Halcyon, and which controller buttons are down, and says

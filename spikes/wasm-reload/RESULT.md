@@ -1,4 +1,4 @@
-# Spike: wasm module hot reload (PLAN 6.3 "Host and module", 6.6)
+# Spike: wasm module hot reload
 
 Verdict: the architecture works. All five items pass (one caveat: the 250 ms runaway-module
 epoch trap is implemented but was not exercised by a test). Numbers are from one run of
@@ -14,7 +14,7 @@ Layout: `host/` (native, simulated 75 Hz loop), `module/` (cdylib, `wasm32-unkno
 - The boundary is a handful of retained messages. A postcard blob in linear memory is the same
   thing wit-bindgen would generate, minus the machinery: no canonical-ABI lift/lower, no wasm-tools
   componentization step, no WASI imports dragged into a module that must have no system access
-  (PLAN: the module holds no handles).
+  (the module holds no handles).
 - `wasm32-wasip2` links WASI preview2 adapters and needs the host to provide WASI; we want
   *zero* imports except our own. `unknown-unknown` gives exactly that (one import: `halcyon.log`).
 - The cost: we own serialization and the version check. Both are ~100 lines. WIT would make

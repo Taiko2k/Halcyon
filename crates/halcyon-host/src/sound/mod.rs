@@ -1,4 +1,4 @@
-//! UI feedback sounds (TODO "Haptics and sounds for hover", FEATURES 7.5 key sounds): a soft
+//! UI feedback sounds: a soft
 //! tick when the laser moves onto a control, a slightly stronger one on a click, a bright tick at
 //! a slider detent (the window-scale 1×), a key click per on-screen keyboard press and a short
 //! hiss when an object is dismissed ([`dismiss`]).

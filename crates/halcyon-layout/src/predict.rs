@@ -1,6 +1,6 @@
-//! Predicted layouts (FEATURES 2.25): what the extension will report after a VR-side request,
-//! worked out locally so the slots move at once. The tiling rules mirror the extension's
-//! (DBUS.md, FEATURES 2.5-2.12): every tile defaults to the single-window size. The real layout
+//! Predicted layouts: what the extension will report after a VR-side request,
+//! worked out locally so the slots move at once. The tiling rules mirror the extension's:
+//! every tile defaults to the single-window size. The real layout
 //! confirms or corrects the prediction for app-specific details such as resize limits.
 //!
 //! Pure: no I/O, no clock.
@@ -8,7 +8,7 @@
 use crate::Rect;
 use crate::ext::{CELL, ExtLayout, ExtLimits, ExtPinned, ExtTile, PinMode};
 
-/// Logical px between tiles and around the edge (FEATURES 2.9).
+/// Logical px between tiles and around the edge.
 pub const TILE_GAP: f32 = 16.0;
 /// Largest stream side (physical px).
 pub const DASH_MAX_PX: f32 = 8192.0;
@@ -19,7 +19,7 @@ const DEFAULT_EPS_PX: f32 = 2.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// `ActivateItem(win:..)`: hides the main window, only focuses a locked one, and makes
-    /// anything else the main window (as the extension does, FEATURES 2.12).
+    /// anything else the main window (as the extension does).
     Toggle(String),
     /// Show a window as the main window (also what a re-attach does).
     Show(String),
@@ -130,7 +130,7 @@ fn slots_of(layout: &ExtLayout, base: [f32; 2]) -> Vec<Slot> {
 }
 
 /// Puts `slot` in the main slot (first in the row). The previous main window leaves the row;
-/// returns its id (FEATURES 2.12: it goes back to the desktop).
+/// returns its id (it goes back to the desktop).
 fn make_main(slots: &mut Vec<Slot>, mut slot: Slot) -> Vec<String> {
     slot.locked = false;
     let old = slots.iter().position(|s| !s.locked && s.id != slot.id);
@@ -143,7 +143,7 @@ fn make_main(slots: &mut Vec<Slot>, mut slot: Slot) -> Vec<String> {
 /// Puts `x` into a row of an optional main window and side windows. `slot`: -1 = a new side slot
 /// at the end, 0 = the main slot, n = the n-th side slot, `None` = back where it came from.
 /// `from`: the slot it was taken out of (0 = main, n = the n-th side slot), `None` for a
-/// floating window. No window ever leaves the row (FEATURES 2.12a): one from a slot swaps with
+/// floating window. No window ever leaves the row: one from a slot swaps with
 /// the window it is dropped on, a floating one pushes that window and those after it right.
 /// The extension does the same (`dropInRow` in windowLayout.js, tested with the same cases).
 pub fn drop_in_row<T>(main: Option<T>, mut sides: Vec<T>, x: T, slot: Option<i32>, from: Option<i32>) -> (Option<T>, Vec<T>) {
@@ -344,7 +344,7 @@ pub fn same_tiles(a: &ExtLayout, b: &ExtLayout) -> bool {
     a.tiles.len() == b.tiles.len() && a.tiles.iter().zip(&b.tiles).all(|(x, y)| x.id == y.id && x.locked == y.locked)
 }
 
-/// Where a carried window would land in the row (FEATURES 2.12a, 4.17).
+/// Where a carried window would land in the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropTarget {
     /// The main slot: it becomes the main window.
@@ -357,7 +357,7 @@ pub enum DropTarget {
     Home,
 }
 
-/// A layout preview for dropping a window into the row (FEATURES 2.25): the layout after the
+/// A layout preview for dropping a window into the row: the layout after the
 /// drop, the window's id, and whether another window is in that slot now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropPreview {
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn switching_only_replaces_the_main_window() {
-        // FEATURES 2.12: showing another window replaces the main one, which leaves the row.
+        // Showing another window replaces the main one, which leaves the row.
         let p = predict(&layout(&["a"], true), BASE, &Change::Toggle("b".into())).unwrap();
         assert_eq!(ids(&p.layout), ["b"]);
         assert_eq!(p.evicted, ["a"]);

@@ -88,7 +88,7 @@ enum Target {
     Rail(Rail),
 }
 
-/// The system rail (concept2), top to bottom.
+/// The system rail, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rail {
     /// The windows (closes any page).
@@ -170,7 +170,7 @@ const DOCK_POPUP_GUTTER: f32 = 44.0;
 /// A dock with few items gets this wide with clear space, so that the item menu fits below any.
 const DOCK_MIN_W: f32 = 340.0;
 
-/// The open item menu (FEATURES 3.16).
+/// The open item menu.
 struct Menu {
     /// The item's id (`win:<id>`): the dock is rebuilt by index, the menu follows the id.
     item: String,
@@ -1605,7 +1605,7 @@ mod tests {
             }]))
             .unwrap();
         let initial = initial_out.windows.as_ref().unwrap().panels[0].size_m[0];
-        // The size slider is in the window controls under the main window (concept2).
+        // The size slider is in the window controls under the main window.
         let [x, y, w, h] = d.ctl.slider_rect().unwrap();
         let ctl = panel_set(&initial_out, controls::PANEL).expect("window controls");
         let Placement::Anchor(pose) = &ctl.placement else { panic!() };
@@ -1787,7 +1787,7 @@ mod tests {
     fn open_keyboard() -> Dashboard {
         let (mut d, _) = Dashboard::init(&Init::default());
         let out = d.update(&ev(vec![Event::BusSignal { name: "ItemsChanged".into(), body: items_json() }])).unwrap();
-        assert!(panel_set(&out, keyboard::BUTTON).is_none(), "no round keyboard button (concept2)");
+        assert!(panel_set(&out, keyboard::BUTTON).is_none(), "no round keyboard button");
         assert!(panel_set(&out, keyboard::KEYBOARD).is_none(), "the keyboard starts closed");
         let out = click_rail(&mut d, "rail-keyboard");
         let kb = panel_set(&out, keyboard::KEYBOARD).expect("the keyboard opens");

@@ -1,4 +1,4 @@
-//! User settings that persist between runs (TODO "Settings: component toggles", FEATURES 8.7):
+//! User settings that persist between runs (TODO "Settings: component toggles"):
 //! a small, versioned TOML file at `$XDG_CONFIG_HOME/halcyon/settings.toml` (default
 //! `~/.config/halcyon/settings.toml`), read at start and rewritten atomically on every change.
 //!
@@ -82,10 +82,10 @@ pub struct Values {
     pub media_volume: u8,
     pub key_sounds: bool,
     pub hover_haptics: bool,
-    /// Stop controller input reaching the game while pointing at Halcyon (FEATURES 6.10).
+    /// Stop controller input reaching the game while pointing at Halcyon.
     #[serde(default = "default_true")]
     pub block_game_input: bool,
-    /// Hold the system button to save a screenshot (FEATURES 1.x).
+    /// Hold the system button to save a screenshot.
     #[serde(default = "default_true")]
     pub screenshot_shortcut: bool,
     /// Load album covers from the web for the media bars.

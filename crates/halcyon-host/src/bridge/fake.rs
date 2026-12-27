@@ -1,8 +1,8 @@
 //! `--fake-bridge`: a stand-in for the GNOME extension, for tests without GNOME (or before the
 //! host is approved). A canned app list (`ListItems` JSON) and an emulation of the extension's
-//! window handling and tiling rules (DBUS.md "Tiling rules"): `ActivateItem` launches a fake
+//! window handling and tiling rules (the extension's): `ActivateItem` launches a fake
 //! window straight onto the dashboard or toggles a window, `HideAll`, `CloseWindow`,
-//! `FocusWindow`, `LockWindow` (main window and side slots, FEATURES 2.12), `SetDashboardVisible`. It produces the same `ItemsChanged` /
+//! `FocusWindow`, `LockWindow` (main window and side slots), `SetDashboardVisible`. It produces the same `ItemsChanged` /
 //! `LayoutChanged` data as the extension and simulates text focus in Text Editor. The host
 //! shows a generated test texture as the stream (one coloured, numbered panel per tile).
 //! Pointer and keyboard calls are logged and kept in [`FakeBridge::input_log`].
@@ -69,7 +69,7 @@ pub struct Tile {
     pub h: f64,
 }
 
-/// Monitor size (logical) and tiles for `n` windows, following DBUS.md "Tiling rules".
+/// Monitor size (logical) and tiles for `n` windows, following the extension's tiling rules.
 pub fn tile(n: usize, opened: (u32, u32, f64)) -> ((f64, f64), Vec<(f64, f64, f64, f64)>, (u32, u32)) {
     let scale = opened.2 as f32;
     let base = [opened.0 as f32 / scale, opened.1 as f32 / scale];
@@ -453,7 +453,7 @@ mod tests {
         let opened = (3840, 2160, 2.0);
         let (l, t, s) = tile(1, opened);
         assert_eq!(l, (1920.0, 1080.0));
-        assert_eq!(t, vec![(16.0, 16.0, 1888.0, 1048.0)], "FEATURES 2.5");
+        assert_eq!(t, vec![(16.0, 16.0, 1888.0, 1048.0)]);
         let (_, t, s2) = tile(2, opened);
         assert_eq!(s2, (7680, 2160));
         assert!(t.iter().all(|r| r.2 == 1888.0));
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(items.len(), 6);
         assert_eq!(items[5]["kind"], "window");
         assert_eq!(items[5]["shown"], false);
-        // FEATURES 2.12: each launch replaces the main window unless it was locked first.
+        // Each launch replaces the main window unless it was locked first.
         m.call("ActivateItem", &[json!("app:org.gnome.TextEditor.desktop")]).unwrap();
         m.call("ActivateItem", &[json!("app:org.gnome.Console.desktop")]).unwrap();
         assert_eq!(m.layout().1.len(), 1, "the new window replaced the main one");

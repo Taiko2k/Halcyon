@@ -1,4 +1,4 @@
-//! The module runtime (PLAN 6.3, 12.1): many wasm modules side by side, each on its own worker
+//! The module runtime: many wasm modules side by side, each on its own worker
 //! thread, each loading, reloading, crashing and rolling back on its own.
 //!
 //! Threads:

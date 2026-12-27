@@ -1,4 +1,4 @@
-//! Typed objects (PLAN 12.2): a small, host-defined set of things widgets can show, offer and
+//! Typed objects: a small, host-defined set of things widgets can show, offer and
 //! accept, so drag and drop works between any two modules, including ones written later.
 //!
 //! Placeholder for phase 1: the types exist so panels and nodes can already declare what they
@@ -19,7 +19,7 @@ pub enum ObjectKind {
     Number,
     Text,
     Link,
-    /// A 3D model or module-made 3D object (PLAN 12.2a).
+    /// A 3D model or module-made 3D object.
     Model3d,
     /// Later kinds, by name, until they get their own variant (needs an ABI bump).
     Other(String),

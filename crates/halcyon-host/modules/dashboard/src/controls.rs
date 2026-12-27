@@ -66,8 +66,8 @@ impl Scale {
     }
 }
 
-/// The window controls under the main window (concept2): the grab bar (the mover, FEATURES
-/// 3.14: hold the trigger on it to swing the whole dashboard around the head) and, right of
+/// The window controls under the main window the grab bar (the mover:
+/// hold the trigger on it to swing the whole dashboard around the head) and, right of
 /// centre, the window size slider. They float with no backing panel.
 pub const PANEL: PanelId = PanelId(5);
 const MM: f32 = 0.001;

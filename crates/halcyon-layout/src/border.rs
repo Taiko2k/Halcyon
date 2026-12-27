@@ -1,4 +1,4 @@
-//! Window border (FEATURES 2.23) and the resize glow that runs along it (4.1): the outline
+//! Window border and the resize glow that runs along it: the outline
 //! 18 mm outside a window, a position along its perimeter, and the fade.
 //!
 //! Window-plane coordinates: metres from the window centre, +x right, +y up. On the curved

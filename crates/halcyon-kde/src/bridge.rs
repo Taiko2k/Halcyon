@@ -1,5 +1,5 @@
 //! The dashboard on KWin: which windows are in VR, where they go, what VR may do with them. The
-//! rules are those of the GNOME extension (extension.js); CONCEPT/DBUS.md describes them.
+//! rules are those of the GNOME extension (gnome-extension/, extension.js).
 //!
 //! One thread owns all state and works through [`Msg`]s: D-Bus calls, the KWin script's events
 //! (kwin/halcyon.js) and KWin's Wayland events.

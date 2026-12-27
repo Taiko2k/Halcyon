@@ -7,8 +7,7 @@
 //! samplerAnisotropy (halcyon-env), timeline semaphores, plus the DMA-BUF import extensions so the
 //! *same* device renders for OpenXR and imports the PipeWire stream.
 //!
-//! The Khronos validation layer is enabled when installed (`HALCYON_NO_VALIDATION=1` turns it
-//! off); its messages are logged and counted.
+//! The Khronos validation layer is off unless `HALCYON_VALIDATION=1` is set and it is installed; its messages are logged and counted.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,6 +21,11 @@ pub static VALIDATION_ERRORS: AtomicUsize = AtomicUsize::new(0);
 pub static VALIDATION_WARNINGS: AtomicUsize = AtomicUsize::new(0);
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+/// Off unless asked for: it costs frame time.
+fn validation_wanted() -> bool {
+    std::env::var_os("HALCYON_VALIDATION").is_some_and(|v| !v.is_empty() && v != "0")
+}
 
 /// Device extensions needed for the zero-copy dmabuf import (see dmabuf.rs). Some of them are
 /// also added by the runtime; Vulkan forbids duplicates in ppEnabledExtensionNames, so the
@@ -88,14 +92,14 @@ impl VkContext {
 
         // --- instance -------------------------------------------------------------------
         let available_layers = unsafe { entry.enumerate_instance_layer_properties()? };
-        let want_validation = std::env::var_os("HALCYON_NO_VALIDATION").is_none()
+        let want_validation = validation_wanted()
             && available_layers
                 .iter()
                 .any(|l| l.layer_name_as_c_str() == Ok(VALIDATION_LAYER));
         if want_validation {
             log::info!("enabling {VALIDATION_LAYER:?}");
         } else {
-            log::warn!("Vulkan validation layer not enabled (not installed or disabled)");
+            log::info!("Vulkan validation is off (HALCYON_VALIDATION=1 turns it on, if the layer is installed)");
         }
         let layers: Vec<*const c_char> = if want_validation {
             vec![VALIDATION_LAYER.as_ptr()]
@@ -289,7 +293,7 @@ impl VkContext {
             .application_name(c"halcyon-host-headless")
             .api_version(vk::make_api_version(0, 1, 3, 0));
         let available_layers = unsafe { entry.enumerate_instance_layer_properties()? };
-        let validation = std::env::var_os("HALCYON_NO_VALIDATION").is_none()
+        let validation = validation_wanted()
             && available_layers.iter().any(|l| l.layer_name_as_c_str() == Ok(VALIDATION_LAYER));
         let layers: Vec<*const c_char> = if validation { vec![VALIDATION_LAYER.as_ptr()] } else { vec![] };
         let mut names: Vec<_> = req.extra_instance_exts.iter().map(CString::as_c_str).collect();
@@ -311,7 +315,7 @@ impl VkContext {
             let m = unsafe { du.create_debug_utils_messenger(&ci, None)? };
             Some((du, m))
         } else {
-            log::warn!("Vulkan validation layer not enabled (not installed or disabled): the validation count below means nothing");
+            log::info!("Vulkan validation is off (HALCYON_VALIDATION=1 turns it on, if the layer is installed): the validation count below means nothing");
             None
         };
         let pds = unsafe { instance.enumerate_physical_devices()? };

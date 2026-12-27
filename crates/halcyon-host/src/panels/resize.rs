@@ -1,4 +1,4 @@
-//! Bottom-right corner resize drag (FEATURES 4.3, 4.4, 2.25): the state machine, the laser-to-plane
+//! Bottom-right corner resize drag: the state machine, the laser-to-plane
 //! maths and the preview grip position while the layout catches up. Size limits and tap
 //! thresholds come from `halcyon_layout::interact`. The app feeds in events and laser rays.
 

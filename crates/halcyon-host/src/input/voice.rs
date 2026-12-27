@@ -1,4 +1,4 @@
-//! Voice (PLAN 4, "Priority track"): the gesture recogniser's dictate / agent start and stop
+//! Voice ("Priority track"): the gesture recogniser's dictate / agent start and stop
 //! drive crates/halcyon-voice (PipeWire capture + whisper.cpp on ROCm). Nothing here blocks the
 //! frame thread: the model loads on voice's worker thread and `poll` only drains events.
 //!

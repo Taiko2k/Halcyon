@@ -1,4 +1,4 @@
-//! Retained display list for one UI panel (PLAN 6.3 "Boundary").
+//! Retained display list for one UI panel.
 //!
 //! The wasm module lays out a panel (taffy + cosmic-text) and sends the host one `DisplayList`
 //! per change. The host only draws: SDF shapes, rasterizes glyphs, rasterizes icons, and
@@ -6,7 +6,7 @@
 //!
 //! Conventions
 //! - Coordinates are panel *logical* pixels, origin top-left, y down. The host renders at
-//!   `size * scale` physical pixels (supersampling, FEATURES 3: scale 2.0).
+//!   `size * scale` physical pixels (supersampling: scale 2.0).
 //! - Colours are sRGB-encoded, *straight* (non-premultiplied) alpha, 8 bit. The host converts to
 //!   linear light, premultiplies, and blends in linear light.
 //! - Text is *pre-shaped*: the module sends glyph ids and positions. Rationale: layout needs
@@ -219,7 +219,7 @@ pub struct Underglow {
     pub lift: f32,
 }
 
-/// Smoked-glass material parameters (FEATURES 9). All colours/gains come from the theme.
+/// Smoked-glass material parameters. All colours/gains come from the theme.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GlassParams {
     pub radii: Radii,

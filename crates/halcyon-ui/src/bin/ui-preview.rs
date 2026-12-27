@@ -543,7 +543,7 @@ fn backdrop(w: u32, h: u32, light: bool) -> Vec<[f32; 3]> {
 }
 
 /// Test environment: a low-contrast blurred "sky": dark with a warm horizon pool below and a
-/// cool glow up high. (Stands in for the host's baked 256x128 lighting map, FEATURES 9.8.)
+/// cool glow up high. (Stands in for the host's baked 256x128 lighting map.)
 fn make_env(light: bool) -> (u32, u32, Vec<[f32; 4]>) {
     let (w, h) = (256u32, 128u32);
     let mut v = Vec::new();

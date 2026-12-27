@@ -1,4 +1,4 @@
-//! The host's queryable state for `GetContext` (PLAN 12.4, "Context for every request"; it
+//! The host's queryable state for `GetContext` ("Context for every request"; it
 //! backs the agent's MCP server later). The frame thread records here once per frame; the D-Bus
 //! thread reads a clone. **This is the place to record pointer / gaze / widget info**: call
 //! [`Recorder::set_laser`], [`Recorder::set_gaze`] and [`Recorder::interaction`]; future
@@ -114,7 +114,7 @@ impl Recorder {
         id
     }
 
-    /// The compact, names-only text for an agent request (PLAN 12.4, "Context for every
+    /// The compact, names-only text for an agent request ("Context for every
     /// request"): what each laser and the gaze point at, the windows, modules, the orb, the
     /// environment and the last interactions. No images, no window contents.
     pub fn compact_snapshot(&self, id: u64) -> Option<String> {

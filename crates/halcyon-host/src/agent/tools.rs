@@ -1,4 +1,4 @@
-//! What the local agent can do besides answering (CONCEPT/LOCAL-AGENT.md): a few general tools for
+//! What the local agent can do besides answering: a few general tools for
 //! all objects, and for finding, reading and showing files. Those about objects are carried out by
 //! the frame loop (`files/hands.rs`), the others here, on the agent's own thread. What it makes is
 //! temporary. A file of the user's is only written after they have allowed just that in a bubble:

@@ -15,6 +15,28 @@ if [ -z "$backend" ]; then
   fi
 fi
 
+# What every build needs, whichever the speech backend is.
+missing=()
+need() { command -v "$1" >/dev/null 2>&1 || missing+=("$2"); }
+need cargo "Rust (rustup, or your distribution's package)"
+need cmake "cmake"
+need c++ "a C++ compiler (Arch: base-devel, Debian/Ubuntu: build-essential, Fedora: gcc-c++)"
+need clang "clang and libclang (Arch: clang, Debian/Ubuntu: clang libclang-dev, Fedora: clang-devel)"
+if command -v pkg-config >/dev/null 2>&1; then
+  pkg-config --exists libpipewire-0.3 || missing+=("PipeWire headers (Arch: pipewire, Debian/Ubuntu: libpipewire-0.3-dev, Fedora: pipewire-devel)")
+  pkg-config --exists xkbcommon || missing+=("xkbcommon headers (Arch: libxkbcommon, Debian/Ubuntu: libxkbcommon-dev, Fedora: libxkbcommon-devel)")
+else
+  missing+=("pkg-config (Arch: pkgconf, Debian/Ubuntu: pkg-config, Fedora: pkgconf-pkg-config)")
+fi
+if command -v rustc >/dev/null 2>&1 && ! [ -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
+  missing+=("Rust's WASM target (rustup: rustup target add wasm32-unknown-unknown, Arch's own Rust: rust-wasm, Fedora's: rust-std-static-wasm32-unknown-unknown)")
+fi
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "build-host: the build needs:" >&2
+  printf '  - %s\n' "${missing[@]}" >&2
+  exit 1
+fi
+
 case "$backend" in
   hip)
     [ -d /opt/rocm/bin ] && export PATH="/opt/rocm/bin:$PATH"

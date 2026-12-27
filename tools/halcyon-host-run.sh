@@ -11,16 +11,16 @@ ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 LOG="${XDG_RUNTIME_DIR:-/tmp}/halcyon-host.log"
 BIN="$ROOT/target/host/release/halcyon-host"
 if [ ! -x "$BIN" ]; then
-    echo "halcyon-host is not built; run: CARGO_TARGET_DIR=$ROOT/target/host cargo build --release -p halcyon-host" >> "$LOG"
+    echo "halcyon-host is not built; run $ROOT/tools/build-host.sh" >> "$LOG"
     exit 1
 fi
 DASH="$ROOT/target/host/wasm32-unknown-unknown/release/halcyon_mod_dashboard.wasm"
 if [ ! -f "$DASH" ]; then
-    echo "note: the dashboard module is not built, so there is no dock (cd crates/halcyon-host/modules/dashboard && CARGO_TARGET_DIR=$ROOT/target/host cargo build --release --target wasm32-unknown-unknown)" >> "$LOG"
+    echo "note: the dashboard module is not built, so there is no dock (run $ROOT/tools/build-host.sh)" >> "$LOG"
 fi
 AGENT="$ROOT/target/host/wasm32-unknown-unknown/release/halcyon_mod_agent.wasm"
 if [ ! -f "$AGENT" ]; then
-    echo "note: the agent module is not built, so no transcript widget or bubbles (cd crates/halcyon-host/modules/agent && CARGO_TARGET_DIR=$ROOT/target/host cargo build --release --target wasm32-unknown-unknown)" >> "$LOG"
+    echo "note: the agent module is not built, so no transcript widget or bubbles (run $ROOT/tools/build-host.sh)" >> "$LOG"
 fi
 # Only fall back to the system Monado manifest when the caller didn't set one.
 : "${XR_RUNTIME_JSON:=/usr/share/openxr/1/openxr_monado.json}"

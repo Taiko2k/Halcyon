@@ -1,4 +1,4 @@
-//! The agent module (PLAN "Priority track: voice and in-app iteration"):
+//! The agent module:
 //! - the live transcript widget near the right controller (partials, level meter, target name,
 //!   final text after release, "Cancelled");
 //! - the speech bubbles of the chosen agent to its orb's right (user right/warm, agent left, tool chips, short

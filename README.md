@@ -25,9 +25,25 @@ Note: This is an experimental vibe-code project.
 
 - GNOME Shell 49–51, or KDE Plasma 6.8 or newer
 - [Monado](https://monado.freedesktop.org/) (for example through Envision) or SteamVR
-- Rust with the WASM target: `rustup target add wasm32-unknown-unknown`
-- For dictation (optional): ROCm on AMD, or otherwise `cmake`, `clang`, `glslc` and the Vulkan headers
-- For local LLM (optional): Ollama and a GPU with lots of VRAM
+- An x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015). For an older one, build on it with `GGML_NATIVE=ON tools/build-host.sh`
+- Rust 1.97 or newer with the WASM target: `rustup target add wasm32-unknown-unknown`, or your distribution's package if Rust comes from there (Arch: `rust-wasm`, Fedora: `rust-std-static-wasm32-unknown-unknown`)
+- To build: a C++ compiler, `cmake`, `clang`, `pkg-config`, Python 3, and the development files of PipeWire and xkbcommon
+- To build dictation for the GPU: ROCm on AMD, or otherwise `glslc` and the Vulkan headers and loader. Without either, `HALCYON_VOICE_BACKEND=cpu tools/build-host.sh` gives slower dictation on the CPU
+
+Packages for the Vulkan build:
+
+| | |
+|---|---|
+| Arch | `base-devel cmake clang python pipewire libxkbcommon shaderc vulkan-headers vulkan-icd-loader` |
+| Debian, Ubuntu | `build-essential cmake clang libclang-dev pkg-config python3 libpipewire-0.3-dev libxkbcommon-dev libshaderc-dev glslc libvulkan-dev` |
+| Fedora | `gcc-c++ cmake clang-devel pkgconf-pkg-config python3 pipewire-devel libxkbcommon-devel libshaderc-devel glslc vulkan-headers vulkan-loader-devel` |
+
+Optional, for single features:
+
+- `pactl`, `pw-dump` and `pw-link` (PulseAudio and PipeWire command line tools): audio devices and the patchbay
+- `ffmpeg`: video, video conversion and some audio formats
+- ImageMagick (`magick`) and Python 3: image conversion. JPEG XL also needs `cjxl` and `djxl`
+- Ollama and a GPU with lots of VRAM: the local LLM
 
 ## Build
 
@@ -35,7 +51,7 @@ Note: This is an experimental vibe-code project.
 tools/build-host.sh
 ```
 
-It picks the voice backend for you (ROCm if installed, else Vulkan) and tells you what to install if anything is missing.
+It picks the voice backend for you (ROCm if installed, else Vulkan) and tells you what to install if anything is missing. Keep the folder where it is afterwards: Halcyon loads files from it. If you move it, build again and repeat the install step below.
 
 ## Install and run
 

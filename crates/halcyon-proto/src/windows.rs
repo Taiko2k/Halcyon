@@ -1,4 +1,4 @@
-//! Window placement (PLAN 3.4, 6.3): which window goes where in 3D.
+//! Window placement: which window goes where in 3D.
 //!
 //! The module that owns the dashboard decides the placement (flat for one or two windows,
 //! curved for three or more, popups in front of their parents, docks and detached windows) from

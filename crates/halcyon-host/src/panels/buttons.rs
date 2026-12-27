@@ -1,4 +1,4 @@
-//! Window buttons (FEATURES 4.6 to 4.8): close and minimize above the top edge of a dashboard
+//! Window buttons: close and minimize above the top edge of a dashboard
 //! tile or detached window. They fade in when the user points at the window's top band
 //! and take a trigger press before anything behind them does. Geometry and picking come from `halcyon_layout::interact`;
 //! this file adds the surface placement, the per-window fade and the press routing.

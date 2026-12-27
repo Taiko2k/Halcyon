@@ -1561,7 +1561,7 @@ fn fade_fill(mut fill: Fill, amount: f32) -> Fill {
     fill
 }
 
-/// Shorten to `n` characters with an ellipsis (FEATURES 3.9 / 8.4 style).
+/// Shorten to `n` characters with an ellipsis.
 pub fn shorten(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()

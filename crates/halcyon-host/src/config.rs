@@ -1,4 +1,4 @@
-//! Command line. Defaults are the spike's (PLAN 4, 6.4): 1.2 m, holds 200/250 ms, 4 deg drag,
+//! Command line. Defaults are the spike's: 1.2 m, holds 200/250 ms, 4 deg drag,
 //! no smoothing, Mitchell, oversample 1.25, corner radius 8.
 
 use std::path::PathBuf;
@@ -168,7 +168,7 @@ pub fn parse() -> Result<Args> {
         headless_bridge: false,
         no_stream: false,
         show: None,
-        // FEATURES 1.5: the GNOME scale is applied to this physical stream size.
+        // The GNOME scale is applied to this physical stream size.
         size: if direct { (1920, 1080) } else { (3840, 2160) },
         scale: if direct { 1.0 } else { 2.5 },
         stream_fps: 60,

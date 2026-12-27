@@ -1,6 +1,6 @@
 //! Look parameters for the sky and the floor grid, read from a TOML file at bake time.
 //!
-//! Every field has a built-in default matching FEATURES.md section 10, so a missing file or a
+//! Every field has a built-in default, so a missing file or a
 //! file that sets only a few keys is fine. Angles are in degrees, colours are linear RGB.
 
 use serde::{Deserialize, Serialize};

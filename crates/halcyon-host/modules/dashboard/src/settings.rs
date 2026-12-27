@@ -1,4 +1,4 @@
-//! The dashboard's settings page (FEATURES 8).
+//! The dashboard's settings page.
 //!
 //! The Settings rail button opens the page: one board of floating cards with every setting on
 //! show at once, no tabs and no backing panel. It takes the main window's place and width.

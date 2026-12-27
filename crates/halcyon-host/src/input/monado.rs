@@ -147,7 +147,7 @@ impl PlaySpace {
     }
 
     /// Blocks (or unblocks) controller inputs of the primary app while the dashboard is shown
-    /// over it (PLAN 3.6), through `mnd_root_set_client_io_blocks`. Overlay clients (us) are
+    /// over it, through `mnd_root_set_client_io_blocks`. Overlay clients (us) are
     /// never blocked. Untested on hardware; off unless `--block-game-input`.
     pub fn block_game_inputs(&mut self, on: bool) -> Result<()> {
         let upd: UpdateClients = dl(self.lib, "mnd_root_update_client_list")?;
@@ -379,7 +379,7 @@ impl Drop for MonadoClients {
     }
 }
 
-// ---- device batteries (concept2 status row) ----------------------------------------------
+// ---- device batteries (status row) ----------------------------------------------
 
 type DeviceCount = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 type DeviceFromRole = unsafe extern "C" fn(*mut c_void, *const c_char, *mut i32) -> i32;

@@ -1,4 +1,4 @@
-//! Pointer smoothing and the click hold (FEATURES 6.7 `click_freeze_time_ms`).
+//! Pointer smoothing and the click hold (`click_freeze_time_ms`).
 //!
 //! The hold: after each press (200 ms) and each release (250 ms) the
 //! position sent to GNOME stays on the held point and aim movement is ignored, except that

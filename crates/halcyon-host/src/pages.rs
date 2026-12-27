@@ -1,4 +1,4 @@
-//! Data for the dashboard's pages (concept2 rail): host calls from the dashboard module.
+//! Data for the dashboard's pages: host calls from the dashboard module.
 //!
 //! - `apps.list`: installed apps from the desktop files in the XDG data dirs (All apps page).
 //! - `audio.graph`, `audio.connect {out, in}`, `audio.disconnect {out, in}`: the PipeWire

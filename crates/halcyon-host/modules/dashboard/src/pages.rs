@@ -1,4 +1,4 @@
-//! Pages in the main area (concept2 rail): All apps, Audio routing (a patch bay), System
+//! Pages in the main area: All apps, Audio routing (a patch bay), System
 //! monitor. A page takes the main window's place and size, and floats with no backing panel;
 //! Home on the rail (or the same entry again) closes it. Data comes from host calls
 //! (`apps.list`, `audio.*`, `system.stats`), polled while the page is open.

@@ -1,4 +1,4 @@
-//! The VR keyboard (FEATURES 7): its button under the launcher's left end (7.1), the keyboard
+//! The VR keyboard: its button under the launcher's left end, the keyboard
 //! centred under the launcher and leaning back 30° (7.2), graphite keycaps on a smoked tray
 //! (7.3, 7.4), legends from the desktop keymap (7.5, the host's `Keymap` signal) and typing
 //! into the focused dashboard window as evdev key codes through the extension's `KeyCode`
@@ -182,7 +182,7 @@ pub struct Launcher {
 
 pub struct Keyboard {
     pub saved: Saved,
-    /// FEATURES 7.1's round button under the launcher; off in the concept2 layout.
+    /// The round button under the launcher; off in the current layout.
     pub show_button: bool,
     keymap: Keymap,
     btn_ui: Ui,
@@ -542,7 +542,7 @@ impl Keyboard {
     fn press(&mut self, i: usize, hand: Hand, out: &mut Output) {
         let def = self.keys[i].1;
         Self::haptic(out, hand, 0.3, 18);
-        // FEATURES 7.5 key sounds (the host's `--no-key-sounds` turns them off).
+        // Key sounds (the host's `--no-key-sounds` turns them off).
         Self::sound(out, hand, SoundCue::Key);
         if let Some(m) = def.modifier {
             // Tap a modifier: it stays down for the next key (or until tapped again).
@@ -786,7 +786,7 @@ impl Keyboard {
         let Some(l) = launcher else { return };
         let moved_launcher = self.last_launcher != Some(l);
         self.last_launcher = Some(l);
-        // The round keyboard button is gone (concept2): the rail's Keyboard entry toggles it.
+        // The round keyboard button is gone: the rail's Keyboard entry toggles it.
         if self.show_button {
             if self.rebuild_btn {
                 self.build_button();

@@ -1,4 +1,4 @@
-//! The window state machine of PLAN section 7 as pure types.
+//! The window state machine as pure types.
 //!
 //! The extension owns the truth. This module is VR's mirror of it: `DashboardState::reconcile`
 //! follows each `LayoutChanged`, and `DashboardState::apply` predicts the effect of a user action
@@ -62,7 +62,7 @@ pub enum WindowEvent {
     MinimizeButton,
     /// Window closed.
     Closed,
-    /// Switching apps replaced it as the main window (FEATURES 2.12).
+    /// Switching apps replaced it as the main window.
     Replaced,
     /// The extension finished returning it to the desktop.
     RestoreDone,
@@ -143,7 +143,7 @@ pub struct WindowEntry {
     pub state: WindowState,
 }
 
-/// What VR sends to the extension (names match DBUS.md methods).
+/// What VR sends to the extension (names match the extension's D-Bus methods).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     OpenDashboard,
@@ -186,7 +186,7 @@ pub struct DashboardState {
 }
 
 impl Default for DashboardState {
-    /// Halcyon starts hidden (FEATURES 1.2).
+    /// Halcyon starts hidden.
     fn default() -> Self {
         Self { open: false, overlay: Overlay::Hidden, windows: vec![], pending: vec![] }
     }
@@ -202,11 +202,11 @@ impl DashboardState {
     pub fn state_of(&self, id: &str) -> WindowState {
         self.window(id).map(|w| w.state).unwrap_or(WindowState::Desktop)
     }
-    /// Tile panels are drawn and take pointer/grip input only while the overlay is visible (FEATURES 1.6, 4.15).
+    /// Tile panels are drawn and take pointer/grip input only while the overlay is visible.
     pub fn tiles_visible(&self) -> bool {
         self.ctx().view_open
     }
-    /// Docked and detached windows stay visible with the overlay closed (FEATURES 1.7).
+    /// Docked and detached windows stay visible with the overlay closed.
     pub fn pins_visible(&self) -> bool {
         self.open
     }
@@ -219,7 +219,7 @@ impl DashboardState {
     pub fn is_pending(&self, app_id: &str, now: f64) -> bool {
         self.pending.iter().any(|p| p.app_id == app_id && p.expires > now)
     }
-    /// Ids of tile windows, in order, for the "same windows next time" memory (FEATURES 1.10).
+    /// Ids of tile windows, in order, for the "same windows next time" memory.
     pub fn shown_ids(&self) -> Vec<String> {
         self.windows.iter().filter(|w| w.state.is_tile()).map(|w| w.id.clone()).collect()
     }
@@ -245,7 +245,7 @@ impl DashboardState {
                     if self.open { vec![Command::SetDashboardVisible(true)] } else { vec![Command::OpenDashboard] }
                 }
                 Overlay::Visible => {
-                    // Decided (PLAN 3.6): windows stay live on the hidden dashboard. No window state changes.
+                    // Decided: windows stay live on the hidden dashboard. No window state changes.
                     self.overlay = Overlay::Hidden;
                     if self.open { vec![Command::SetDashboardVisible(false)] } else { vec![] }
                 }
@@ -301,7 +301,7 @@ impl DashboardState {
                 let was_open = self.open;
                 self.open = false;
                 self.pending.clear();
-                // FEATURES 1.13: stream lost while the overlay is open: start a new dashboard.
+                // Stream lost while the overlay is open: start a new dashboard.
                 if was_open && was_visible { vec![Command::OpenDashboard] } else { vec![] }
             }
         }

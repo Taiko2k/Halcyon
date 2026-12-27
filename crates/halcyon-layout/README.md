@@ -46,8 +46,8 @@ let cmds = st.dashboard.apply(DashEvent::ToggleOverlay);   // -> Command (D-Bus 
 * `interact` – `Edges`, `resize_hit`, `resize_preview`, `is_tap`, `glow_outline`, `ButtonKind`, `window_buttons`,
   `pick_button`, sliders, `WindowMode`, `ModeSwitcher`, stick functions, `SphereDrag` (mover and detached move).
 * `state` – `WindowState`, `WindowEvent`, `transition()` (pure table), `DashboardState` (`apply`, `reconcile`),
-  `Command` (names match DBUS.md methods), `DashEvent`.
-* `spec` – every number with its FEATURES/PLAN item.
+  `Command` (names match the extension's D-Bus methods), `DashEvent`.
+* `spec` – every number.
 
 ## Geometry rules
 
@@ -58,14 +58,13 @@ let cmds = st.dashboard.apply(DashEvent::ToggleOverlay);   // -> Command (D-Bus 
   so a widened stream never changes sizes.
 * Flat (1-2 tiles): z = -0.35 in anchor space. Curved (3+): cylinder about the head, radius = distance + 0.35 (1.55 m at
   defaults); tile angle = arc offset / radius; each quad faces the head (normal horizontal). Arc length is kept per tile.
-  `curve_max_half_angle` (2.0 rad) is only a safety clamp (open question in PLAN 8).
+  `curve_max_half_angle` (2.0 rad) is only a safety clamp.
 * Popups: parent offset in the parent's plane, 10 mm in front (3 mm on docks); the hit px stays in monitor space.
 * Rounded corners: radius = min(3.5% of shorter side, 24 source px / GNOME scale) x mpp.
 
 ## Unsure about the split or spec (assumptions made)
 
-1. Anchor distance: PLAN 6.4 says 1.2 m, FEATURES 1.3 still says 1 m and 2.4 "1.35 m from the head by default"
-   (1.0 + 0.35). Code uses 1.2 (so the curve radius is 1.55 m); `ANCHOR_DISTANCE_DEFAULT` is the one place to change.
+1. Anchor distance: 1.2 m (so the curve radius is 1.55 m); `ANCHOR_DISTANCE_DEFAULT` is the one place to change.
 2. Dock slider pill height is not specified; `DOCK_SLIDER_HEIGHT = 0.035` is assumed (affects stack spacing).
 3. Unlock and mover button vertical offset below the bottom edge is not given; assumed 18 mm like the dock buttons.
 4. Close button "4 mm in from the right edge": taken as the button centre.
@@ -73,8 +72,8 @@ let cmds = st.dashboard.apply(DashEvent::ToggleOverlay);   // -> Command (D-Bus 
 6. Picture and layout can disagree for a frame just after a resize; the host then stretches the picture slightly.
 7. Tile `pinned` entry rects (shelf) are used for docked/detached windows; for `tile: true` they are assumed identical in size
    to the tile.
-8. Docked window that is also a tile: Hide/HideAll move it to the shelf (not the desktop), per DBUS `HideAll`. Launcher
+8. Docked window that is also a tile: Hide/HideAll move it to the shelf (not the desktop), per D-Bus `HideAll`. Launcher
    `ActivateItem` on such a window is ambiguous in the docs.
 9. Docked copies below 0.3 opacity take no input but still occlude while visible (assumed).
-10. Not covered here (other areas of FEATURES 2/4/6): click freeze, cursor ownership, scrolling, dock/undock animations,
-    stray laser, glow drawing. The launcher/keyboard panels' own placement (FEATURES 3.x) is also not here.
+10. Not covered here: click freeze, cursor ownership, scrolling, dock/undock animations,
+    stray laser, glow drawing. The launcher/keyboard panels' own placement is also not here.

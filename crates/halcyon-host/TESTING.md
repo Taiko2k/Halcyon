@@ -33,10 +33,10 @@ then shows `Hello` OK and `[dbus] ItemsChanged: N items`. The token is stored in
 until the binary changes. Quit with `pkill -INT halcyon-host` (or the menu button, see 6).
 From now on Envision can start it: enable "Halcyon (host)" in the plugin list.
 
-## 2. The dock looks like the reference
+## 2. The dock looks right
 
 Put the headset on. Below the (empty) window area, about 35 cm in front of the anchor and
-47 cm lower: the smoked island (`CONCEPT/old/launcher-smoked-island-ref.png`).
+47 cm lower: the smoked island.
 
 - [ ] Favorite apps with their real icons; apps without an icon show their initial on a tile.
 - [ ] A separator, the Halcyon symbol, the clock (24 h, local time).
@@ -96,9 +96,7 @@ For each of the three windows:
 
 ## 8. Voice, agent orb, bubbles, haptics
 
-Build everything (voice uses ROCm/HIP, so `/opt/rocm/bin` must be on PATH):
-`PATH=/opt/rocm/bin:$PATH CARGO_TARGET_DIR=target/host cargo build --release -p halcyon-host`, and the agent
-module: `(cd crates/halcyon-host/modules/agent && CARGO_TARGET_DIR=../../../../target/host cargo build --release --target wasm32-unknown-unknown)`.
+Build everything with `tools/build-host.sh`.
 Models: `~/.local/share/halcyon/models/ggml-large-v3-turbo.bin` (+ `ggml-base.en.bin` for live partials). The log shows
 `[voice] model ready` within about a second of starting (loaded on a worker thread; frames never wait).
 
@@ -361,7 +359,7 @@ the repository root with `tools/build-host.sh`. For the first pass use
 `target/host/release/halcyon-host --runtime openvr --fake-bridge`. Repeat with the
 real GNOME extension by omitting `--fake-bridge`.
 
-- [ ] Confirm the log identifies SteamVR, the headset GPU and the expected eye size. Check that the validation layer is enabled.
+- [ ] Confirm the log identifies SteamVR, the headset GPU and the expected eye size. Start it with `HALCYON_VALIDATION=1` and check that the validation layer is enabled.
 - [ ] Start hidden. Select the Halcyon tab, check its icon and message, then dismiss the SteamVR dashboard. Focus should return to Halcyon. Selecting the tab again while Halcyon is open should keep it open.
 - [ ] Check right Index and Touch stick click, left Vive application menu or left WMR menu, SteamVR rebinding, Enter and `halcyonctl toggle`. Turn and tilt your head before reopening. Placement should follow yaw only. Hiding should keep windows alive and hide every world overlay.
 - [ ] Check a flat panel and three curved tiles against the fake grid. Verify upright text, uncropped edges, aspect, curvature towards the viewer, popup order, transparency and sRGB brightness. Resize and reopen windows repeatedly. Watch for stale textures.
@@ -374,5 +372,5 @@ real GNOME extension by omitting `--fake-bridge`.
 - [ ] With both runtimes available, confirm auto prefers Monado. With `--runtime openxr`, repeat the Monado checks above, including Home and OverGame transitions, system toggle, lasers, haptics, play-space grab, games and input blocking.
 
 The independent Vulkan check needs a Vulkan 1.3 device and no headset. Run
-`cargo test -p halcyon-host vulkan_transfer_and_layer_order -- --ignored`
+`HALCYON_VALIDATION=1 cargo test -p halcyon-host vulkan_transfer_and_layer_order -- --ignored`
 with the Khronos validation layer installed.

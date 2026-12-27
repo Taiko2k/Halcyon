@@ -54,7 +54,8 @@ Events: `Ready{load_ms}` (model loaded), `Recording{level}` (0..1, log-scaled RM
 - Runtime fallback: if the model fails to initialise with `Device::Gpu`, the worker logs it, retries with
   `Device::Cpu` and emits `VoiceEvent::Notice("Speech runs on the CPU (GPU backend unavailable): slower")`
   (not an `Error`). The host shows it once with the next dictation.
-- AVX2/FMA: whisper-rs-sys passes `-march=x86-64`; the workspace `.cargo/config.toml` `[env]` sets `GGML_NATIVE=ON`, so builds use what the building machine's CPU supports.
+- CPU code: the workspace `.cargo/config.toml` `[env]` sets `GGML_NATIVE=OFF`, which builds for any x86-64 CPU with AVX2, FMA and F16C. `GGML_NATIVE=ON` in the environment builds for the building machine's CPU instead. After a change, run `cargo clean --release -p whisper-rs-sys` (with the same `CARGO_TARGET_DIR`).
+- Vulkan shaders: `tools/whisper-build.cmake` (set in the same file) adds a missing include guard, without which glslc 2026.5 rejects some of them.
 - whisper-rs 0.16 bug worked around: `set_abort_callback_safe` casts the user pointer to the wrong type
   (segfault); we pass `F = Box<dyn FnMut() -> bool>` (leaks one tiny box per pass).
 - Debug: `HALCYON_VOICE_DUMP=file.wav` saves the raw capture; `HALCYON_VOICE_NO_FA=1` disables flash attention (Whisper logs are not routed).

@@ -1,4 +1,4 @@
-//! The agents' orbs in the host, one for each agent that is on (PLAN "Orb design"): halcyon-orb drawn into the lasers' projection
+//! The agents' orbs in the host, one for each agent that is on: halcyon-orb drawn into the lasers' projection
 //! pass (depth-tested against the window and panel occluders), placed relative to the dashboard
 //! anchor (above and right, about 1.1 m from the head), grabbable with the trigger or grip, and remembered.
 //! The animation state comes from the agent, the voice level and the approval state.
@@ -20,7 +20,7 @@ const NEXT: Vec3 = Vec3::new(0.0, -0.27, 0.0);
 const CLEAR: f32 = 0.18;
 
 pub fn settings_path() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/halcyon/orb.json")
+    crate::panels::dashboard_settings::folder().unwrap_or_default().join("orb.json")
 }
 
 fn vec3(v: &serde_json::Value) -> Option<Vec3> {

@@ -1,5 +1,5 @@
 //! Client of the desktop bridge: the GNOME extension, or halcyon-kde on KDE Plasma (ported from the first prototype; own token file, since the
-//! extension approves per executable path)'s `org.halcyon.Bridge1` (see CONCEPT/DBUS.md).
+//! extension approves per executable path)'s `org.halcyon.Bridge1`.
 //!
 //! All calls go over ONE session-bus connection: approval (`Hello`) and dashboard ownership
 //! are per bus connection. Input calls run on a worker thread so they never stall a frame.
@@ -325,7 +325,7 @@ impl Bridge {
             "ResizeWindow" => unit(p.call_method(method, &(s(0)?, n(1)? as i32, n(2)? as i32))),
             "LockWindow" => unit(p.call_method(method, &(s(0)?, n(1)? as i32))),
             "HideAll" | "PressEnter" => unit(p.call_method(method, &())),
-            // The VR keyboard: evdev key code, pressed (DBUS.md; the extension checks focus).
+            // The VR keyboard: evdev key code, pressed (the extension checks focus).
             "KeyCode" => {
                 let code = n(0)?;
                 ensure!(code >= 1.0 && code <= 767.0 && code.fract() == 0.0, "KeyCode: bad key code {code}");
@@ -746,7 +746,7 @@ pub enum InputCmd {
     NewTab { window: String, at: (f64, f64) },
     /// `PointerScroll(d dx, d dy)`; positive dy = down, ~10 per wheel notch
     Scroll(f64, f64),
-    /// `FocusWindow(s id)` (PLAN 4: clicking a tile focuses that window first)
+    /// `FocusWindow(s id)` (clicking a tile focuses that window first)
     Focus(String),
     /// `TypeText(s text)` (voice dictation)
     Text(String),

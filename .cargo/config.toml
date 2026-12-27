@@ -1,8 +1,10 @@
-# whisper-rs-sys builds whisper.cpp with -march=x86-64, which leaves AVX2/FMA off and makes the
-# CPU path several times slower. Build for the CPU of the machine doing the build instead.
-# For a binary that also runs on older CPUs, build with GGML_NATIVE=OFF.
 [env]
-GGML_NATIVE = "ON"
+# whisper.cpp's CPU code: for any x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015), not just
+# the one doing the build. GGML_NATIVE=ON in the environment builds for this machine's CPU instead,
+# which an older CPU needs.
+GGML_NATIVE = "OFF"
+# Makes its Vulkan shaders compile with newer glslc versions.
+CMAKE_PROJECT_INCLUDE_BEFORE = { value = "tools/whisper-build.cmake", relative = true }
 
 # Whisper on ROCm/HIP (the default voice backend): 0.2-0.3 s per transcription, no VR frame stalls.
 # CMake builds for the GPUs it finds in this machine; set AMDGPU_TARGETS (e.g. gfx1100) to choose.

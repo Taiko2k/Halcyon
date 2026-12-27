@@ -1,4 +1,4 @@
-//! Dev control: `org.halcyon.Dev` on the session bus (PLAN 6.6), own connection (not the
+//! Dev control: `org.halcyon.Dev` on the session bus, own connection (not the
 //! bridge's). Methods:
 //! - `CaptureEyes(s dir) -> (as paths)`: left/right PNGs of what we composite (debug composite
 //!   of this frame's layers), written into `dir`.

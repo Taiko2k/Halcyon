@@ -1,7 +1,6 @@
 //! Design tokens loaded from TOML. Widgets and apps read *only* tokens (no literals), so a new
-//! design language is a new theme file. `Theme::default()` is the built-in Halcyon Float
-//! (FEATURES 12); a file given to `Theme::parse_over` overrides tokens by name, anything it
-//! omits falls back to the base, so a partial or broken file never breaks startup.
+//! design language is a new theme file. `Theme::default()` is the built-in Halcyon Float;
+//! a file given to `Theme::parse_over` overrides tokens by name, anything it omits falls back to the base, so a partial or broken file never breaks startup.
 //!
 //! Token spaces (all flat string-keyed, dots allowed, so new widgets can add their own):
 //! - `[colors]`  name = "#RRGGBB[AA]" | "othername" | "othername@0.5" (alias with alpha scale)
@@ -10,7 +9,7 @@
 //!   rect), stops = [[at, "colour"], ...]
 //! - `[text.<name>]` font style: family, size, weight, color, tabular, line_height (ratio)
 //! - Shadows use a `shadow.<name>` color and matching dims for offset, blur and spread.
-//! - `[glass.<name>]` smoked-glass material parameters (FEATURES 9)
+//! - `[glass.<name>]` smoked-glass material parameters
 //! - top-level: name, scale (supersampling), text_gamma (renderer hint), motion.* in [dims] (ms)
 
 use crate::display::*;
@@ -335,7 +334,7 @@ impl Theme {
         })
     }
 
-    /// A flat surface (FEATURES 12): fill `sheet.<name>`, radius `sheet.<name>.radius`
+    /// A flat surface: fill `sheet.<name>`, radius `sheet.<name>.radius`
     /// and shadow `shadow.sheet.<name>`. Most panels use this; glass is kept for a few
     /// elements (the keyboard, select popups).
     pub fn surface(&self, name: &str) -> (Fill, Radii, Option<Shadow>) {

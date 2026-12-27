@@ -3,7 +3,7 @@
 //! the lasers layer, and hits. Settings persistence is in settings.rs.
 
 pub mod border;
-/// Close and minimize buttons above a window's top edge (FEATURES 4.6 to 4.8).
+/// Close and minimize buttons above a window's top edge.
 pub mod browsers;
 pub mod buttons;
 pub mod failures;

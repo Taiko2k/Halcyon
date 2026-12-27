@@ -21,7 +21,7 @@ pub const SIGNAL: &str = "Games";
 pub const QUIT_CALL: &str = "games.quit";
 
 const MM: f32 = 0.001;
-/// The 3.5 cm mover band between the launcher and the row (FEATURES 3.14, 7.1).
+/// The 3.5 cm mover band between the launcher and the row.
 const MOVER_BAND: f32 = 35.0;
 /// The row: a 60 px island (like the keyboard button) with 48 px cells and 36 px icons.
 const ISLAND_H: f32 = 60.0;

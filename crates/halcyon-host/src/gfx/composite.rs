@@ -1,4 +1,4 @@
-//! Debug composite for `CaptureEyes` (PLAN 6.6 "Eye capture"): re-composites, per eye, exactly
+//! Debug composite for `CaptureEyes`: re-composites, per eye, exactly
 //! the layers this frame submits (projection layers and quads, back to front) the way the
 //! runtime would — quads with premultiplied alpha, sampled once with a bilinear tap — into an
 //! RGBA8 sRGB image, and reads it back for PNGs. It shows what *we* composite; the game under an

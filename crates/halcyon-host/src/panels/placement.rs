@@ -2,7 +2,7 @@
 //! from halcyon-layout while no module provides one) resolved against the anchor, plus hit tests
 //! that map a laser to virtual-monitor logical px.
 //!
-//! Split (PLAN 6.3): the module decides *where* windows go (flat/curved/popups, from the
+//! Split: the module decides *where* windows go (flat/curved/popups, from the
 //! extension's layout, with halcyon-layout); the host only resolves the frames every frame,
 //! draws the quads, builds the occluders and maps hits back to `PointerMotion` coordinates.
 

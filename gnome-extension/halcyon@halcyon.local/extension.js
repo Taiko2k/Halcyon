@@ -313,7 +313,7 @@ export default class HalcyonExtension extends Extension {
     enable() {
         this._dash = null; // {sessionPath, streamPath, nodeId, connector, monitorIndex, ownerName, ...}
         this._tiles = []; // MetaWindow[] in row order, on the dashboard
-        // Tiles locked into a side slot (FEATURES 2.12). The one tile not in this set is the
+        // Tiles locked into a side slot. The one tile not in this set is the
         // main window, always first in `_tiles`; switching apps only ever replaces it.
         this._locked = new Set();
         // Detached windows still being carried: the slot they came out of (`_slotOf`). Dropped on
@@ -2242,7 +2242,7 @@ export default class HalcyonExtension extends Extension {
         this._queueItemsChanged();
     }
 
-    // FEATURES 2.12: a shown window becomes the main window (first in the row) and the
+    // A shown window becomes the main window (first in the row) and the
     // previous main window goes back to the desktop; `lock` adds it as a new side slot at the
     // right end instead. Locked windows are never touched by switching.
     _addTile(w, lock = false) {

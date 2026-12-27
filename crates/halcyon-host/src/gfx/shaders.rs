@@ -1,5 +1,5 @@
 //! The host's own shaders (lasers layer, window filter, panels, debug composite), compiled at
-//! runtime with shaderc (PLAN 6.6). The GLSL in `crates/halcyon-host/shaders/` is embedded as the
+//! runtime with shaderc. The GLSL in `crates/halcyon-host/shaders/` is embedded as the
 //! built-in default; a file of the same name in the override directory replaces it (by default
 //! the repo's shader directory itself, so editing a shader there hot-reloads it).
 //!

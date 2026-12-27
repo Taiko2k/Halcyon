@@ -51,7 +51,7 @@ impl Anchor {
     pub fn head_local(&self) -> Vec3 {
         Vec3::new(0.0, 0.0, self.distance)
     }
-    /// Radius of the curve and the head-to-main-area distance (FEATURES 2.7): anchor distance + 0.35.
+    /// Radius of the curve and the head-to-main-area distance: anchor distance + 0.35.
     pub fn curve_radius(&self) -> f32 {
         self.distance - MAIN_AREA_OFFSET.z
     }
@@ -193,7 +193,7 @@ pub struct Panel {
     pub source: Rect,
     /// Metres per logical px of this panel.
     pub mpp: f32,
-    /// Rounded-corner radius in metres (FEATURES 2.10).
+    /// Rounded-corner radius in metres.
     pub corner_radius: f32,
     pub opacity: f32,
     pub interactive: bool,
@@ -294,7 +294,7 @@ fn corner_radius_m(size_px: Vec2, mpp: f32, gnome_scale: f32) -> f32 {
     r_logical * mpp
 }
 
-/// Default pose for a detached window with no remembered place: in front of the head (FEATURES 5.6).
+/// Default pose for a detached window with no remembered place: in front of the head.
 pub fn default_detached_pose(anchor: &Anchor) -> Pose {
     let yaw = Quat::from_rotation_y(anchor.yaw);
     let dist = anchor.curve_radius();
@@ -334,7 +334,7 @@ fn slot_positions(layout: &ExtLayout, settings: &LayoutSettings) -> Vec<f32> {
 
 /// Compute every panel in stage space.
 ///
-/// * `overlay_visible == false` drops tiles and their popups (docked and detached windows stay, FEATURES 1.7).
+/// * `overlay_visible == false` drops tiles and their popups (docked and detached windows stay).
 /// * Tiles come from `layout.tiles`; the extension has already tiled them, only the 3D mapping is done here.
 pub fn place(
     layout: &ExtLayout,
@@ -504,7 +504,7 @@ pub fn place(
     out
 }
 
-/// FEATURES 2.11: the window GNOME names, else the one containing the popup's centre, else the nearest.
+/// The window GNOME names, else the one containing the popup's centre, else the nearest.
 pub fn resolve_popup_parent(named: Option<&str>, popup: Rect, known: &[(String, Rect)]) -> Option<String> {
     if let Some(n) = named
         && known.iter().any(|(id, _)| id == n)
@@ -521,7 +521,7 @@ pub fn resolve_popup_parent(named: Option<&str>, popup: Rect, known: &[(String, 
         .map(|(id, _)| id.clone())
 }
 
-/// Dock helpers (FEATURES 5.2/5.3), in the docked panel's local frame (metres).
+/// Dock helpers, in the docked panel's local frame (metres).
 pub fn dock_slider_center(panel_size: Vec2) -> Vec2 {
     Vec2::new(0.0, panel_size.y * 0.5 + 0.006 + DOCK_SLIDER_HEIGHT * 0.5)
 }

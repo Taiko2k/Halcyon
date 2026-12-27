@@ -1,4 +1,4 @@
-//! The status row (concept2): a light clock and the date, then a battery for the headset, each
+//! The status row: a light clock and the date, then a battery for the headset, each
 //! controller and trackers, above the main window's top-left corner. No backing panel: the
 //! text floats on a soft shadow. Batteries come from the host (`system.batteries`, read
 //! through libmonado); a device that reports none is left out, and the row shows only the

@@ -1,4 +1,4 @@
-//! The Halcyon host <-> module interface (PLAN 6.3, 12).
+//! The Halcyon host <-> module interface.
 //!
 //! Modules are core WebAssembly (`wasm32-unknown-unknown`) without WASI. Everything that crosses
 //! the boundary is a postcard-encoded value from this crate, written into / read from the
@@ -158,7 +158,7 @@ pub struct ModuleInfo {
     pub state_version: u32,
     /// What the module wants to receive beyond its own panels' input.
     pub subscriptions: Vec<Topic>,
-    /// Capabilities the module asks for (PLAN 12.3). The host grants a subset; a command that
+    /// Capabilities the module asks for. The host grants a subset; a command that
     /// needs an ungranted capability fails with [`CommandResult::Denied`].
     pub capabilities: Vec<Capability>,
 }
@@ -184,7 +184,7 @@ pub enum Topic {
     Clock,
 }
 
-/// A permission (PLAN 12.3). Coarse for now; grants are host policy.
+/// A permission. Coarse for now; grants are host policy.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Capability {
     /// Drive the GNOME extension (show/hide windows, input injection).
@@ -219,7 +219,7 @@ pub struct Poses {
     pub head: Pose,
     /// Aim poses, `None` while the hand is not tracked.
     pub hands: [Option<Pose>; 2],
-    /// The dashboard anchor (PLAN 6.4), if placed.
+    /// The dashboard anchor, if placed.
     pub anchor: Option<Pose>,
 }
 
@@ -236,7 +236,7 @@ pub enum Event {
     /// Result of an earlier command of this module.
     CommandResult { id: CommandId, result: CommandResult },
     /// A D-Bus signal of the extension ([`Topic::Bridge`]). `LayoutChanged`: body is the layout
-    /// JSON (DBUS.md). `ItemsChanged`: body is the current `ListItems` JSON (the host fetches it),
+    /// JSON. `ItemsChanged`: body is the current `ListItems` JSON (the host fetches it),
     /// each item with an added `"icon_ok": bool` (the host can resolve its icon).
     /// `TextFocus`: body is a JSON [`TextFocus`].
     BusSignal { name: String, body: String },
@@ -247,7 +247,7 @@ pub enum Event {
     Clock { unix_s: i64, utc_offset_s: i32 },
     /// Once a second with [`Topic::FrameStats`].
     FrameStats(FrameStats),
-    /// A typed object was dropped on one of the module's panels or nodes (PLAN 12.2).
+    /// A typed object was dropped on one of the module's panels or nodes.
     ObjectDropped { target: object::DropTarget, object: ObjectRef },
     /// A typed object the module offered was picked up / ended up somewhere.
     ObjectPicked { object: ObjectRef },
@@ -345,7 +345,7 @@ pub enum PanelUpdate {
     Remove { id: PanelId },
 }
 
-/// A flat UI panel: its own quad layer and swapchain on the host (PLAN 6.3), redrawn only when
+/// A flat UI panel: its own quad layer and swapchain on the host, redrawn only when
 /// its display list changes. The panel's logical pixel size and supersampling scale are the
 /// display list's `size` and `scale`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -357,14 +357,14 @@ pub struct PanelDesc {
     pub display: display::DisplayList,
     /// Whether the panel takes pointer input (hit testing, lasers end on it).
     pub interactive: bool,
-    /// Typed objects that may be dropped on this panel (PLAN 12.2).
+    /// Typed objects that may be dropped on this panel.
     pub accepts: Vec<ObjectKind>,
 }
 
 /// Where a panel sits.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum Placement {
-    /// Relative to the dashboard anchor (PLAN 6.4: 1.2 m in front of the head at open, yaw
+    /// Relative to the dashboard anchor (1.2 m in front of the head at open, yaw
     /// only): x right, y up, z towards the user, metres. Dashboard module panels use the
     /// dashboard's curved coordinates when its runtime supports cylinder layers.
     Anchor(Pose),
@@ -392,7 +392,7 @@ pub enum CommandKind {
     Bridge { method: String, args_json: String },
     /// Store a value under the module's own settings key space. Needs [`Capability::Settings`].
     SetSetting { key: String, value_json: String },
-    /// Load a glTF/GLB or image file in the background as `asset` (PLAN 12.2a). Needs
+    /// Load a glTF/GLB or image file in the background as `asset`. Needs
     /// [`Capability::Assets`]. The result arrives as a command result.
     LoadAsset { asset: scene::AssetId, path: String },
     /// Show a short message in VR (errors, "building..." indicators).

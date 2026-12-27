@@ -27,7 +27,7 @@ pub use params::{GridParams, Params, SkyParams};
 pub use lighting::{lighting_map, LightingMap};
 pub use reload::{ReloadJob, ReloadWorker};
 
-/// Which environment is drawn (PLAN 3.6, FEATURES 10.5).
+/// Which environment is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvMode {
     /// Halcyon alone: sky and floor grid are drawn.

@@ -1,7 +1,7 @@
 //! Hard-grip window gestures: pull a tile out of the row to detach it, carry a detached window
 //! on the laser, drop it back over the row to re-attach it, or drop it on the other wrist to
 //! dock it there. Pure geometry and thresholds; the host owns the grab state and sends the
-//! `SetPin` calls (DBUS.md).
+//! `SetPin` calls.
 //!
 //! A grabbed window behaves like a grabbed object: the point where it was gripped stays on the
 //! laser at the distance it had when the grip closed, and the window turns to face the head.
@@ -23,7 +23,7 @@ pub const ROW_DROP_MARGIN: f32 = 0.08;
 /// it) counts as pushed back into the row, even before the laser has left the row once.
 pub const ROW_DROP_DEPTH: f32 = 0.06;
 /// ASSUMED: where the watch plane sits in each hand's *aim* frame (the docked copies stack on
-/// it, FEATURES 5.1): on the outer side of the wrist, about 13 cm behind the aim origin, facing
+/// it): on the outer side of the wrist, about 13 cm behind the aim origin, facing
 /// away from the body. Tune on a headset.
 pub const WRIST_IN_AIM: Vec3 = Vec3::new(0.035, 0.0, 0.13);
 
@@ -89,7 +89,7 @@ pub fn tilt_step(tilt: f32, x: f32, dt: f32) -> f32 {
     (tilt + rate * dt).clamp(-TILT_MAX, TILT_MAX)
 }
 
-/// Carried-window distance along the laser (metres from the aim origin), FEATURES 4.12's range.
+/// Carried-window distance along the laser (metres from the aim origin).
 pub const REACH_MIN: f32 = 0.35;
 pub const REACH_MAX: f32 = 4.0;
 /// Push/pull speed at full thumbstick deflection, metres per second (4.12).
@@ -152,7 +152,7 @@ pub fn wrist_target(origin: Vec3, dir: Vec3, grabbed: Vec3, wrists: &[(Wrist, Ve
 }
 
 /// Sideways move (in the row's plane) that also lifts a gripped tile out to carry it, so it can
-/// be dropped into the side slot (FEATURES 2.12a). Pulling towards the user still works too.
+/// be dropped into the side slot. Pulling towards the user still works too.
 pub const SLIDE_OUT: f32 = 0.12;
 
 /// Whether the gripped point moved [`SLIDE_OUT`] along the tile's plane since the grip.
@@ -164,7 +164,7 @@ pub fn slid_out(start: Vec3, now: Vec3, normal: Vec3) -> bool {
 /// Gap between neighbouring slots (m), including clearance for the corner grip.
 pub const SIDE_SLOT_GAP: f32 = 0.060;
 
-/// The empty side slot right of the row's rightmost tile (FEATURES 2.12a): same size and
+/// The empty side slot right of the row's rightmost tile: same size and
 /// orientation, one tile width plus a gap to the right.
 pub fn side_slot_rect(rightmost: &DropRect) -> DropRect {
     let right = rightmost.pose.rotation * Vec3::X;

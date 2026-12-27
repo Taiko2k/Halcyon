@@ -1,4 +1,4 @@
-//! Moving a free panel with the grip (FEATURES 7.2): the grabbed point stays on the laser at
+//! Moving a free panel with the grip: the grabbed point stays on the laser at
 //! the distance it was grabbed at, and the panel keeps turning towards the head while it moves.
 //! Positions are in the dashboard anchor's frame.
 //!

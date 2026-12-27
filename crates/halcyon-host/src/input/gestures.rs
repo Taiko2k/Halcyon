@@ -1,4 +1,4 @@
-//! B / Y gesture recogniser (PLAN 4). Small and separate: it sees only press/release of B/Y per
+//! B / Y gesture recogniser. Small and separate: it sees only press/release of B/Y per
 //! hand, whether the laser is on a window at press time, and the clock; it emits [`Action`]s.
 //! The app turns them into bridge calls (right click), the play-space grab, and the voice hook
 //! (dictation / agent; crates/halcyon-voice, not wired yet).

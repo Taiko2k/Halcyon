@@ -49,7 +49,7 @@ impl LayoutState {
         place(layout, &self.anchor, &self.settings, &self.pins, wrists, self.dashboard.overlay == Overlay::Visible)
     }
 
-    /// Detach a window exactly where its tile is now (unlock button, FEATURES 4.10): remember the tile's pose.
+    /// Detach a window exactly where its tile is now (unlock button): remember the tile's pose.
     pub fn remember_detach_pose(&mut self, window: &str, placement: &Placement) {
         if let Some(t) = placement.tile(window) {
             self.pins.detached.insert(window.to_owned(), t.pose);

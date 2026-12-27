@@ -1,4 +1,4 @@
-//! The desktop's keyboard layout for the VR keyboard (FEATURES 7.5): GNOME's current input
+//! The desktop's keyboard layout for the VR keyboard: GNOME's current input
 //! source (`org.gnome.desktop.input-sources`) or KDE's current layout (`kxkbrc`), compiled with
 //! libxkbcommon and turned into legends per evdev key code. Modules get it as the `Keymap` bus signal (JSON, see
 //! [`Keymap`]); the keyboard itself sends evdev codes back (`KeyCode`), which the desktop

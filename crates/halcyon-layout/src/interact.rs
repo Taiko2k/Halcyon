@@ -1,5 +1,5 @@
-//! Window buttons, resize grip, scale sliders, window modes, distance stick and the mover swing
-//! (FEATURES 2.3, 2.12, 2.13, 3.14, 4.x, 5.2). All pure functions of their arguments.
+//! Window buttons, resize grip, scale sliders, window modes, distance stick and the mover swing.
+//! All pure functions of their arguments.
 //!
 //! Window-plane coordinates: metres from the window centre, +x right, +y up.
 
@@ -34,7 +34,7 @@ impl Edges {
 /// Which edge or corner a laser at `local` (in the window plane, relative to the window centre) points at.
 ///
 /// `showing` = the glow is already up for this window (sticky hover): the reach grows from 80 mm to 120 mm.
-/// Inside the window there is no grip. Within 60 mm of a corner point both axes are grabbed (FEATURES 4.3).
+/// Inside the window there is no grip. Within 60 mm of a corner point both axes are grabbed.
 pub fn resize_hit(local: Vec2, size: Vec2, showing: bool) -> Option<Edges> {
     let half = size * 0.5;
     let ox = local.x.abs() - half.x;
@@ -113,7 +113,7 @@ pub fn resize_preview(
     Some(ResizePreview { size_px, center, size_m: size_px * mpp })
 }
 
-/// Square-cornered outline 18 mm outside the window (FEATURES 4.1). Returns (half size, radius).
+/// Square-cornered outline 18 mm outside the window. Returns (half size, radius).
 pub fn glow_outline(size: Vec2) -> (Vec2, f32) {
     (size * 0.5 + Vec2::splat(GLOW_OUTLINE_OFFSET), GLOW_CORNER_RADIUS)
 }
@@ -139,7 +139,7 @@ pub struct Button {
     pub center: Vec2,
 }
 
-/// Button centres for a window of `size` metres (FEATURES 4.6-4.11). `detached` swaps the dock/unlock set
+/// Button centres for a window of `size` metres. `detached` swaps the dock/unlock set
 /// for mover + send-back.
 pub fn window_buttons(size: Vec2, detached: bool) -> Vec<Button> {
     let h = size * 0.5;
@@ -170,7 +170,7 @@ pub fn pick_button(buttons: &[Button], local: Vec2) -> Option<ButtonKind> {
         .map(|(k, _)| k)
 }
 
-/// The two buttons above a window's top edge: close, and minimize 52 mm to its left (FEATURES 4.7, 4.8).
+/// The two buttons above a window's top edge: close, and minimize 52 mm to its left.
 pub fn top_buttons(size: Vec2) -> [Button; 2] {
     let close = Vec2::new(size.x * 0.5 - CLOSE_INSET_X, size.y * 0.5 + CLOSE_UP);
     [Button { kind: ButtonKind::Close, center: close }, Button { kind: ButtonKind::Minimize, center: close - Vec2::new(BUTTON_SPACING, 0.0) }]
@@ -231,7 +231,7 @@ pub fn stick_deflection(v: f32) -> f32 {
     }
 }
 
-/// If both lasers are on the bar the stronger deflection wins (FEATURES 2.3).
+/// If both lasers are on the bar the stronger deflection wins.
 pub fn stronger_stick(a: f32, b: f32) -> f32 {
     if a.abs() >= b.abs() { a } else { b }
 }
@@ -242,7 +242,7 @@ pub fn dashboard_distance_step(distance: f32, stick_y: f32, dt: f32) -> f32 {
     clamp_distance(distance + stick_deflection(stick_y) * DISTANCE_SPEED * dt)
 }
 
-/// Detached window: 0.35 to 4.0 m from the head, up to 0.9 m/s (FEATURES 4.12).
+/// Detached window: 0.35 to 4.0 m from the head, up to 0.9 m/s.
 pub fn detached_distance_step(distance: f32, stick_y: f32, dt: f32) -> f32 {
     let dt = dt.clamp(0.0, DISTANCE_MAX_DT);
     (distance + stick_deflection(stick_y) * DETACHED_SPEED * dt).clamp(DETACHED_DISTANCE_MIN, DETACHED_DISTANCE_MAX)
@@ -320,7 +320,7 @@ impl Anchor {
             self.pitch = p;
         }
     }
-    /// Reopening puts the dashboard straight ahead again (FEATURES 3.14).
+    /// Reopening puts the dashboard straight ahead again.
     pub fn recentre(&mut self, head_yaw: f32) {
         self.yaw = head_yaw;
         self.pitch = 0.0;

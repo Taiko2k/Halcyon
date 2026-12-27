@@ -4,8 +4,7 @@ The host of the Halcyon rewrite. It runs an XR_EXTX_overlay session on Monado an
 dashboard windows (one quad per window, flat for 1-2, curved for 3+, popups in front), the dock
 (the `dashboard` wasm module, drawn by halcyon-ui), the environment (halcyon-env) and lasers, with
 full pointer input on windows and module panels. It also offers a local dev control interface.
-Design: `CONCEPT/PLAN.md` (3, 4, 6.3 to 6.6, 9, 12), `CONCEPT/FEATURES.md` (2, 3) and
-`CONCEPT/DBUS.md`. Headset checks: [TESTING.md](TESTING.md).
+Headset checks: [TESTING.md](TESTING.md).
 
 ## SteamVR (OpenVR overlay)
 
@@ -96,9 +95,9 @@ shaders/        host GLSL (compiled at startup; this directory is the default ov
 3. One quad per module panel (the dock).
 4. Projection with lasers and pointer rings. It uses premultiplied alpha and is depth-tested against window and panel rects drawn 0.5 mm behind them.
 
-**Toggle (PLAN 3.6).** In Home, the toggle hides only the dashboard. In OverGame, hidden means zero layers are submitted. When the dashboard is shown again, the anchor is placed 1.2 m in front of the head, using yaw only.
+**Toggle.** In Home, the toggle hides only the dashboard. In OverGame, hidden means zero layers are submitted. When the dashboard is shown again, the anchor is placed 1.2 m in front of the head, using yaw only.
 
-**Gestures (PLAN 4).** The trigger and A/X give a left click with holds.
+**Gestures.** The trigger and A/X give a left click with holds.
 
 | Button | Gesture | Action |
 |---|---|---|
@@ -125,9 +124,9 @@ shaders/        host GLSL (compiled at startup; this directory is the default ov
 - `modules/agent`: transcript widget, bubbles, stop button (halcyon-ui). The host feeds it `Voice`, `Agent` and `OrbPose` BusSignals (Topic::Bridge); it answers with `CommandKind::Host` (`agent.stop`, `agent.approve`) and haptics.
 - `halcyonctl voice ...` drives all of it without a headset (TESTING.md section 8).
 
-**Dashboard: module / host split (PLAN 6.3).** The `dashboard` module owns the rules, the host owns the pixels and the input:
+**Dashboard: module / host split.** The `dashboard` module owns the rules, the host owns the pixels and the input:
 - The host forwards the extension's state to modules subscribed to `Topic::Bridge` as `BusSignal`s: `ItemsChanged` (body: the `ListItems` JSON, each item with `"icon_ok"`: the host found an icon file) and `LayoutChanged` (the layout JSON). It also sends `Theme` (the theme TOML, at load and on change), `Clock` (once a second), `OverlayVisible` / `OverGame`. A (re)loaded module gets all of it again.
-- The module draws the dock (FEATURES 3: island at (0, -0.47, -0.35) from the anchor, 1 mm/px, 2x supersampled; items with running/shown state, tooltip, Halcyon symbol, clock) and offers each item as an object (GetContext shows it under the pointer).
+- The module draws the dock (island at (0, -0.47, -0.35) from the anchor, 1 mm/px, 2x supersampled; items with running/shown state, tooltip, Halcyon symbol, clock) and offers each item as an object (GetContext shows it under the pointer).
 - Clicks become `CommandKind::Bridge` calls (`ActivateItem`, `HideAll`, ...; `Capability::Bridge`). The host runs them on a worker thread, whitelisted (no Hello/OpenDashboard/pointer calls), and returns the result as `CommandResult`.
 - The module computes the window placement with halcyon-layout and sends it as `Output.windows` (`Capability::Windows`): poses relative to the anchor, sizes, source rects on the monitor. Only when it changes, because the host keeps it. The host resolves the frames every frame, draws the filtered quads, builds the occluders, and maps laser hits back to monitor px. The rules (curve, sizes, popups) are hot-reloadable that way and the host never waits on the module. Until a module sends a placement, the host uses halcyon-layout's placement itself (same rules, `placement::default_layout`).
 - Grants: a module named `dashboard` gets Bridge, Windows and Settings; others get Settings.
@@ -136,12 +135,12 @@ shaders/        host GLSL (compiled at startup; this directory is the default ov
 
 **UI rendering (halcyon-ui README, native integration).** One renderer on the host's queue, the embedded font table, the icon resolver (`app:<desktop id>` via the GIcon from ListItems or the desktop file, `appsym:<desktop id>` for the app's `-symbolic` icon from any icon theme (the colour icon when there is none), `icon:<name>` via Adwaita symbolic; halcyon-ui's built-in icons win). Each module panel gets an R8G8B8A8_SRGB swapchain of exactly `Renderer::target_size`; it is redrawn only when its display list changes, on capture, when the lighting switches (Home/OverGame), or for glass panels when the head moved > 5 mm relative to the panel. Glass lighting: the baked sky halved on the GPU to 256x128 and blurred (about 40 ms at startup and after an env reload); a neutral map over a game. The theme file (`--theme`, default `crates/halcyon-ui/themes/halcyon-float.toml`) is watched.
 
-**Modules (PLAN 6.3, 12.1).** The interface is `halcyon-proto`: postcard over core wasm, at `ABI_VERSION` 3.
+**Modules.** The interface is `halcyon-proto`: postcard over core wasm, at `ABI_VERSION` 3.
 - **Ids.** The host assigns each module a `ModuleId`. Ids local to a module are namespaced as `(ModuleId, id)`.
 - **Loading and swapping.** Compiling happens on the loader thread, never on the frame thread. A swap runs old `save`, then new `restore`, then an empty update.
 - **Crash handling.** A trap rolls back to the previous module and its last good state. After 3 traps in a row, the module is frozen.
 - **CPU limit.** Every call is bounded by wasmtime epochs: a 1 ms tick and a 250 ms deadline (`--module-deadline-ms`).
-- **Retained output.** Outputs are kept: panels, scene nodes and meshes (PLAN 12.2a; kept but not drawn yet), typed objects, and commands.
+- **Retained output.** Outputs are kept: panels, scene nodes and meshes (kept but not drawn yet), typed objects, and commands.
 
 ## Run
 
@@ -157,7 +156,7 @@ target/host/release/halcyon-host --headless --fake-bridge --fake-aim   # no XR a
 
 `--help` lists the options. `tools/install-envision-host-plugin.sh` registers tools/halcyon-host-run.sh in Envision as "Halcyon (host)" (`~/.local/share/applications/halcyon-host.desktop`). The log is appended to `$XDG_RUNTIME_DIR/halcyon-host.log`. The bridge token lives in `~/.config/halcyon/halcyon-host-token`.
 
-**`--fake-bridge`.** Replaces the extension: a canned app list (Files, Text Editor, Console, Calculator, Settings, and a running "Test App" without icon), an emulation of the extension's window handling and tiling rules (DBUS.md), and a generated test texture as the stream (one coloured panel per tile with a grid, a centre cross and its number as blocks). Pointer calls are logged. With `--fake-aim`, `halcyonctl aim dock:X,Y | win:N,X,Y` and `halcyonctl click [left|right]` drive the fake right controller, which is how the dock was tested without a headset (TESTING.md).
+**`--fake-bridge`.** Replaces the extension: a canned app list (Files, Text Editor, Console, Calculator, Settings, and a running "Test App" without icon), an emulation of the extension's window handling and tiling rules, and a generated test texture as the stream (one coloured panel per tile with a grid, a centre cross and its number as blocks). Pointer calls are logged. With `--fake-aim`, `halcyonctl aim dock:X,Y | win:N,X,Y` and `halcyonctl click [left|right]` drive the fake right controller, which is how the dock was tested without a headset (TESTING.md).
 
 **Hot reload.** It runs off the frame thread and watches:
 - `shaders/`, or `--shader-dir`. Shaders are recompiled on the watcher thread. If that fails, the old pipelines stay in use.

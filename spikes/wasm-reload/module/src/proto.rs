@@ -4,7 +4,7 @@
 //! Wire format: postcard. Everything crossing the boundary is plain retained data.
 //!
 //! Changing anything in this file is an interface change: bump `ABI_VERSION`. The host
-//! refuses modules that report a different version, and a host rebuild means a restart (PLAN 6.3).
+//! refuses modules that report a different version, and a host rebuild means a restart.
 
 #![allow(dead_code)] // each side uses a subset
 

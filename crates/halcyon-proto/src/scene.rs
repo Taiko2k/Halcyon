@@ -1,5 +1,5 @@
-//! Scene nodes: 3D objects a module puts into the depth-tested projection layer (PLAN 6.3,
-//! 12.2a). Phase 1 hosts accept and retain these but do not draw them yet; the shape is fixed now
+//! Scene nodes: 3D objects a module puts into the depth-tested projection layer.
+//! Phase 1 hosts accept and retain these but do not draw them yet; the shape is fixed now
 //! so procedural meshes, imported glTF/GLB models and grabbable typed objects fit without an
 //! interface break.
 //!
@@ -47,7 +47,7 @@ pub struct Node {
     pub mesh: Option<MeshRef>,
     pub material: Material,
     pub visible: bool,
-    /// The typed object this node stands for, if it can be grabbed (PLAN 12.2).
+    /// The typed object this node stands for, if it can be grabbed.
     pub object: Option<ObjectRef>,
     /// Typed objects that may be dropped onto this node.
     pub accepts: Vec<ObjectKind>,

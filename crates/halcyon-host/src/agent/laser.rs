@@ -1,4 +1,4 @@
-//! The agents' own lasers (CONCEPT/LOCAL-AGENT.md): from an orb to the file, folder or object that its
+//! The agents' own lasers: from an orb to the file, folder or object that its
 //! agent works on, with a border round that. Only what the user can see is pointed at. A tool is
 //! often done within a frame, so each shot stays for a moment, and the next one waits for it.
 

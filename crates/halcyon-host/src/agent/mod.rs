@@ -1,4 +1,4 @@
-//! The in-VR agent (PLAN "Priority track", 12.4): a headless coding agent as a child process in
+//! The in-VR agent: a headless coding agent as a child process in
 //! the Halcyon repo, one conversation kept across requests (the process stays alive; after a
 //! crash it is restarted and the conversation resumed). The backends map onto the same
 //! [`Ev`] events: Codex (`codex app-server`, default, `codex.rs`), Claude Code (stream-json,

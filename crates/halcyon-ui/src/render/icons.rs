@@ -1,4 +1,4 @@
-//! Icon rasterization (resvg) and the small built-in symbolic icon set (FEATURES 12.4).
+//! Icon rasterization (resvg) and the small built-in symbolic icon set.
 //! Built-ins are white-on-transparent so a `tint` recolours them; ids are `icon:<name>`.
 
 use super::ImageData;
@@ -53,7 +53,7 @@ fn body(id: &str) -> Option<&'static str> {
         "icon:check" => {
             "<path d='M4 12.5l5 5L20 6.5' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
-        // Keyboard keys (FEATURES 7.3: special keys are icons)
+        // Keyboard keys (special keys are icons)
         "icon:backspace" => {
             "<path d='M9 5h11a1.5 1.5 0 011.5 1.5v11A1.5 1.5 0 0120 19H9l-6.5-7z' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><path d='M11.5 9.5l5 5M16.5 9.5l-5 5' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
@@ -81,7 +81,7 @@ fn body(id: &str) -> Option<&'static str> {
         "icon:arrow-down" => {
             "<path d='M12 5v14M6.5 13.5L12 19l5.5-5.5' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
-        // Window buttons (FEATURES 4.14): same stroke and round caps as the other glyphs
+        // Window buttons: same stroke and round caps as the other glyphs
         "icon:close" => {
             "<path d='M6 6l12 12M18 6L6 18' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
@@ -101,7 +101,7 @@ fn body(id: &str) -> Option<&'static str> {
         "icon:next" => {
             "<path d='M5.5 5.5v13l10-6.5zM18.5 5.5v13' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
-        // Dashboard rail (concept2): outline glyphs
+        // Dashboard rail: outline glyphs
         "icon:home" => {
             "<path d='M3.5 11L12 4l8.5 7M6 9.5V20h4.5v-5.5h3V20H18V9.5' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }

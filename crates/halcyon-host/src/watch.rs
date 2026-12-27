@@ -1,4 +1,4 @@
-//! Hot reload watcher (PLAN 6.6): host shaders, halcyon-env shaders/params and module `.wasm`
+//! Hot reload watcher: host shaders, halcyon-env shaders/params and module `.wasm`
 //! files. Watches directories (editors replace files by rename), debounces 150 ms, and does the
 //! slow part off the frame thread: host shaders are compiled here; module files go to the
 //! module loader thread; the frame thread only swaps pipelines / forwards paths.

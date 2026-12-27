@@ -510,7 +510,7 @@ impl Renderer {
     }
 
     /// Rebuild the pipeline from shader files in `dir` (`ui.vert`, `ui.frag`), keeping the old
-    /// pipeline on error (hot reload, PLAN 6.6). `None` uses the built-in sources.
+    /// pipeline on error (hot reload). `None` uses the built-in sources.
     pub fn reload_shaders(&mut self, dir: Option<&Path>) -> Res<()> {
         let p = unsafe { self.build_pipeline(dir)? };
         unsafe {
@@ -983,7 +983,7 @@ impl Renderer {
 
     /// Upload an equirectangular environment radiance map (linear RGB, RGBA f32, row-major
     /// from the top). This is the glass material's backdrop: the host passes its baked
-    /// lighting map (FEATURES 9.8), tests pass a generated gradient.
+    /// lighting map, tests pass a generated gradient.
     pub fn create_environment(&mut self, w: u32, h: u32, rgba: &[[f32; 4]]) -> Res<EnvId> {
         if w == 0
             || h == 0

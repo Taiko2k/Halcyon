@@ -1,4 +1,4 @@
-//! Haptic feedback (PLAN 4 / TODO "Haptics and sounds for hover"). The frame loop and the modules
+//! Haptic feedback. The frame loop and the modules
 //! ask for pulses here; [`Haptics::take`] hands the ones that are due to the OpenXR action once
 //! per frame. Hover and click pulses also play their UI sound ([`crate::sound`], own settings),
 //! so the trigger points are shared; a module's own pulses ([`Haptics::custom`]) do not (modules

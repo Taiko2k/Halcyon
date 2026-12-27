@@ -23,11 +23,11 @@ layout(push_constant, std140) uniform Push {
 //              colour.xy = half size (m), colour.z = corner radius (m).
 const uint MODE_LASER = 2u;
 const uint MODE_RING = 3u;
-// MODE_BORDER: window slot outline (FEATURES 2.23) in a quad around the outline;
+// MODE_BORDER: window slot outline in a quad around the outline;
 //              colour = linear RGB + opacity; extra as above.
 const uint MODE_OCCLUDER = 4u;
 const uint MODE_BORDER = 5u;
-// MODE_BUTTON: window button (FEATURES 4.6): flat quad of half size extra.w (m), disc + glyph SDF;
+// MODE_BUTTON: window button: flat quad of half size extra.w (m), disc + glyph SDF;
 //              colour.rgb = amber (linear), colour.a = fade; extra.x = glyph (0 close, 1 minimize, 2 link),
 //              extra.y = pointed at (0..1).
 const uint MODE_BUTTON = 6u;

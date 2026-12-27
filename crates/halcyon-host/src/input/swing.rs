@@ -1,5 +1,4 @@
-//! Swinging the whole dashboard around the head from the grab bar (concept2 window controls,
-//! FEATURES 3.14): hold the trigger on the bar and point elsewhere. The primary slot
+//! Swinging the whole dashboard around the head from the grab bar: hold the trigger on the bar and point elsewhere. The primary slot
 //! moves on a sphere around the head, with radius controlled by the grabbing hand's stick.
 //! It can go straight overhead (for use lying down) and down to 65° below eye level.
 //! Reopening the dashboard puts it straight ahead again.

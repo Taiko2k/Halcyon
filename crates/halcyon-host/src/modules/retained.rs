@@ -1,5 +1,5 @@
 //! What the modules told the host, retained on the frame thread until replaced: panels (drawn as
-//! quad layers), window placements, scene nodes and meshes (kept, not drawn yet: PLAN 12.2a),
+//! quad layers), window placements, scene nodes and meshes (kept, not drawn yet),
 //! offered objects, and the commands to execute.
 
 use std::collections::BTreeMap;

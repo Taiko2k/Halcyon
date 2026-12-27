@@ -1,4 +1,4 @@
-//! The extension's layout report (`LayoutChanged` / `GetLayout`, see CONCEPT/DBUS.md), as serde types.
+//! The extension's layout report (`LayoutChanged` / `GetLayout`), as serde types.
 //!
 //! Everything here is *input*: the GNOME extension already tiled the windows on the
 //! virtual monitor. This crate never moves a window on the monitor; it only places the
@@ -57,7 +57,7 @@ pub struct ExtTile {
     pub height: f32,
     #[serde(default)]
     pub limits: Option<ExtLimits>,
-    /// Locked into a side slot (FEATURES 2.12); the one tile that is not is the main window.
+    /// Locked into a side slot; the one tile that is not is the main window.
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
@@ -106,7 +106,7 @@ pub struct ExtPinned {
     #[serde(default)]
     pub tile: bool,
     /// The slot a detached window was carried out of (0 = main, n = the n-th side slot), until
-    /// it is dropped somewhere: over another window the two swap (FEATURES 2.12a).
+    /// it is dropped somewhere: over another window the two swap.
     #[serde(default)]
     pub from: Option<i32>,
     #[serde(default)]

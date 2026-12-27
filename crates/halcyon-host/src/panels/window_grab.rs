@@ -5,7 +5,7 @@
 //!   [`grab::DETACH_PULL`] out of the row towards the user, or slid [`grab::SLIDE_OUT`]
 //!   sideways; then the window detaches (`SetPin(id, "detached")`) and follows the laser.
 //! * Grip a detached window: it follows the laser. While it is carried an empty side slot
-//!   waits right of the row (FEATURES 2.12a). Released over the side slot it is locked there
+//!   waits right of the row. Released over the side slot it is locked there
 //!   (`LockWindow(id, -1)`); over an occupied side slot it takes that slot
 //!   (`LockWindow(id, n)`, n from 1); over the main slot it becomes the main window
 //!   (`LockWindow(id, 0)`). If it was carried out of a slot, it swaps with the window it is
@@ -178,7 +178,7 @@ impl WindowGrab {
         self.dropping().map(|g| g.target)
     }
 
-    /// The carried window and the slot the layout preview (FEATURES 2.25) shows it in: the
+    /// The carried window and the slot the layout preview shows it in: the
     /// drop target's, else the side slot it came out of, which so stays open.
     pub fn drop_preview(&self) -> Option<(&str, DropTarget)> {
         self.dropping().map(|g| (g.window.as_str(), g.target)).or_else(|| {
@@ -192,7 +192,7 @@ impl WindowGrab {
         self.grabs.iter().flatten().find(|g| g.phase == Phase::Moving).and_then(|g| g.own)
     }
 
-    /// The empty side slot to outline while a window is carried (FEATURES 2.12a), if any.
+    /// The empty side slot to outline while a window is carried, if any.
     pub fn side_slot(&self) -> Option<DropRect> {
         self.grabs.iter().flatten().find(|g| g.phase == Phase::Moving).and_then(|g| g.side)
     }

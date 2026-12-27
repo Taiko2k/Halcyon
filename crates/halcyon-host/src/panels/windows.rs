@@ -1,5 +1,5 @@
-//! Desktop windows from their streams: one footprint-sized quad per window panel (PLAN
-//! 6.5), drawn from the picture [`crate::capture::feeds`] has of it, with hysteresis, a 2 px transparent
+//! Desktop windows from their streams: one footprint-sized quad per window panel,
+//! drawn from the picture [`crate::capture::feeds`] has of it, with hysteresis, a 2 px transparent
 //! border, rounded corners, and the occluder rects for the lasers layer. Where each quad goes
 //! comes from [`super::placement`] (the dashboard module's placement).
 
@@ -38,7 +38,7 @@ pub struct WinSurface {
     /// Has a released image (may be submitted).
     pub ready: bool,
     pub dirty: bool,
-    /// Opacity the image was drawn with (FEATURES 2.24 fade-in).
+    /// Opacity the image was drawn with (fade-in).
     pub alpha: f32,
 }
 
@@ -49,7 +49,7 @@ pub struct Windows {
     pub format: vk::Format,
     /// Opacity per panel key (missing = 1); 0 hides the window (its slot shows a placeholder).
     pub alpha: HashMap<String, f32>,
-    /// Placeholder symbols (FEATURES 2.24): the slots that show one this frame, and the clock
+    /// Placeholder symbols: the slots that show one this frame, and the clock
     /// for their breathing.
     pub icons: PlaceholderIcons,
     pub icon_slots: Vec<IconSlot>,
@@ -195,7 +195,7 @@ impl Windows {
         self.shown(panels).map(|(p, _)| p)
     }
 
-    /// Whether the window's surface has an image yet (FEATURES 2.24).
+    /// Whether the window's surface has an image yet.
     pub fn has_frame(&self, key: &str) -> bool {
         self.surfaces.get(key).is_some_and(|s| s.ready)
     }
