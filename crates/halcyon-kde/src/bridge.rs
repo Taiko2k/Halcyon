@@ -58,6 +58,7 @@ const RESTORE_GIVE_UP: Duration = Duration::from_millis(600);
 /// VR would take that for the stream it still has.
 const STREAM_LINGER: Duration = Duration::from_secs(1);
 const TYPE_MAX: usize = 4000;
+const CLIPBOARD_MAX: usize = 65536;
 const TYPE_PENDING_MAX: usize = 4100;
 const TYPE_INTERVAL: Duration = Duration::from_millis(4);
 const TEXT_FOCUS_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -911,6 +912,15 @@ impl Bridge {
                 self.enqueue(keysyms(&text))?;
             }
             "PressEnter" => self.enqueue(vec![KEY_RETURN])?,
+            "SetClipboard" => {
+                let text: String = body.deserialize()?;
+                if text.len() > CLIPBOARD_MAX {
+                    return Err(fault(INVALID, format!("the text is longer than {CLIPBOARD_MAX} bytes")));
+                }
+                if !self.kwin.copy(text) {
+                    return Err(fault("org.freedesktop.DBus.Error.NotSupported", "KWin offers no clipboard"));
+                }
+            }
             other => return Err(fault("org.freedesktop.DBus.Error.UnknownMethod", other)),
         }
         Ok(Reply::Nothing)
@@ -2452,6 +2462,7 @@ const INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS 
 <method name="FocusWindow"><arg type="s" direction="in" name="id"/></method>
 <method name="TypeText"><arg type="s" direction="in" name="text"/></method>
 <method name="PressEnter"/>
+<method name="SetClipboard"><arg type="s" direction="in" name="text"/></method>
 <signal name="ItemsChanged"/>
 <signal name="LayoutChanged"><arg type="s" name="layout_json"/></signal>
 <signal name="TextFocus"><arg type="b" name="focused"/><arg type="s" name="window_id"/><arg type="u" name="purpose"/></signal>

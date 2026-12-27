@@ -9,7 +9,7 @@
 //!   halcyonctl context          GetContext
 //!   halcyonctl snapshot [LABEL] SnapshotContext, prints the id
 //!   halcyonctl get-snapshot [ID] GetSnapshot (0 / none = latest)
-//!   halcyonctl aim TARGET       SetAim (--fake-aim): dock:X,Y | win:N,X,Y | default
+//!   halcyonctl aim TARGET       SetAim (--fake-aim): dock:X,Y | win:N,X,Y | link:N | default
 //!   halcyonctl voice ACTION [ARG]  dictate-start|dictate-stop|agent-start|agent-stop|cancel|stop|select AGENT|say TEXT|phrase TEXT|approve [ID]|deny [ID]|state
 //!   halcyonctl over-game on|off  As if a game were in front (--headless only)
 //!   halcyonctl click [BUTTON]   Click (--fake-aim): left (default) | right

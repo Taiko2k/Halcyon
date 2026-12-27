@@ -10,6 +10,7 @@ use glam::Vec3;
 use super::browser::PAGE;
 use super::drag::{Button, NodeDrag};
 use super::gizmos::CLOSE;
+use super::link::TAB_S;
 use super::{Action, Feel, Files, Node, Object, PEEK_READ, PROBLEM_S, Pose, State, Stuff, object};
 
 /// A sent file is back in the hand once its laser has been off every surface this long, s: the gap
@@ -29,6 +30,15 @@ pub enum Surface {
     Object(u32),
     /// Of an app: only it knows whether it takes them.
     Window,
+    /// The same, of a browser: a link goes into a new tab.
+    Browser,
+}
+
+impl Surface {
+    /// A window of an app.
+    fn of_app(self) -> bool {
+        matches!(self, Surface::Window | Surface::Browser)
+    }
 }
 
 /// The desktop drag that a window needs.
@@ -53,6 +63,8 @@ pub(super) struct Given {
     object: u32,
     hand: usize,
     since: f64,
+    /// A browser opens a new tab for it first.
+    tab: bool,
 }
 
 /// What a hand that holds something aims at.
@@ -80,6 +92,14 @@ pub(super) struct Handoff {
     recalled: Option<usize>,
     /// The grip has let go of a desktop drag: the app is to end it with a drop.
     fallen: Option<usize>,
+    /// The app is to open a new tab for the link of this hand, and drop it there.
+    tab: Option<usize>,
+}
+
+impl Handoff {
+    pub(super) fn by_trigger(&mut self, hand: usize) {
+        self.trigger[hand] = true;
+    }
 }
 
 impl Files {
@@ -88,9 +108,18 @@ impl Files {
         self.move_target(item, to).is_some() || self.copy_target(item, to) || self.input_taking(item, to, None).is_some()
     }
 
+    /// What takes this object of what the laser is on: a link goes to windows only.
+    fn surface_for(&self, id: u32, on: Surface) -> Option<Surface> {
+        match (on, self.objects.get(&id).is_some_and(|o| matches!(o.stuff, Stuff::Link(_)))) {
+            (Surface::Browser, false) => Some(Surface::Window),
+            (Surface::Page, true) => None,
+            _ => Some(on),
+        }
+    }
+
     /// It can be dragged with a laser.
     fn can_go(&self, id: u32) -> bool {
-        self.objects.get(&id).is_some_and(|o| matches!(o.stuff, Stuff::Files) && !o.files.is_empty() && !o.busy && !o.saving_text && !o.text_dirty() && o.moving.is_none())
+        self.objects.get(&id).is_some_and(|o| (matches!(o.stuff, Stuff::Link(_)) || matches!(o.stuff, Stuff::Files) && !o.files.is_empty()) && !o.busy && !o.saving_text && !o.text_dirty() && o.moving.is_none())
     }
 
     pub(super) fn held_by(&self, hand: usize) -> Option<u32> {
@@ -141,9 +170,9 @@ impl Files {
         let takes = match met {
             // Not on the wrong input.
             Some((id, d)) => (self.object_takes(item, id) && (input.is_some() || !matches!(node, Some(((_, Node::Input(_)), _))))).then_some((Surface::Object(id), d)),
-            None => front.and_then(|(d, on)| Some((on?, d))),
+            None => front.and_then(|(d, on)| Some((self.surface_for(item, on?)?, d))),
         };
-        let takes = takes.filter(|(to, _)| self.can_go(item) && (*to != Surface::Window || self.enabled()));
+        let takes = takes.filter(|(to, _)| self.can_go(item) && (!to.of_app() || self.enabled()));
         if input.is_some() && input != was {
             self.feel.push(Feel::Hover(hand));
         }
@@ -193,8 +222,14 @@ impl Files {
         let met = object::laser_target(Self::bodies(&self.objects), at, len);
         let to = match met {
             Some((id, _)) => self.object_takes(item, id).then_some(Surface::Object(id)),
-            None => on.filter(|on| *on != Surface::Window || self.enabled() && (self.sent_to_desktop(hand) || !self.desktop_busy(hand))),
+            None => on.and_then(|on| self.surface_for(item, on)).filter(|on| !on.of_app() || self.enabled() && (self.sent_to_desktop(hand) || !self.desktop_busy(hand))),
         };
+        if to == Some(Surface::Browser) && self.sent_to_desktop(hand) {
+            // Dropped like in other windows, it would replace the page: that drag ends here.
+            self.forget_node(hand);
+            self.handoff.recalled = Some(hand);
+            self.handoff.sent[hand].as_mut().unwrap().desktop = Desktop::No;
+        }
         let now = self.now;
         let s = self.handoff.sent[hand].as_mut().unwrap();
         s.to = to;
@@ -215,15 +250,37 @@ impl Files {
 
     /// Another desktop drag goes on.
     fn desktop_busy(&self, hand: usize) -> bool {
-        self.node.is_some() || self.solo.is_some() || self.pull.as_ref().is_some_and(|p| p.released.is_none())
+        self.node.is_some() || self.solo.is_some() || self.opens_tab() || self.pull.as_ref().is_some_and(|p| p.released.is_none())
             || self.handoff.sent[1 - hand].as_ref().is_some_and(|s| s.desktop != Desktop::No)
+    }
+
+    /// A browser is about to take a link in a new tab, with a desktop drag of its own.
+    pub(super) fn opens_tab(&self) -> bool {
+        self.handoff.given.as_ref().is_some_and(|g| g.tab)
+    }
+
+    /// The hand that has let go of a link over a browser: that is to open a new tab, and take what
+    /// is dragged there then. See [`Self::tab_failed`].
+    pub fn take_tab(&mut self) -> Option<usize> {
+        self.handoff.tab.take()
+    }
+
+    /// The browser opened no tab. The link comes back.
+    pub fn tab_failed(&mut self) {
+        if !self.opens_tab() {
+            return;
+        }
+        if let Some(d) = &self.dnd {
+            d.disarm();
+        }
+        self.answered(false);
     }
 
     /// The held file goes to the surface it is aimed at. False: there is none.
     pub(super) fn send(&mut self, hand: usize) -> bool {
         let Some((to, at)) = self.handoff.aims[hand].takes else { return false };
         let Some(id) = self.held_by(hand).filter(|id| self.can_go(*id)) else { return false };
-        if to == Surface::Window && self.desktop_busy(hand) {
+        if to.of_app() && self.desktop_busy(hand) {
             self.feel.push(Feel::Refuse(hand));
             return true;
         }
@@ -245,13 +302,17 @@ impl Files {
     /// Like [`Self::start_drag`].
     pub fn start_sent(&mut self, hand: usize) -> bool {
         let Some(id) = self.handoff.sent[hand].as_ref().map(|s| s.object).filter(|_| !self.desktop_busy(hand)) else { return false };
-        let Some(files) = self.objects.get(&id).map(|o| o.files.clone()) else { return false };
+        let Some(o) = self.objects.get(&id) else { return false };
+        let (files, link) = (o.files.clone(), if let Stuff::Link(l) = &o.stuff { Some(l.address.clone()) } else { None });
         self.handoff.sent[hand].as_mut().unwrap().desktop = Desktop::Runs;
         self.drags += 1;
         self.armed = None;
         self.end_pull(0.0);
         self.temp.used(&files);
-        self.arm(files, Action::Copy);
+        match link {
+            Some(address) => self.arm_text(address),
+            None => self.arm(files, Action::Copy),
+        }
         self.node = Some(NodeDrag { out: Some(id), number: self.drags, ..NodeDrag::new(hand, id, Node::Copy, self.now).offers() });
         true
     }
@@ -436,7 +497,9 @@ impl Files {
             }
         }
         self.catch_pull();
-        if self.handoff.given.as_ref().is_some_and(|g| now - g.since > ANSWER_S) {
+        if self.opens_tab() && self.handoff.given.as_ref().is_some_and(|g| now - g.since > TAB_S) {
+            self.tab_failed();
+        } else if self.handoff.given.as_ref().is_some_and(|g| !g.tab && now - g.since > ANSWER_S) {
             self.answered(false);
         }
         for hand in 0..2 {
@@ -517,7 +580,14 @@ impl Files {
             Some(Surface::Page) if !keep && self.browser_target(hand).is_some_and(|f| self.objects[&id].files.iter().all(|p| p.parent() == Some(&f))) => {
                 self.objects.get_mut(&id).unwrap().body.vanish(now);
             }
-            Some(Surface::Window) if on_window && ready => self.handoff.given = Some(Given { object: id, hand, since: now }),
+            Some(Surface::Window) if on_window && ready => self.handoff.given = Some(Given { object: id, hand, since: now, tab: false }),
+            Some(Surface::Browser) if !self.desktop_busy(hand) => {
+                if let Stuff::Link(l) = &self.objects[&id].stuff {
+                    self.arm_text(l.address.clone());
+                }
+                self.handoff.given = Some(Given { object: id, hand, since: now, tab: true });
+                self.handoff.tab = Some(hand);
+            }
             to => {
                 let o = self.objects.get_mut(&id).unwrap();
                 o.body.settle(pose);
@@ -540,6 +610,9 @@ impl Files {
             o.body.vanish(now);
         } else {
             o.body.settle(pose);
+            if matches!(o.stuff, Stuff::Link(_)) {
+                o.tell(if g.tab { "No new tab came up in this window" } else { "This window didn't take the link" }, true, now, PROBLEM_S);
+            }
         }
     }
 
@@ -870,6 +943,101 @@ mod tests {
             assert_eq!(h.r.files.objects.contains_key(&id), !taken);
             assert!(h.dir.join("a.txt").exists());
         }
+    }
+
+    fn link(h: &mut Hand) -> u32 {
+        let id = h.r.files.new_link(R, "https://herbs.example/tea".into(), Some("Tea".into()), HAND.0, (Vec3::Y, glam::Quat::IDENTITY));
+        h.frames(120);
+        h.r.files.objects.get_mut(&id).unwrap().body.pos = HAND.0 + Vec3::NEG_Z * 0.15;
+        h.grip(id);
+        id
+    }
+
+    #[test]
+    fn a_link_goes_into_a_new_tab_of_a_browser() {
+        for opened in [true, false] {
+            let mut h = Hand::new(if opened { "tab-yes" } else { "tab-no" });
+            let id = link(&mut h);
+            h.aim(Some(Surface::Page), None);
+            assert_eq!(h.grey, None, "it is no file");
+            h.aim(Some(Surface::Browser), None);
+            assert_eq!(h.grey, Some(WALL));
+            h.flick(UP);
+            assert!(h.at_tip(id) && h.r.files.sent_due().is_none(), "no drag over the page: that would be replaced");
+            assert_eq!(h.r.files.take_tab(), None);
+            h.r.files.grip_up(R);
+            assert_eq!((h.r.files.take_tab(), h.r.files.take_tab(), h.r.files.take_fall()), (Some(R), None, None));
+            h.frames(20);
+            assert!(h.at_tip(id) && !h.r.files.drag_node(R, id, Node::Copy), "nothing else is dragged meanwhile");
+            if opened { h.events(&[Event::Started, Event::Ended { dropped: true }]) } else { h.r.files.tab_failed() }
+            assert_eq!(h.r.note(id).is_some_and(|n| n.contains("No new tab")), !opened);
+            h.frames(90);
+            assert_eq!(h.r.files.objects.contains_key(&id), !opened);
+            assert!(!h.r.files.opens_tab());
+        }
+        // A browser that says nothing at all.
+        let mut h = Hand::new("tab-never");
+        let id = link(&mut h);
+        h.aim(Some(Surface::Browser), None);
+        h.flick(UP);
+        h.r.files.grip_up(R);
+        h.frames((90.0 * TAB_S) as usize + 90);
+        assert_eq!(h.r.body(id).state, State::Resting);
+    }
+
+    #[test]
+    fn a_link_is_dropped_into_other_windows_like_a_file() {
+        let mut h = Hand::new("link-window");
+        let id = link(&mut h);
+        h.aim(Some(Surface::Window), None);
+        h.flick(UP);
+        desktop(&mut h);
+        // On the way over a browser that drag is no more: let go there, a new tab opens.
+        h.aim(Some(Surface::Browser), None);
+        assert_eq!(h.r.files.take_recall(), Some(R));
+        assert!(h.r.files.node.is_none() && !h.r.files.sent_to_desktop(R) && h.at_tip(id));
+        h.events(&[Event::Started, Event::Ended { dropped: false }]);
+        h.aim(Some(Surface::Window), None);
+        desktop(&mut h);
+        h.r.files.grip_up(R);
+        assert_eq!((h.r.files.take_fall(), h.r.files.take_tab()), (Some(R), None));
+        h.r.files.released(h.r.now, true, Some(HAND));
+        h.events(&[Event::Ended { dropped: true }]);
+        h.frames(90);
+        assert!(!h.r.files.objects.contains_key(&id));
+        // A file goes to a browser as to any window.
+        let id = h.hold("a.txt");
+        h.aim(Some(Surface::Browser), None);
+        h.flick(UP);
+        assert!(h.at_tip(id));
+        desktop(&mut h);
+    }
+
+    #[test]
+    fn the_trigger_moves_an_object_with_the_laser() {
+        let mut h = Hand::new("laser-move");
+        let id = h.r.real(vec![h.dir.join("a.txt")], HAND.0 + Vec3::NEG_Z * 1.5);
+        h.frame();
+        h.r.files.objects.get_mut(&id).unwrap().body.rot = glam::Quat::from_rotation_y(0.9);
+        let take = |h: &mut Hand| {
+            h.r.files.point(R, HAND, 9.0);
+            h.r.files.take_with_laser(R)
+        };
+        assert!(take(&mut h));
+        assert!(h.held(id) && h.r.files.by_trigger(R) && !h.r.files.owns_grip(R));
+        h.frames(150);
+        let b = h.r.body(id).clone();
+        assert!((b.rot * Vec3::Z).angle_between((h.r.files.eye - b.pos) * Vec3::new(1.0, 0.0, 1.0)) < 0.3, "it faces the user");
+        assert!((b.pos.distance(HAND.0) - 1.5).abs() < 0.01);
+        h.r.files.trigger_up(R);
+        h.frame();
+        assert!(h.r.body(id).state == State::Resting && !h.r.files.by_trigger(R));
+        // Its nodes and buttons keep what they do, and so does one that another hand has.
+        h.r.files.point(R, HAND, 9.0);
+        h.r.files.on_node[R] = Some((id, Node::Copy));
+        assert!(!h.r.files.take_with_laser(R));
+        h.r.files.objects.get_mut(&id).unwrap().body.grip(0, HAND);
+        assert!(!take(&mut h));
     }
 
     #[test]

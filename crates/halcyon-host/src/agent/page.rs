@@ -1,7 +1,8 @@
 //! The web page in a browser window: its address, and for the local agent also what it says. Read
 //! over AT-SPI, the desktop's accessibility bus, which Firefox and the browsers built on Chromium
 //! speak when it is switched on as they start. Only the page under the laser is read, only while
-//! the user asks an agent about it. Text in password fields never is, and nothing is kept.
+//! the user asks an agent about it, and its address when they make a link of it. Text in password
+//! fields never is, and nothing is kept.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,6 +36,8 @@ const PART: char = '\u{fffc}';
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub address: String,
+    /// What the page calls itself; it may be empty.
+    pub title: String,
     pub text: Option<String>,
 }
 
@@ -51,12 +54,22 @@ impl std::fmt::Debug for Reading {
 impl Reading {
     /// Begins to read the page in the window with this title. The text only for the local agent.
     pub fn begin(title: &str, text: bool) -> Self {
+        Self::start(title, move |bus, title, end| read(bus, title, text, end))
+    }
+
+    /// The same without the text, for a link: only if no other window with this title shows
+    /// another page.
+    pub fn link(title: &str) -> Self {
+        Self::start(title, only)
+    }
+
+    fn start(title: &str, read: impl FnOnce(&Bus, &str, Instant) -> Option<Page> + Send + 'static) -> Self {
         let (r, title) = (Self::default(), title.to_string());
         let into = r.clone();
         std::thread::spawn(move || {
             let began = Instant::now();
             let page = match Bus::open() {
-                Ok(bus) => read(&bus, &title, text, began + PATIENCE),
+                Ok(bus) => read(&bus, &title, began + PATIENCE),
                 Err(e) => {
                     log::info!("[agent] no accessibility bus: {e}");
                     None
@@ -78,6 +91,11 @@ impl Reading {
     /// What there is so far; never waits.
     pub fn page(&self) -> Option<Page> {
         self.0.lock().ok()?.clone().flatten()
+    }
+
+    /// The page, or that there is none, once that is known; never waits.
+    pub fn done(&self) -> Option<Option<Page>> {
+        self.0.lock().ok()?.clone()
     }
 
     /// Not for the frame thread.
@@ -111,10 +129,24 @@ trait Tree {
     fn address(&self, n: &Self::Node) -> Option<String>;
 }
 
+fn windows<T: Tree>(t: &T, title: &str, end: Instant) -> impl Iterator<Item = T::Node> {
+    t.programs().into_iter().take_while(move |_| Instant::now() <= end).flat_map(|p| t.children(&p)).filter(move |w| t.name(w) == title)
+}
+
 fn read<T: Tree>(t: &T, title: &str, text: bool, end: Instant) -> Option<Page> {
+    windows(t, title, end).find_map(|w| page_in(t, w, text, end))
+}
+
+/// The page of all windows with this title, if it is the same in all.
+fn only<T: Tree>(t: &T, title: &str, end: Instant) -> Option<Page> {
+    let mut pages = windows(t, title, end).filter_map(|w| page_in(t, w, false, end));
+    let first = pages.next()?;
+    pages.all(|p| p.address == first.address).then_some(first)
+}
+
+fn page_in<T: Tree>(t: &T, window: T::Node, text: bool, end: Instant) -> Option<Page> {
     let late = || Instant::now() > end;
-    let windows = t.programs().into_iter().take_while(|_| !late()).flat_map(|p| t.children(&p)).filter(|w| t.name(w) == title);
-    for window in windows {
+    {
         // The page of the tab in front: the others don't show.
         let (mut next, mut at) = (vec![window], 0);
         while at < next.len().min(FURNITURE) && !late() {
@@ -133,7 +165,7 @@ fn read<T: Tree>(t: &T, title: &str, text: bool, end: Instant) -> Option<Page> {
                         all
                     };
                     let text = text.then(|| [whole(), whole()]).map(|[a, b]| tidy(if b.len() >= a.len() { &b } else { &a }));
-                    return Some(Page { address, text });
+                    return Some(Page { address, title: t.name(&n), text });
                 }
                 continue;
             }
@@ -240,8 +272,8 @@ impl Tree for Bus {
     }
 }
 
-/// Browsers only speak on that bus while the desktop says that somebody listens. It says so while
-/// an agent is on, and afterwards again what it said before.
+/// Browsers only speak on that bus while the desktop says that somebody listens. It says so once
+/// an agent is on or a browser is in VR, and afterwards again what it said before.
 #[derive(Default)]
 pub struct Listening {
     asked: bool,
@@ -257,7 +289,7 @@ fn switch(on: bool) -> zbus::Result<()> {
 }
 
 impl Listening {
-    /// An agent is on.
+    /// An agent is on, or a browser is in VR.
     pub fn begin(&mut self) {
         if std::mem::replace(&mut self.asked, true) {
             return;

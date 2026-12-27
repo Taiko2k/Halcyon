@@ -1272,7 +1272,7 @@ impl Files {
             Some(Stuff::Files) => self.put_files(id, folder, node == Node::Move, false),
             Some(Stuff::Folder(_) | Stuff::Text(_)) => self.write_into(id, folder, node == Node::Move),
             Some(Stuff::Gizmo(_)) => self.set_goal(id, Goal::Folder(folder)),
-            None => {}
+            Some(Stuff::Link(_)) | None => {}
         }
     }
 

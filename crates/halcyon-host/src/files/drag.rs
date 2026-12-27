@@ -95,7 +95,7 @@ pub(super) struct Quest {
 impl Files {
     pub(super) fn drag_node(&mut self, hand: usize, id: u32, node: Node) -> bool {
         // Not while it is on its way to the trash or gets another name.
-        if !self.enabled() || !self.objects.get(&id).is_some_and(|o| !o.busy) {
+        if !self.enabled() || self.opens_tab() || !self.objects.get(&id).is_some_and(|o| !o.busy) {
             return false;
         }
         self.drags += 1;
@@ -127,7 +127,7 @@ impl Files {
             }
             (Stuff::Text(_) | Stuff::Folder(_), _) => n.carry = self.probe(),
             (Stuff::Gizmo(_), Node::Shot) => n.carry = self.probe(),
-            (Stuff::Gizmo(_), _) => {}
+            (Stuff::Link(_) | Stuff::Gizmo(_), _) => {}
         }
         self.temp.used(&files);
         self.node = Some(n);
@@ -150,7 +150,14 @@ impl Files {
 
     pub(super) fn arm(&self, files: Vec<PathBuf>, action: Action) {
         if let Some(d) = &self.dnd {
-            d.arm(files, action);
+            d.arm(halcyon_dnd::Load::Files(files, action));
+        }
+    }
+
+    /// The same for an address, as text.
+    pub(super) fn arm_text(&self, text: String) {
+        if let Some(d) = &self.dnd {
+            d.arm(halcyon_dnd::Load::Text(text));
         }
     }
 
@@ -189,7 +196,7 @@ impl Files {
                     n.button = Button::Due;
                     self.armed = Some(Load::Probe);
                     if let Some(d) = &self.dnd {
-                        d.arm(vec![p], Action::Move);
+                        d.arm(halcyon_dnd::Load::Files(vec![p], Action::Move));
                     }
                 }
                 Step::Found(r) => problem = Some(r.err().unwrap_or("That didn't work")),

@@ -481,10 +481,10 @@ fn button_panel(frame: Frame, kind: ButtonKind, alpha: f32, hover: bool) -> Pane
         let [r, g, b, a] = color.0;
         Rgba::new(r, g, b, (a as f32 * alpha).round() as u8)
     };
-    let icon = if kind == ButtonKind::Close {
-        "icon:close"
-    } else {
-        "icon:minimize"
+    let icon = match kind {
+        ButtonKind::Close => "icon:close",
+        ButtonKind::Link => "file:link",
+        _ => "icon:minimize",
     };
     let mut display = DisplayList::new([36.0, 36.0], 2.0);
     display.prims = vec![

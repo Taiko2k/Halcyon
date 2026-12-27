@@ -40,10 +40,17 @@ const MARGIN: Vec2 = Vec2::new(3.6, 5.4);
 const NODE_ICON: f32 = 1.6;
 const NODE_ICON_DROP: f32 = 2.3;
 const RADIUS: f32 = 1.4;
-/// Area of an object with a picture, em², and the shapes it is kept within (width / height).
-const AREA: f32 = 228.0;
-const SHAPES: [f32; 2] = [0.55, 1.9];
-const PLAIN: Vec2 = Vec2::new(15.0, 17.0);
+/// Area of an object with a picture, em², and the shapes it is kept within (width / height): always
+/// wider than tall. An upright picture shows its middle, and all of itself when it is opened.
+const AREA: f32 = 190.0;
+const SHAPES: [f32; 2] = [1.25, 1.9];
+const PLAIN: Vec2 = Vec2::new(18.0, 12.0);
+/// A link: wide and low, em, with its icon in a round field of this radius.
+const LINK: Vec2 = Vec2::new(27.0, 8.0);
+const LINK_ICON: f32 = 2.4;
+const LINK_BLUE: Rgba = Rgba::new(96, 176, 255, 255);
+/// The address, on glass of the blue above.
+const LINK_PALE: Rgba = Rgba::new(190, 222, 255, 255);
 /// Room beside the front sheet for the three-dot button, em.
 const FRONT_MARGIN: f32 = 1.8;
 const SAVE_SIZE: Vec2 = Vec2::new(6.0, 2.8);
@@ -149,6 +156,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "turn-right" => "M15 4.500L19.500 9 15 13.500M19.500 9H10a5.500 5.500 0 000 11h4",
         "flip" => "M12 3v18M9 7v11H3zM15 7v11h6z",
         "flop" => "M3 12h18M7 9h11V3zM7 15h11v6z",
+        "link" => "M7.927 10.642L5.721 12.849A3.840 3.840 0 0 0 11.151 18.279L13.358 16.073M10.642 7.927L12.849 5.721A3.840 3.840 0 0 1 18.279 11.151L16.073 13.358M9.624 14.376L14.376 9.624",
         "copy" => "M8.500 8.500h12v12h-12zM15.500 8.500v-5h-12v12h5",
         "move" => "M3 12h17M13.500 5.500L20 12l-6.500 6.500",
         "folder" | "folder-small" => "M3.500 6h6l2 2.500h9V19h-17z",
@@ -186,7 +194,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }
     // Those of the nodes and the menu are shown small.
-    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
+    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='none' stroke='#fff' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     ))
@@ -275,12 +283,17 @@ pub struct View {
     pub text: Option<(TextBox, bool)>,
     pub save: bool,
     pub save_lit: bool,
+    /// A link to a web page: what it is called is its name, and its size the address.
+    pub link: bool,
     /// It is a gizmo.
     pub face: Option<Face>,
 }
 
 impl View {
     fn color(&self) -> Rgba {
+        if self.link {
+            return LINK_BLUE;
+        }
         if self.kind != Kind::Audio {
             return self.kind.color();
         }
@@ -310,6 +323,9 @@ impl View {
         }
         if self.text.is_some() {
             return SHEET;
+        }
+        if self.link {
+            return LINK;
         }
         if let Some(c) = self.card {
             return c.sheet();
@@ -413,9 +429,14 @@ impl Look {
         if !v.expanded && v.face.is_none() {
             // Light catches the upper edge.
             front.prims.push(Primitive::Line { from: [side + RADIUS * PX, 0.8], to: [side + size.x - RADIUS * PX, 0.8], width: 1.2, color: if v.lit { AMBER } else { WHITE.with_alpha(0.9) } });
+            if v.link {
+                self.link(v, clear, &mut front.prims);
+            }
             // The button is beside the end of it.
             let end = if v.dots.is_some() { 24.0 } else { 18.0 };
-            self.caption(v, Rect::new(side + 10.0, size.y - 32.0, size.x - end, 25.0), &mut front.prims);
+            if !v.link {
+                self.caption(v, Rect::new(side + 10.0, size.y - 32.0, size.x - end, 25.0), &mut front.prims);
+            }
         }
         if let Some(mark) = v.mark {
             // On the upper left corner, and not in red or yellow alone.
@@ -478,7 +499,7 @@ impl Look {
             out.push(Primitive::PushClip { rect: sheet, radii });
             out.push(Primitive::Image(Image { id: id.clone(), rect: Rect::new(cx - long * 0.5, cy - long * 0.5, long, long), tint: None }));
             if !v.expanded {
-                let h = sheet.h.min(62.0);
+                let h = sheet.h.min(52.0);
                 let rect = Rect::new(sheet.x, sheet.bottom() - h, sheet.w, h);
                 out.push(Primitive::Rect { rect, radii: Radii::default(), fill: vertical(&[(0.0, DARK.with_alpha(0.0)), (1.0, DARK.with_alpha(0.86))]), border: None, shadow: None });
             }
@@ -492,6 +513,12 @@ impl Look {
             }
         } else {
             out.push(plate(sheet, vertical(&[(0.0, Rgba::new(16, 20, 28, 90)), (1.0, Rgba::new(16, 20, 28, 190))]), 0.8, tone.with_alpha(0.45)));
+            if v.link {
+                let (x, r) = (sheet.x + sheet.h * 0.5, LINK_ICON * PX);
+                out.push(disc(x, cy, r, tone.with_alpha(0.2), Some(Border { width: 1.4, color: tone }), None));
+                out.push(Primitive::Image(Image { id: "file:link".into(), rect: Rect::new(x - r * 0.62, cy - r * 0.62, r * 1.24, r * 1.24), tint: Some(WHITE) }));
+                return;
+            }
             out.push(Primitive::Image(Image { id: v.kind.icon().into(), rect: Rect::new(cx - 34.0, cy - 50.0, 68.0, 68.0), tint: Some(tone) }));
         }
         if v.expanded && v.page.is_none() && v.card != Some(player::Card::Sound) {
@@ -524,6 +551,32 @@ impl Look {
                 out.push(Primitive::Image(Image { id: icon.into(), rect: Rect::new(x - half, at - half, 2.0 * half, 2.0 * half), tint: Some(if lit { color } else { pale }) }));
             }
         }
+    }
+
+    /// What a link is called, in one line or two, and below that where it leads.
+    fn link(&mut self, v: &View, sheet: Rect, out: &mut Vec<Primitive>) {
+        let x = sheet.x + sheet.h + 2.0;
+        let room = sheet.right() - x - 17.0;
+        const SIZE: f32 = 14.0;
+        // As many words as go into the first line.
+        let mut first = String::new();
+        for word in v.name.split_whitespace() {
+            let more = if first.is_empty() { word.to_owned() } else { format!("{first} {word}") };
+            if self.width(&more, SIZE, 600) > room {
+                break;
+            }
+            first = more;
+        }
+        let rest = v.name.get(first.len()..).unwrap_or_default().trim();
+        let lines = if first.is_empty() || rest.is_empty() { vec![&v.name[..]] } else { vec![&first[..], rest] };
+        let step = 18.0;
+        let low = if v.size.is_empty() { 0.0 } else { 16.0 };
+        let mut y = sheet.y + (sheet.h - step * lines.len() as f32 - low) * 0.5;
+        for line in lines {
+            self.text(line, SIZE, 600, WHITE, x, y, room, out);
+            y += step;
+        }
+        self.text(&v.size, 10.5, 400, LINK_PALE, x, y + 2.0, room, out);
     }
 
     /// The kind in large letters, then the name above the size.
@@ -612,6 +665,7 @@ mod tests {
             text: None,
             save: false,
             save_lit: false,
+            link: false,
             face: None,
         }
     }
@@ -646,6 +700,13 @@ mod tests {
         assert!((wide.x / wide.y - 1.6).abs() < 1e-3 && (wide.x * wide.y - AREA).abs() < 0.1);
         let strip = view(Some((9000, 300)), false).sheet();
         assert!((strip.x / strip.y - SHAPES[1]).abs() < 1e-3);
+        let upright = view(Some((1000, 2000)), false).sheet();
+        assert!((upright.x / upright.y - SHAPES[0]).abs() < 1e-3);
+        // All are wider than tall, and the button on the edge and the node of a folder have room.
+        for s in [PLAIN, wide, strip, upright] {
+            assert!(s.x > s.y && s.x * s.y < 15.0 * 17.0, "{s}");
+            assert!(s.y - CONTENTS_EM.y - NODE_RADIUS_EM > crate::files::object::DOTS_UP_EM + DOTS_RADIUS_EM, "{s}");
+        }
         assert_eq!(view(Some((1000, 2000)), true).sheet(), Vec2::new(EXPANDED * 0.5, EXPANDED));
     }
 
@@ -669,6 +730,26 @@ mod tests {
     }
 
     #[test]
+    fn a_link_shows_all_its_lines_inside() {
+        let long = "A page about herbs, teas and gardens that has a very long title and goes on";
+        for (name, size) in [("Herbs", "herbs.example"), (long, "herbs.example/kitchen/thyme?from=tea&and=a-very-long-rest-of-the-address"), ("herbs.example", ""), ("oneverylongwordthatdoesnotfitintoalineofthis", "a")] {
+            let v = View { name: name.into(), size: size.into(), link: true, node: false, mark: None, kind: Kind::Document, ..view(None, false) };
+            assert!(v.sheet().x > 3.0 * v.sheet().y);
+            let [back, middle, front] = Look::new().sheets(&v);
+            for list in [&back, &middle, &front] {
+                crate::panels::module_panels::validate(list, Fonts::embedded().table_info().hash).unwrap();
+            }
+            assert!(middle.prims.iter().any(|p| matches!(p, Primitive::Image(i) if i.id == "file:link")));
+            let runs: Vec<&GlyphRun> = front.prims.iter().filter_map(|p| if let Primitive::Text(run) = p { Some(run) } else { None }).collect();
+            assert!((1..=3).contains(&runs.len()), "{name}: {}", runs.len());
+            for run in runs {
+                let end = run.origin[0] + run.glyphs.last().map_or(0.0, |g| g.x);
+                assert!(end < FRONT_MARGIN * PX + LINK.x * PX - 14.0 && (0.0..LINK.y * PX).contains(&run.origin[1]), "{name}: {end}");
+            }
+        }
+    }
+
+    #[test]
     fn an_open_folder_is_three_valid_panels() {
         for n in [0, 1, 4, 13, 400] {
             let v = View { page: Some(folder::sample(n)), kind: Kind::Folder, expanded: true, ..view(None, true) };
@@ -685,7 +766,7 @@ mod tests {
         for k in [Kind::Document, Kind::Image, Kind::Video, Kind::Audio, Kind::Archive, Kind::Code, Kind::Folder] {
             assert!(icon_svg(k.icon()).is_some(), "{k:?}");
         }
-        for id in ["copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "play", "pause", "again"] {
+        for id in ["link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "play", "pause", "again"] {
             assert!(icon_svg(&format!("file:{id}")).is_some(), "{id}");
         }
     }

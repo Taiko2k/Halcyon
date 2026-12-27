@@ -2,11 +2,13 @@
 //! tile or detached window. They fade in when the user points at the window's top band
 //! and take a trigger press before anything behind them does. Geometry and picking come from `halcyon_layout::interact`;
 //! this file adds the surface placement, the per-window fade and the press routing.
+//! Browser windows have one more, for a link to their page, which always shows: beside the lower
+//! left corner.
 
 use std::collections::HashMap;
 
 use halcyon_layout::border::{fade_step, srgb_to_linear, BORDER_COLOR_INSERTION};
-use halcyon_layout::interact::{button_zone, pick_button, top_buttons, ButtonKind};
+use halcyon_layout::interact::{button_zone, link_button, pick_button, top_buttons, Button, ButtonKind};
 use halcyon_layout::spec::BUTTON_RADIUS;
 use halcyon_proto::windows::WindowInstance;
 use glam::{Mat4, Vec2, Vec3};
@@ -27,6 +29,12 @@ pub fn eligible(p: &WinPanel) -> bool {
 /// World position and tangent rotation of a button centre `c` (window-plane metres) on the panel's surface.
 pub fn pose(p: &WinPanel, c: Vec2) -> (Vec3, glam::Quat) {
     (p.pos + p.rot * surface::point(c.x, c.y, p.curve_radius), surface::tangent(p.rot, c.x, p.curve_radius))
+}
+
+fn all_buttons(p: &WinPanel) -> [Button; 3] {
+    let size = Vec2::new(p.size.0, p.size.1);
+    let [close, minimize] = top_buttons(size);
+    [close, minimize, link_button(size)]
 }
 
 /// The button a laser points at.
@@ -50,14 +58,14 @@ fn laser_on(p: &WinPanel, origin: Vec3, dir: Vec3) -> Option<(f32, Vec2)> {
 
 /// The nearest button under the laser among the windows `pickable` allows. Nearest centre wins
 /// when two are in reach (also across windows).
-pub fn pick(panels: &[WinPanel], pickable: impl Fn(&str) -> bool, origin: Vec3, dir: Vec3) -> Option<ButtonHit> {
+pub fn pick(panels: &[WinPanel], pickable: impl Fn(&str, ButtonKind) -> bool, origin: Vec3, dir: Vec3) -> Option<ButtonHit> {
     panels
         .iter()
         .enumerate()
-        .filter(|(_, p)| eligible(p) && p.interactive && pickable(&p.key))
+        .filter(|(_, p)| eligible(p) && p.interactive)
         .filter_map(|(index, p)| {
             let (t, local) = laser_on(p, origin, dir)?;
-            let buttons = top_buttons(Vec2::new(p.size.0, p.size.1));
+            let buttons: Vec<Button> = all_buttons(p).into_iter().filter(|b| pickable(&p.key, b.kind)).collect();
             let kind = pick_button(&buttons, local)?;
             let centre = buttons.iter().find(|b| b.kind == kind)?.center;
             Some((centre.distance(local), ButtonHit { index, kind, t, local }))
@@ -107,6 +115,8 @@ pub enum Routed {
     Swallow,
     /// Ours: send these (and a click haptic on `hand`).
     Run { hand: usize, cmds: Vec<Cmd> },
+    /// Ours: make a link of the page in the window of this panel.
+    Link { hand: usize, index: usize },
 }
 
 #[derive(Default)]
@@ -119,14 +129,37 @@ struct Slot {
     hover_next: [Option<ButtonKind>; 2],
 }
 
+/// The link button of a browser window.
+#[derive(Default)]
+struct LinkSlot {
+    level: f32,
+    hover: [bool; 2],
+    hover_next: [bool; 2],
+}
+
+/// How bright it is while no laser is on it.
+const LINK_IDLE: f32 = 0.7;
+
 #[derive(Default)]
 pub struct Buttons {
+    /// By the key of the panel, for all browser windows.
+    links: HashMap<String, LinkSlot>,
     slots: HashMap<String, Slot>,
     /// Trigger releases to swallow after a press on a button.
     swallow: [bool; 2],
 }
 
 impl Buttons {
+    /// These panels show browser windows.
+    pub fn browsers(&mut self, keys: Vec<&str>) {
+        self.links.retain(|k, _| keys.contains(&k.as_str()));
+        for k in keys {
+            if !self.links.contains_key(k) {
+                self.links.insert(k.to_owned(), LinkSlot::default());
+            }
+        }
+    }
+
     /// The laser is on the window's top band.
     pub fn want(&mut self, key: &str) {
         self.slots.entry(key.to_owned()).or_default().want = true;
@@ -134,6 +167,12 @@ impl Buttons {
 
     /// `hand`'s laser is on `kind` of this window.
     pub fn hover(&mut self, key: &str, hand: usize, kind: ButtonKind) {
+        if kind == ButtonKind::Link {
+            if let Some(s) = self.links.get_mut(key) {
+                s.hover_next[hand] = true;
+            }
+            return;
+        }
         let s = self.slots.entry(key.to_owned()).or_default();
         s.want = true;
         s.hover_next[hand] = Some(kind);
@@ -145,13 +184,17 @@ impl Buttons {
     }
 
     /// Whether the buttons can be pointed at: up at all, and not hidden by a drag.
-    pub fn pickable(&self, key: &str, hidden: bool) -> bool {
-        !hidden && self.level(key) > 0.0
+    pub fn pickable(&self, key: &str, kind: ButtonKind, hidden: bool) -> bool {
+        !hidden && if kind == ButtonKind::Link { self.links.contains_key(key) } else { self.level(key) > 0.0 }
     }
 
     /// Advance the fades (in 0.1 s, out 0.22 s); what was not asked for since the last
     /// call fades out. `hidden`: a resize or grip drag is on, nothing is asked for.
     pub fn update(&mut self, dt: f32, hidden: bool) {
+        for s in self.links.values_mut() {
+            s.level = fade_step(s.level, !hidden, dt);
+            s.hover = std::mem::take(&mut s.hover_next).map(|on| on && !hidden);
+        }
         self.slots.retain(|_, s| {
             let on = s.want && !hidden;
             s.want = false;
@@ -173,6 +216,9 @@ impl Buttons {
         let Some(h) = hit else { return Routed::Pass };
         let Some(p) = panels.get(h.index) else { return Routed::Pass };
         self.swallow[hand] = true;
+        if h.kind == ButtonKind::Link {
+            return Routed::Link { hand, index: h.index };
+        }
         Routed::Run { hand, cmds: commands(h.kind, p) }
     }
 
@@ -181,14 +227,19 @@ impl Buttons {
         self.swallow = [false; 2];
     }
 
-    /// Top-right buttons whose fade makes them visible this frame.
-    pub fn visible<'a>(&'a self, panels: &'a [WinPanel]) -> impl Iterator<Item = (&'a WinPanel, halcyon_layout::interact::Button, f32, bool)> {
+    /// Buttons whose fade makes them visible this frame.
+    pub fn visible<'a>(&'a self, panels: &'a [WinPanel]) -> impl Iterator<Item = (&'a WinPanel, Button, f32, bool)> {
+        let links = panels.iter().filter(|p| eligible(p) && p.interactive).filter_map(|p| {
+            let s = self.links.get(&p.key).filter(|s| s.level > 0.0)?;
+            let hover = s.hover.contains(&true);
+            Some((p, link_button(Vec2::new(p.size.0, p.size.1)), s.level * if hover { 1.0 } else { LINK_IDLE }, hover))
+        });
         panels.iter().filter(|p| eligible(p) && p.interactive).filter_map(|p| {
             Some((p, self.slots.get(&p.key).filter(|s| s.level > 0.0)?))
         }).flat_map(|(p, state)| {
             top_buttons(Vec2::new(p.size.0, p.size.1)).into_iter()
                 .map(move |button| (p, button, state.level, state.hover.contains(&Some(button.kind))))
-        })
+        }).chain(links)
     }
 
     /// Lasers-layer draws for runtimes that support projection layers.
@@ -200,7 +251,11 @@ impl Buttons {
             out.push(ButtonDraw {
                 model: Mat4::from_scale_rotation_translation(Vec3::splat(QUAD_HALF), rot, pos),
                 half: QUAD_HALF,
-                glyph: if button.kind == ButtonKind::Close { 0 } else { 1 },
+                glyph: match button.kind {
+                    ButtonKind::Close => 0,
+                    ButtonKind::Link => 2,
+                    _ => 1,
+                },
                 hover: if hover { 1.0 } else { 0.0 },
                 alpha,
                 amber,
@@ -271,7 +326,7 @@ mod tests {
         assert!((n - want).length() < 1e-5);
         // A laser through the button centre picks it on the curved surface too.
         let (o, d) = ray_at(c);
-        let hit = pick(&[p], |_| true, o, d).expect("hit");
+        let hit = pick(&[p], |_, _| true, o, d).expect("hit");
         assert_eq!(hit.kind, ButtonKind::Close);
         assert!(hit.local.distance(close.center) < 1e-3, "{:?}", hit.local);
     }
@@ -285,29 +340,29 @@ mod tests {
             ray_at(w)
         };
         let (o, d) = at(close.center);
-        assert_eq!(pick(std::slice::from_ref(&p), |_| true, o, d).unwrap().kind, ButtonKind::Close);
+        assert_eq!(pick(std::slice::from_ref(&p), |_, k| k != ButtonKind::Link, o, d).unwrap().kind, ButtonKind::Close);
         let (o, d) = at(min.center);
-        assert_eq!(pick(std::slice::from_ref(&p), |_| true, o, d).unwrap().kind, ButtonKind::Minimize);
+        assert_eq!(pick(std::slice::from_ref(&p), |_, k| k != ButtonKind::Link, o, d).unwrap().kind, ButtonKind::Minimize);
         // 4 mm either side of the midpoint: both within 30 mm, the nearer one wins.
         let mid = (close.center + min.center) * 0.5;
         let (o, d) = at(mid + Vec2::new(0.004, 0.0));
-        assert_eq!(pick(std::slice::from_ref(&p), |_| true, o, d).unwrap().kind, ButtonKind::Close);
+        assert_eq!(pick(std::slice::from_ref(&p), |_, k| k != ButtonKind::Link, o, d).unwrap().kind, ButtonKind::Close);
         let (o, d) = at(mid - Vec2::new(0.004, 0.0));
-        assert_eq!(pick(std::slice::from_ref(&p), |_| true, o, d).unwrap().kind, ButtonKind::Minimize);
+        assert_eq!(pick(std::slice::from_ref(&p), |_, k| k != ButtonKind::Link, o, d).unwrap().kind, ButtonKind::Minimize);
         // Outside the 30 mm hit radius, in the window, hidden buttons, a popup, a docked copy.
         let (o, d) = at(close.center + Vec2::new(0.0, 0.04));
-        assert!(pick(std::slice::from_ref(&p), |_| true, o, d).is_none());
+        assert!(pick(std::slice::from_ref(&p), |_, k| k != ButtonKind::Link, o, d).is_none());
         let (o, d) = at(close.center);
-        assert!(pick(std::slice::from_ref(&p), |_| false, o, d).is_none());
+        assert!(pick(std::slice::from_ref(&p), |_, _| false, o, d).is_none());
         let mut popup = p.clone();
         popup.popup_of = Some("win:1".into());
-        assert!(pick(&[popup], |_| true, o, d).is_none());
+        assert!(pick(&[popup], |_, k| k != ButtonKind::Link, o, d).is_none());
         let mut docked = p.clone();
         docked.instance = WindowInstance::DockedLeft;
-        assert!(pick(&[docked], |_| true, o, d).is_none());
+        assert!(pick(&[docked], |_, k| k != ButtonKind::Link, o, d).is_none());
         let mut detached = p.clone();
         detached.instance = WindowInstance::Detached;
-        assert!(pick(&[detached], |_| true, o, d).is_some());
+        assert!(pick(&[detached], |_, k| k != ButtonKind::Link, o, d).is_some());
     }
 
     #[test]
@@ -324,12 +379,48 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_window_has_a_link_button_at_its_lower_left() {
+        let mut other = flat();
+        (other.key, other.pos) = ("b".into(), Vec3::new(1.2, 1.5, -1.0));
+        let panels = [flat(), other];
+        let mut b = Buttons::default();
+        b.browsers(vec!["a"]);
+        b.update(0.3, false);
+        let c = link_button(Vec2::new(0.8, 0.5)).center;
+        // Outside the left edge, and a little above the height of the resize grip.
+        assert!(c.x + BUTTON_RADIUS < -0.4 && c.y - BUTTON_RADIUS > -0.25 && c.y < -0.15, "{c}");
+        let at = |b: &Buttons, i: usize, hidden| {
+            let (o, d) = ray_at(pose(&panels[i], c).0);
+            pick(&panels, |k, kind| b.pickable(k, kind, hidden), o, d)
+        };
+        let hit = at(&b, 0, false).unwrap();
+        assert_eq!((hit.index, hit.kind), (0, ButtonKind::Link));
+        assert!(at(&b, 0, true).is_none() && at(&b, 1, false).is_none(), "not in a drag, and on no other window");
+        // It is there with no laser close by, and brighter under one.
+        let drawn = |b: &Buttons| {
+            let mut out = Vec::new();
+            b.draw(&panels, &mut out);
+            out.iter().map(|d| (d.glyph, d.hover, d.alpha)).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&b), [(2, 0.0, LINK_IDLE)]);
+        b.hover("a", 1, ButtonKind::Link);
+        b.update(0.01, false);
+        assert_eq!(drawn(&b), [(2, 1.0, 1.0)]);
+        // A press on it is no click in the window, and neither is its release.
+        let select = |pressed| InputEvent::Select { hand: 1, pressed };
+        assert_eq!(b.route(&select(true), Some(&hit), &panels), Routed::Link { hand: 1, index: 0 });
+        assert_eq!(b.route(&select(false), None, &panels), Routed::Swallow);
+        b.browsers(vec![]);
+        assert!(drawn(&b).is_empty());
+    }
+
+    #[test]
     fn hidden_while_dragging() {
         let mut b = Buttons::default();
         b.want("a");
         b.update(0.2, false);
-        assert!(b.pickable("a", false));
-        assert!(!b.pickable("a", true));
+        assert!(b.pickable("a", ButtonKind::Close, false));
+        assert!(!b.pickable("a", ButtonKind::Close, true));
         b.want("a");
         b.update(0.05, true); // a drag is on: asked for, but fading out
         assert!(b.level("a") < 1.0);

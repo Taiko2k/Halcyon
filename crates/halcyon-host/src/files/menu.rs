@@ -16,6 +16,7 @@ pub const OPEN: &str = "halcyon.open";
 pub const SHOW: &str = "halcyon.show";
 pub const RENAME: &str = "halcyon.rename";
 pub const CROP: &str = "halcyon.crop";
+pub const COPY_LINK: &str = "halcyon.copy-link";
 pub const PUT_AWAY: &str = "halcyon.put-away";
 pub const CONTENTS: &str = "halcyon.contents";
 pub const UNDO: &str = "halcyon.undo";
@@ -167,6 +168,12 @@ pub fn for_transient(lost: Option<&str>) -> Vec<Item> {
         items[1].panel = Some(Panel::Confirm { title: "Dismiss this item?".into(), detail: Some(Detail::Text(lost.into())) });
     }
     items
+}
+
+/// For a link to a web page.
+pub fn for_link() -> Vec<Item> {
+    let copy = Item { id: COPY_LINK.into(), label: "Copy link".into(), icon: "file:copy".into(), source: Source::Halcyon, applies: Applies::default(), panel: None };
+    std::iter::once(copy).chain(own().into_iter().filter(|i| i.id == PUT_AWAY)).collect()
 }
 
 /// For a gizmo with these items of its own: id, label and image id.

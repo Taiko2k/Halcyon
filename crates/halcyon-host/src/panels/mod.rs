@@ -4,6 +4,7 @@
 
 pub mod border;
 /// Close and minimize buttons above a window's top edge (FEATURES 4.6 to 4.8).
+pub mod browsers;
 pub mod buttons;
 pub mod failures;
 /// In-headset download of the speech models (offer, progress, reload).

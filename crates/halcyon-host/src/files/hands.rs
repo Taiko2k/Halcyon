@@ -21,7 +21,7 @@ const MOST_NAMES: usize = 100;
 const LONGEST_TEXT: usize = 8000;
 
 /// Before the user, a little below their eyes.
-fn front(head: Pose, side: f32) -> Vec3 {
+pub(super) fn front(head: Pose, side: f32) -> Vec3 {
     let ahead = head.1 * Vec3::NEG_Z;
     let ahead = Vec3::new(ahead.x, 0.0, ahead.z).normalize_or(Vec3::NEG_Z);
     head.0 + ahead * 0.75 - Vec3::Y * 0.12 + ahead.cross(Vec3::Y) * side
@@ -129,6 +129,7 @@ impl Files {
                 Stuff::Files => "file on the disk",
                 Stuff::Folder(_) => "temporary folder",
                 Stuff::Text(_) => "temporary text",
+                Stuff::Link(_) => "link to a web page",
                 Stuff::Gizmo(_) => "gizmo",
             };
             let pointed = self.over.contains(&Some(*id));
@@ -148,6 +149,7 @@ impl Files {
             Stuff::Text(t) => json!({ "id": id, "name": name, "temporary": true, "text": cut(t.text()) }),
             Stuff::Folder(f) => json!({ "id": id, "name": name, "temporary": true, "holds": list(&mut f.iter().map(|e| &e.path), f.len()) }),
             Stuff::Files => json!({ "id": id, "name": name, "on_the_disk": list(&mut o.files.iter(), o.files.len()), "unsaved_changes": o.text_dirty(), "hint": "read shows what is in it" }),
+            Stuff::Link(l) => json!({ "id": id, "name": name, "title": l.title, "address": l.address }),
             Stuff::Gizmo(g) => {
                 let input = |i: &super::gizmo::Input| {
                     let takes = match i.design.takes {
@@ -213,6 +215,7 @@ impl Files {
             (Stuff::Text(t), "text") => *t = TextBox::prose(&value, true),
             (Stuff::Folder(f), "files") => *f = entries(paths(a)),
             (Stuff::Text(_) | Stuff::Folder(_), "name") => o.given = Some(name::check(&value)?),
+            (Stuff::Link(_), _) => return Err("a link can't be changed".into()),
             (Stuff::Files, _) => return Err("that is a real file or folder: it is not changed here".into()),
             (Stuff::Gizmo(g), _) => {
                 if let Some(i) = g.input(&what) {

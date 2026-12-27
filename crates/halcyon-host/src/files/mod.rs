@@ -51,6 +51,7 @@ mod gizmos;
 mod hands;
 pub mod gun;
 mod handoff;
+mod link;
 pub mod look;
 mod make;
 mod menu;
@@ -91,6 +92,7 @@ use drag::{Load, NodeDrag, Quest};
 use gizmo::{Gizmo, Maker};
 use gizmos::Meet;
 use folder::{Folder, Picture};
+use link::Link;
 use look::{Dots, Face, Glow, Kind, Look, Mark, Page, Side, Stack, View};
 use menu::{Chosen, Item, Key, Menu, Outcome, Source};
 use name::{TextBox, Typed};
@@ -266,6 +268,8 @@ enum Stuff {
     Folder(Vec<Entry>),
     /// The same for a text.
     Text(TextBox),
+    /// To a web page.
+    Link(Link),
     Gizmo(Box<Gizmo>),
 }
 
@@ -461,6 +465,7 @@ impl Object {
             Stuff::Files => return,
             Stuff::Folder(files) => About { kind: Kind::Folder, label: "Folder".into(), name, size: if files.is_empty() { "empty".into() } else { count(files.len(), "file") } },
             Stuff::Text(t) => About { kind: Kind::Document, label: "Text".into(), name, size: count(t.text().split_whitespace().count(), "word") },
+            Stuff::Link(l) => About { kind: Kind::Document, label: "Link".into(), name: l.lines().0, size: l.lines().1 },
             Stuff::Gizmo(g) => About { kind: Kind::Code, label: g.design.label.clone(), name: g.design.label.clone(), size: String::new() },
         };
     }
@@ -479,7 +484,7 @@ impl Object {
             lit,
             node_lit,
             contents: self.has_contents().then_some(Glow::Idle),
-            node: self.body.real() && self.body.shot.is_none(),
+            node: self.body.real() && self.body.shot.is_none() && !matches!(self.stuff, Stuff::Link(_)),
             dots: (self.body.real() && self.body.shot.is_none()).then_some(dots),
             settings: None,
             mark: matches!(self.stuff, Stuff::Folder(_) | Stuff::Text(_)).then_some(Mark::Transient),
@@ -488,6 +493,7 @@ impl Object {
             text: self.text_box().map(|t| (t.preview(), false)),
             save: self.show_save(),
             save_lit: false,
+            link: matches!(self.stuff, Stuff::Link(_)),
             face: None,
         }
     }
@@ -501,7 +507,7 @@ impl Object {
         self.describe();
         let mut view = self.view(false, [Glow::Idle; 2], Dots::Idle, self.page(None, &[]));
         view.face = self.face(0.0, &|_| Glow::Idle, None);
-        self.body.ports = view.face.as_ref().map(Face::ports);
+        self.body.ports = view.face.as_ref().map(Face::ports).or(view.link.then(Vec::new));
         self.body.contents = self.has_contents();
         self.body.settings = view.face.as_ref().and_then(Face::settings_up);
         self.body.half = view.half_m();
@@ -522,7 +528,7 @@ impl Object {
             Stuff::Files => self.files.clone(),
             Stuff::Folder(files) => files.iter().map(|f| f.path.clone()).collect(),
             Stuff::Gizmo(g) => g.inputs.iter().flat_map(|i| if let gizmo::Value::Files(f) = &i.value { f.clone() } else { Vec::new() }).collect(),
-            Stuff::Text(_) => Vec::new(),
+            Stuff::Text(_) | Stuff::Link(_) => Vec::new(),
         }
     }
 
@@ -598,6 +604,8 @@ pub struct Files {
     next: u32,
     /// Texts and folders that the local agent has made, as it left them, and how many so far.
     by_agent: HashMap<u32, u64>,
+    /// An address on its way to the clipboard, and the link it is of.
+    copies: Option<(u32, String)>,
     made: u32,
     pull: Option<Pull>,
     node: Option<NodeDrag>,
@@ -725,6 +733,7 @@ impl Files {
             objects: BTreeMap::new(),
             next: 1,
             by_agent: HashMap::new(),
+            copies: None,
             made: 0,
             pull: None,
             node: None,
@@ -1258,7 +1267,7 @@ impl Files {
                         }
                     }
                 }
-                Stuff::Text(_) => {}
+                Stuff::Text(_) | Stuff::Link(_) => {}
             }
         }
         named.into_iter().for_each(|id| self.look_up(id));
@@ -1617,6 +1626,7 @@ impl Files {
             },
             Stuff::Folder(all) => Subject::Folder(name, all.iter().map(|e| e.path.clone()).collect()),
             Stuff::Text(t) => Subject::Text(name, written(t)),
+            Stuff::Link(l) => Subject::Link(l.title.clone(), l.address.clone()),
             Stuff::Gizmo(_) => Subject::Gizmo(name),
         })
     }
@@ -1646,6 +1656,23 @@ impl Files {
         self.taken(hand, id);
         self.feel.push(Feel::Click(hand));
         log::info!("[files] object {id} gripped");
+        true
+    }
+
+    /// The trigger went down on an object, and not on a part of it that does something: the laser
+    /// moves it until the trigger is up. True if there is one.
+    pub fn take_with_laser(&mut self, hand: usize) -> bool {
+        if self.on_node[hand].is_some() || self.on_part[hand].is_some() || self.on_tile[hand].is_some() || self.carries(hand) {
+            return false;
+        }
+        let (Some(at), Some(id)) = (self.hands[hand], self.over[hand].filter(|id| self.grip[hand] == Some(*id))) else { return false };
+        // A gun is used from the hand, and a menu alone is no object.
+        let Some(o) = self.objects.get_mut(&id).filter(|o| !o.menu_proxy && o.gun().is_none() && o.body.real() && o.body.holder().is_none()) else { return false };
+        o.body.take_with_laser(hand, at);
+        self.handoff.by_trigger(hand);
+        self.taken(hand, id);
+        self.feel.push(Feel::Click(hand));
+        log::info!("[files] object {id} moves with the laser");
         true
     }
 
@@ -1845,6 +1872,7 @@ impl Files {
         {
             self.back[hand] = None;
             let node = match &self.objects[&object].stuff {
+                Stuff::Link(_) => return true,
                 Stuff::Gizmo(g) if !g.design.output || g.needs.is_some() => return true,
                 Stuff::Gizmo(_) => Node::Output,
                 _ => Node::Copy,
@@ -1927,6 +1955,7 @@ impl Files {
                 items
             }
             Stuff::Folder(_) | Stuff::Text(_) => menu::for_transient(o.precious()),
+            Stuff::Link(_) => menu::for_link(),
             Stuff::Gizmo(g) => {
                 let mut items = menu::for_gizmo(&g.design.id, g.design.menu.iter().map(|m| [&m.id[..], &m.label, &m.icon]));
                 if let Some(warning) = o.precious() {
@@ -2252,6 +2281,10 @@ impl Files {
             return if from == browser::PAGE { self.browser.visit_here(folder, now) } else { self.browse_folder(from, folder) };
         }
         let Some(o) = self.objects.get_mut(&id) else { return };
+        if let (menu::COPY_LINK, Stuff::Link(l)) = (item, &o.stuff) {
+            self.copies = Some((id, l.address.clone()));
+            return;
+        }
         let (job, text) = match item {
             menu::CONTENTS => {
                 o.only_files = !o.only_files;
@@ -2353,6 +2386,7 @@ impl Files {
             _ if self.menu.as_ref().is_some_and(|m| m.0 == *id) => HeldPress::Select,
             Stuff::Text(_) => HeldPress::Write,
             Stuff::Gizmo(_) => HeldPress::Run,
+            Stuff::Link(_) => return None,
             _ => HeldPress::Toggle,
         }))
     }
@@ -3529,7 +3563,7 @@ mod tests {
             self.files.released(self.now, on_window, None);
         }
 
-        fn note(&self, id: u32) -> Option<&str> {
+        pub(super) fn note(&self, id: u32) -> Option<&str> {
             self.files.objects[&id].note.as_ref().map(|n| n.text.as_str())
         }
 
@@ -4372,7 +4406,7 @@ mod tests {
         r.until(|f| board(f, id).ready);
         assert_eq!((board(&r.files, id).title.as_str(), r.files.objects[&id].body.pos), ("2 videos", place));
         let one = r.real(vec![short.clone()], LEFT);
-        let beside = place + Vec3::X * (r.body(id).half.x + 0.05);
+        let beside = place + Vec3::X * (r.body(id).half.x + r.body(one).half.x + 0.01);
         r.files.objects.get_mut(&one).unwrap().body.pos = beside;
         r.files.objects.get_mut(&one).unwrap().body.grip(1, HAND);
         r.run(&[], 2);

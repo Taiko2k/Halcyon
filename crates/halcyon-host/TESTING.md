@@ -264,6 +264,22 @@ found, with GNOME Files. In the headset:
 - [ ] Bring a file to a gizmo that lies among others: nothing slips away from the file, and once joined the two move together and stay connected.
 - [ ] Scrolling, text selection and moving windows work as before.
 
+### Links
+
+`tools/link-test.py` does all of it with a real Firefox (empty profile, pages from this computer only) in a private GNOME
+and a private KWin, in about a minute. `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host object_gizmo_pictures -- --ignored`
+draws the objects. In the headset:
+
+- [ ] Each browser window has a link button at its lower left, outside the edge, also when it is pinned, at the side or not the active one; other windows have none. It is easy to hit, and not in the way of the resize grip of the window beside it.
+- [ ] Press it: a link object comes out towards you and stops at a comfortable place, with the title and address of the page shown now. Again after going to another page, and in a site that changes its address without loading.
+- [ ] A browser that was open before Halcyon started: a notice says to restart it once, and there is no empty object. The same for a page such as `about:addons`.
+- [ ] Chrome or Chromium, and one installed as a Flatpak: the button, the address, and the new tab.
+- [ ] Hold the link, aim at a browser, flick up and let go: it opens in a new tab, and the page that was there is still in its own. Also with an empty tab in front, and with a second browser window.
+- [ ] The same into an editor, a chat and a terminal: the address is written there. One that takes no text gives the link back.
+- [ ] Menu, Copy link: it can be pasted in a window with Ctrl+V.
+- [ ] File objects are wide and a bit smaller. The name is readable, the rings, the three dots, the player and the menu are where you expect them, and several beside each other don't touch.
+- [ ] Point at an object from afar and hold the trigger: it follows the laser and turns gently to face you. Close to you, or held with the grip, it keeps its angle. Is the speed right?
+
 ### Audio and video files
 
 Without a headset: a build with `--features test-gizmo` puts the files in `HALCYON_TEST_FILES` (separated by `:`) into

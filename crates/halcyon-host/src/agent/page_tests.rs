@@ -64,6 +64,16 @@ fn the_page_in_front_is_read_with_its_links_in_place_and_without_passwords() {
 }
 
 #[test]
+fn a_link_is_only_made_when_the_window_is_certain() {
+    let one = |address: &'static str| part(75, "", vec![Part(23, "Same - Browser", true, "", None, vec![Part(role::PAGE, "Same", true, "", Some(address), vec![])])]);
+    let end = || Instant::now() + Duration::from_secs(20);
+    let page = only(&Fake(vec![one("https://a.example/1"), one("https://a.example/1")]), "Same - Browser", end()).unwrap();
+    assert_eq!((page.address.as_str(), page.title.as_str(), page.text), ("https://a.example/1", "Same", None));
+    assert_eq!(only(&Fake(vec![one("https://a.example/1"), one("https://a.example/2")]), "Same - Browser", end()), None);
+    assert_eq!(only(&Fake(vec![one("https://a.example/1")]), "Other", end()), None);
+}
+
+#[test]
 fn a_long_page_is_cut() {
     let long: &'static str = Box::leak("word ".repeat(LONGEST).into_boxed_str());
     let text = read_all(&Fake(vec![browser("Long", vec![part(73, long, vec![]), part(73, "end", vec![])])]), "Long", true).unwrap().text.unwrap();

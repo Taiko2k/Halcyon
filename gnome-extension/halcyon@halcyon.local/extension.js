@@ -127,6 +127,9 @@ const IFACE_XML = `
       <arg type="s" direction="in" name="text"/>
     </method>
     <method name="PressEnter"/>
+    <method name="SetClipboard">
+      <arg type="s" direction="in" name="text"/>
+    </method>
     <signal name="ItemsChanged"/>
     <signal name="LayoutChanged">
       <arg type="s" name="layout_json"/>
@@ -167,6 +170,7 @@ const LAYOUT_RESTORE_POLL_MS = 300;
 const LAYOUT_RESTORE_TRIES = 10;
 // TypeText: longest text accepted, and the pause between characters.
 const TYPE_MAX_CHARS = 4000;
+const CLIPBOARD_MAX_CHARS = 65536;
 const TYPE_PENDING_MAX = 4100; // typed-but-not-sent keys allowed in the queue at once
 const TYPE_INTERVAL_MS = 4;
 const RESTORE_SETTLE_MS = 150;
@@ -1178,6 +1182,17 @@ export default class HalcyonExtension extends Extension {
                 activate();
             }
             this._queueLayout();
+        }, {owner: true});
+    }
+
+    // Text for the next paste, as if it had been copied in a window.
+    SetClipboardAsync([text], invocation) {
+        this._guard(invocation, () => {
+            if (text.length > CLIPBOARD_MAX_CHARS) {
+                throw bridgeError('org.freedesktop.DBus.Error.InvalidArgs',
+                    `text is ${text.length} characters; the limit is ${CLIPBOARD_MAX_CHARS}`);
+            }
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
         }, {owner: true});
     }
 

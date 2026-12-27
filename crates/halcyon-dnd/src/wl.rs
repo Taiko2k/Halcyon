@@ -21,9 +21,11 @@ use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 
-use crate::{APP_ID, Action, Event, portal, uris};
+use crate::{APP_ID, Action, Event, Load, portal, uris};
 
 const URI_LIST: &str = "text/uri-list";
+/// The names that apps know a text by. All of it is UTF-8.
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 /// The window's size, unless the compositor wants another.
 const SIZE: (i32, i32) = (240, 160);
 /// Longest wait for an app to hand over the list, and the longest list.
@@ -61,10 +63,10 @@ type Shared = Arc<Mutex<Option<Incoming>>>;
 
 #[derive(Default)]
 struct Outgoing {
-    /// The files the next press on the window drags out.
-    armed: Option<(Vec<PathBuf>, Action)>,
-    /// Our own drag, with the files it carries.
-    source: Option<(WlDataSource, Arc<Vec<PathBuf>>)>,
+    /// What the next press on the window drags out.
+    armed: Option<Load>,
+    /// Our own drag, with what it carries.
+    source: Option<(WlDataSource, Arc<Load>)>,
     /// The pointer is on the window; and how often it was felt there.
     over: bool,
     felt: u64,
@@ -242,9 +244,13 @@ impl Dnd {
         self.flush();
     }
 
-    /// The next press on the window drags these files out.
-    pub fn arm(&self, files: Vec<PathBuf>, action: Action) {
-        self.out.lock().unwrap().armed = (!files.is_empty()).then_some((files, action));
+    /// The next press on the window drags this out.
+    pub fn arm(&self, load: Load) {
+        let empty = match &load {
+            Load::Files(files, _) => files.is_empty(),
+            Load::Text(text) => text.is_empty(),
+        };
+        self.out.lock().unwrap().armed = (!empty).then_some(load);
     }
 
     /// It does not, after all.
@@ -325,19 +331,15 @@ impl State {
 
     fn start(&mut self, serial: u32, qh: &QueueHandle<Self>) {
         let mut out = self.out.lock().unwrap();
-        let Some((files, action)) = out.armed.take() else { return };
+        let Some(load) = out.armed.take() else { return };
         let window = self.window.lock().unwrap();
         let Some(w) = window.as_ref() else { return };
         let source = self.g.manager.create_data_source(qh, ());
-        for mime in [URI_LIST, portal::MIME] {
-            source.offer(mime.into());
-        }
-        source.set_actions(match action {
-            Action::Copy => DndAction::Copy,
-            Action::Move => DndAction::Move,
-        });
+        let mimes: &[&str] = if let Load::Text(_) = load { &TEXT } else { &[URI_LIST, portal::MIME] };
+        mimes.iter().for_each(|m| source.offer(m.to_string()));
+        source.set_actions(if let Load::Files(_, Action::Move) = load { DndAction::Move } else { DndAction::Copy });
         self.device.start_drag(Some(&source), &w.surface, None, serial);
-        out.source = Some((source, Arc::new(files)));
+        out.source = Some((source, Arc::new(load)));
         (self.tx)(Event::Started);
     }
 
@@ -389,20 +391,20 @@ fn files_of(mime: &str, mut pipe: File) -> Result<Vec<PathBuf>> {
     portal::retrieve(key.trim_end_matches('\0').trim())
 }
 
-fn send(mime: String, fd: OwnedFd, files: Arc<Vec<PathBuf>>) {
+fn send(mime: String, fd: OwnedFd, load: Arc<Load>) {
     let _ = std::thread::Builder::new().name("dnd-send".into()).spawn(move || {
         let mut pipe = File::from(fd);
-        let r = if mime == URI_LIST {
-            pipe.write_all(uris::list(&files).as_bytes()).map_err(Into::into)
-        } else {
-            (|| {
+        let r = match &*load {
+            Load::Text(text) => pipe.write_all(text.as_bytes()).map_err(Into::into),
+            Load::Files(files, _) if mime == URI_LIST => pipe.write_all(uris::list(files).as_bytes()).map_err(Into::into),
+            Load::Files(files, _) => (|| {
                 let conn = zbus::blocking::Connection::session()?;
-                pipe.write_all(portal::offer(&conn, &files)?.as_bytes())?;
+                pipe.write_all(portal::offer(&conn, files)?.as_bytes())?;
                 drop(pipe);
                 // The portal forgets the transfer when its owner leaves the bus.
                 std::thread::sleep(Duration::from_secs(60));
                 Ok(())
-            })()
+            })(),
         };
         if let Err(e) = r {
             let e: anyhow::Error = e;
@@ -471,9 +473,9 @@ impl Dispatch<WlDataSource, ()> for State {
     fn event(s: &mut Self, source: &WlDataSource, event: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                let files = s.out.lock().unwrap().source.as_ref().filter(|(o, _)| o == source).map(|s| s.1.clone());
-                if let Some(files) = files {
-                    send(mime_type, fd, files);
+                let load = s.out.lock().unwrap().source.as_ref().filter(|(o, _)| o == source).map(|s| s.1.clone());
+                if let Some(load) = load {
+                    send(mime_type, fd, load);
                 }
             }
             wl_data_source::Event::Cancelled => s.ended(source, false),

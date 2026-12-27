@@ -1,16 +1,16 @@
 //! The part of the host that drags files, for tests: tab-separated commands on stdin, events and
 //! answers on stdout. `show`, `hide`, `arm PATH...`, `arm-move PATH...`,
-//! `disarm`; `target HOME`, which arms a move that finds out what folder it is dropped on, and
+//! `arm-text TEXT`, `disarm`; `target HOME`, which arms a move that finds out what folder it is dropped on, and
 //! `lose`, to die right after its drop as in a crash; and calls to the desktop bridge
 //! (which only lets the window's own process raise it): `open`, `activate ID`, `lock ID`,
-//! `layout`, `items`, `type TEXT`, `motion X Y`, `button true|false`, `under true|false`.
+//! `layout`, `items`, `focus ID`, `key KEYSYM true|false`, `clip TEXT`, `type TEXT`, `motion X Y`, `button true|false`, `under true|false`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use halcyon_dnd::locate::{Probe, tidy};
-use halcyon_dnd::{Action, Event};
+use halcyon_dnd::{Action, Event, Load};
 use zbus::blocking::{Connection, Proxy};
 
 fn main() -> anyhow::Result<()> {
@@ -48,18 +48,22 @@ fn main() -> anyhow::Result<()> {
         let r: zbus::Result<()> = (|| match words[0] {
             "show" => Ok(dnd.show(true)),
             "hide" => Ok(dnd.show(false)),
-            "arm" => Ok(dnd.arm(words[1..].iter().map(Into::into).collect(), Action::Copy)),
-            "arm-move" => Ok(dnd.arm(words[1..].iter().map(Into::into).collect(), Action::Move)),
+            "arm" => Ok(dnd.arm(Load::Files(words[1..].iter().map(Into::into).collect(), Action::Copy))),
+            "arm-move" => Ok(dnd.arm(Load::Files(words[1..].iter().map(Into::into).collect(), Action::Move))),
+            "arm-text" => Ok(dnd.arm(Load::Text(words[1].into()))),
             "disarm" => Ok(dnd.disarm()),
             "target" => {
                 let home = std::path::Path::new(words[1]);
                 tidy(home);
                 let t = Probe::new(home).expect("a folder to drop");
-                dnd.arm(vec![t.path().into()], Action::Move);
+                dnd.arm(Load::Files(vec![t.path().into()], Action::Move));
                 *target.lock().unwrap() = Some(t);
                 Ok(())
             }
             "lose" => Ok(lose.store(true, Ordering::Relaxed)),
+            "key" => p.call("Key", &(words[1].parse::<u32>().unwrap(), words[2] == "true")),
+            "focus" => p.call("FocusWindow", &(words[1],)),
+            "clip" => p.call("SetClipboard", &(words[1],)),
             "type" => p.call("TypeText", &(words[1],)),
             "open" => p.call::<_, _, String>("Hello", &("",)).and_then(|_| p.call::<_, _, u32>("OpenDashboard", &(1920, 1200, 1.0))).map(drop),
             "activate" => p.call("ActivateItem", &(words[1],)),

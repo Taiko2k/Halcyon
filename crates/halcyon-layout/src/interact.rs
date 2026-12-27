@@ -129,6 +129,8 @@ pub enum ButtonKind {
     Unlock,
     Mover,
     SendBack,
+    /// Makes a link object of the page in a browser window.
+    Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,6 +174,12 @@ pub fn pick_button(buttons: &[Button], local: Vec2) -> Option<ButtonKind> {
 pub fn top_buttons(size: Vec2) -> [Button; 2] {
     let close = Vec2::new(size.x * 0.5 - CLOSE_INSET_X, size.y * 0.5 + CLOSE_UP);
     [Button { kind: ButtonKind::Close, center: close }, Button { kind: ButtonKind::Minimize, center: close - Vec2::new(BUTTON_SPACING, 0.0) }]
+}
+
+/// The link button of a browser window: beside the left edge, a little higher than the resize grip on
+/// the other side.
+pub fn link_button(size: Vec2) -> Button {
+    Button { kind: ButtonKind::Link, center: Vec2::new(-size.x * 0.5 - LINK_BUTTON_OUT, -size.y * 0.5 + LINK_BUTTON_UP) }
 }
 
 /// Where the laser must be for a window that has no resize glow (layout `limits` null) to show its

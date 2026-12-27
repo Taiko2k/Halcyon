@@ -30,6 +30,14 @@ pub enum Action {
     Move,
 }
 
+/// What a drag of ours carries.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Load {
+    Files(Vec<PathBuf>, Action),
+    /// Goes into an app as if it had been written there.
+    Text(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// A drag from an app is over our window. `files`: whether it can carry any.

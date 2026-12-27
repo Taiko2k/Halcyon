@@ -73,6 +73,9 @@ pub const RESIZE_MAX_WIDTH_FACTOR: f32 = 1.25;
 pub const RESIZE_MAX_HEIGHT_FACTOR: f32 = 1.4;
 /// FEATURES 4.6
 pub const BUTTON_RADIUS: f32 = 0.020;
+/// Centre of a browser window's link button: this far left of the window, and above its lower edge.
+pub const LINK_BUTTON_OUT: f32 = 0.034;
+pub const LINK_BUTTON_UP: f32 = 0.040;
 pub const BUTTON_HIT_RADIUS: f32 = 0.030;
 pub const BUTTON_SPACING: f32 = 0.052;
 /// FEATURES 4.7

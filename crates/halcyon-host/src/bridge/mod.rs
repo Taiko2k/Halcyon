@@ -68,6 +68,8 @@ pub struct DashState {
     text_focus: Mutex<Option<TextFocus>>,
     /// Keys have gone through: the windows know that there is a keyboard.
     keyboard_awake: AtomicBool,
+    /// A browser opened no new tab for a link.
+    pub tab_failed: AtomicBool,
     /// Of Halcyon's drag window.
     pub pad: OnceLock<halcyon_dnd::Pad>,
 }
@@ -84,6 +86,7 @@ impl DashState {
             items_gen: AtomicU64::new(0),
             text_focus: Mutex::new(None),
             keyboard_awake: AtomicBool::new(false),
+            tab_failed: AtomicBool::new(false),
             pad: OnceLock::new(),
         }
     }
@@ -128,6 +131,17 @@ fn drag_surface(p: &Proxy) -> zbus::Result<(zbus::Message, bool)> {
     }
     Ok((r, up))
 }
+
+/// Longest wait until a browser window has the keyboard, and until its new tab is there; how often
+/// that is looked at; and the time until that takes a drop.
+const TAB_FOCUS: Duration = Duration::from_millis(600);
+const TAB_OPENS: Duration = Duration::from_millis(1500);
+const TAB_LOOK: Duration = Duration::from_millis(40);
+const TAB_SETTLES: Duration = Duration::from_millis(150);
+/// A browser wants to see a drag move before it takes a drop.
+const TAB_MOTIONS: u32 = 7;
+const TAB_MOTION: Duration = Duration::from_millis(45);
+const KEY_CONTROL: u32 = 0xffe3;
 
 /// How often the drag window is asked for before a press, and the wait for the pointer each time.
 const GRAB_TRIES: usize = 5;
@@ -295,6 +309,8 @@ impl Bridge {
                 unit(result)
             }
             "TypeText" => unit(self.type_text(&p, &s(0)?)),
+            // What is copied is not for the log.
+            "SetClipboard" => return unit(p.call_method(method, &(s(0)?,))).context("SetClipboard"),
             "CloseWindow" | "FocusWindow" => unit(p.call_method(method, &(s(0)?,))),
             "SetPin" => unit(p.call_method(method, &(s(0)?, s(1)?))),
             "SetDashboardScale" => {
@@ -358,6 +374,60 @@ impl Bridge {
             log::info!("[dbus] the drag window is not under the pointer yet");
         }
         Err(zbus::Error::Failure("the drag window did not get the pointer: no drag".into()))
+    }
+
+    /// Opens a new tab in a browser window, and drops there what the drag from VR carries. Dropped on
+    /// the page itself, an address would take the place of that.
+    fn new_tab(&self, p: &Proxy, window: &str, at: (f64, f64)) -> Result<()> {
+        let title = || -> Result<String> {
+            let items = p.call::<_, _, String>("ListItems", &())?;
+            let items: Vec<serde_json::Value> = serde_json::from_str(&items)?;
+            Ok(items.iter().find(|i| i["id"] == window).and_then(|i| i["title"].as_str()).context("the window is gone")?.to_owned())
+        };
+        let focused = || -> Result<serde_json::Value> {
+            Ok(serde_json::from_str::<serde_json::Value>(&p.call::<_, _, String>("GetLayout", &())?)?["focused_id"].take())
+        };
+        p.call_method("FocusWindow", &(window,))?;
+        let end = Instant::now() + TAB_FOCUS;
+        let mut has = focused()?;
+        while has != window && Instant::now() < end {
+            std::thread::sleep(TAB_LOOK);
+            has = focused()?;
+        }
+        // Nothing may be named for a while after a drag; the bridge itself lets no key through to
+        // a window that is not in VR.
+        ensure!(has == window || has.is_null(), "another window has the keyboard");
+        let before = title()?;
+        self.wake_keyboard(p);
+        let down = p.call_method("Key", &(KEY_CONTROL, true)).and_then(|_| p.call_method("Key", &(u32::from(b't'), true)));
+        for key in [u32::from(b't'), KEY_CONTROL] {
+            // Never one that stays down.
+            let _ = p.call_method("Key", &(key, false));
+        }
+        down?;
+        let end = Instant::now() + TAB_OPENS;
+        while title()? == before {
+            if Instant::now() > end {
+                // An empty tab was in front already, or there is no new one: then the drop would
+                // replace a page.
+                let empty = crate::agent::page::Reading::link(&before).wait().is_some_and(|p| crate::agent::page::public_address(&p.address).is_none());
+                ensure!(empty, "no new tab came up");
+                break;
+            }
+            std::thread::sleep(TAB_LOOK);
+        }
+        // The new tab draws itself, and takes the pointer.
+        std::thread::sleep(TAB_SETTLES);
+        p.call_method("PointerMotion", &at)?;
+        self.press_drag_surface(p)?;
+        for i in 0..TAB_MOTIONS {
+            std::thread::sleep(TAB_MOTION);
+            if let Err(e) = p.call_method("PointerMotion", &(at.0 + f64::from(i % 2) * 6.0, at.1 + f64::from(i))) {
+                log::warn!("[dbus] over the new tab: {e}");
+            }
+        }
+        p.call_method("PointerButton", &(1u32, false))?;
+        Ok(())
     }
 
     fn type_text(&self, p: &Proxy, text: &str) -> zbus::Result<zbus::Message> {
@@ -611,6 +681,22 @@ impl Bridge {
                                 }
                                 continue;
                             }
+                            InputCmd::NewTab { ref window, at } => {
+                                let began = Instant::now();
+                                match this.new_tab(&p, window, at) {
+                                    Ok(()) => log::info!("[dbus] a new tab got a link after {} ms", began.elapsed().as_millis()),
+                                    Err(e) => {
+                                        log::warn!("[dbus] no new tab: {e:#}");
+                                        // The button may be down.
+                                        if let Some(pad) = this.state.pad.get() {
+                                            pad.cancel();
+                                        }
+                                        let _ = p.call_method("PointerButton", &(1u32, false));
+                                        this.state.tab_failed.store(true, Ordering::Relaxed);
+                                    }
+                                }
+                                continue;
+                            }
                             InputCmd::Scroll(dx, dy) => p.call_method("PointerScroll", &(dx, dy)),
                             InputCmd::Focus(ref id) => {
                                 let r = p.call_method("FocusWindow", &(id.as_str(),));
@@ -655,6 +741,9 @@ pub enum InputCmd {
     Grab,
     /// Ends the drag from VR, if there is one: the release that follows drops nothing.
     Cancel,
+    /// Opens a new tab in this browser window, and ends the drag from VR there, at this point of it.
+    /// [`DashState::tab_failed`] says if that didn't work.
+    NewTab { window: String, at: (f64, f64) },
     /// `PointerScroll(d dx, d dy)`; positive dy = down, ~10 per wheel notch
     Scroll(f64, f64),
     /// `FocusWindow(s id)` (PLAN 4: clicking a tile focuses that window first)

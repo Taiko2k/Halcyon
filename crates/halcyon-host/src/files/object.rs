@@ -95,6 +95,10 @@ pub const VANISH_S: f32 = 0.28;
 /// A body turns to the user once its front points this far away (a cosine), and so fast, s.
 const BACK: f32 = -0.17;
 const TURN_TAU: f32 = 0.16;
+/// Moved from a distance with the laser, it turns to the user: gently, and it takes this long until
+/// it does so at its full speed, s.
+const FACE_TAU: f32 = 0.22;
+const FACE_EASE: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -150,6 +154,9 @@ pub struct Body {
     pub scale: f32,
     /// It has begun to turn towards the user.
     turning: bool,
+    /// The laser moves it, and it is to face the user as it goes, unless it is close to the hand:
+    /// since then, s.
+    faces: Option<f32>,
     /// On its way to the hand that has just taken it: this far off, in the hand's frame.
     lag: Vec3,
     /// The same for how it is turned.
@@ -203,7 +210,7 @@ pub fn facing(pos: Vec3, head: Vec3) -> Quat {
 
 impl Body {
     pub fn new(pos: Vec3, rot: Quat, half: Vec2, state: State) -> Self {
-        Self { pos, rot, half, state, gap: GAP_EM * EM, ports: None, contents: false, settings: None, dots: Vec2::new(0.0, DOTS_UP_EM), around: None, leaves: None, solid: None, fields: Vec::new(), shot: None, scale: 1.0, turning: false, lag: Vec3::ZERO, turn: Quat::IDENTITY, stopped: None, trail: VecDeque::new() }
+        Self { pos, rot, half, state, gap: GAP_EM * EM, ports: None, contents: false, settings: None, dots: Vec2::new(0.0, DOTS_UP_EM), around: None, leaves: None, solid: None, fields: Vec::new(), shot: None, scale: 1.0, turning: false, faces: None, lag: Vec3::ZERO, turn: Quat::IDENTITY, stopped: None, trail: VecDeque::new() }
     }
 
     /// Can be gripped and its node dragged.
@@ -232,7 +239,13 @@ impl Body {
         self.state = State::Held { hand, pos: inv * (self.pos - at.0), rot: (inv * self.rot).normalize(), push: 0.0, pushed: 0.0 };
         (self.lag, self.turn, self.stopped) = (Vec3::ZERO, Quat::IDENTITY, None);
         self.trail.clear();
-        (self.shot, self.scale, self.turning) = (None, 1.0, false);
+        (self.shot, self.scale, self.turning, self.faces) = (None, 1.0, false, None);
+    }
+
+    /// Like [`Self::grip`], but moved with the laser: far from the hand it turns to the user.
+    pub fn take_with_laser(&mut self, hand: usize, at: Pose) {
+        self.grip(hand, at);
+        self.faces = Some(0.0);
     }
 
     /// Into the hand, to this pose in its aim frame, wherever it was gripped.
@@ -388,6 +401,7 @@ impl Body {
                     self.turn = Quat::IDENTITY.slerp(self.turn, (-dt / FLY_TAU).exp());
                     self.pos = p + r * (pos + Vec3::NEG_Z * pushed + self.lag);
                     self.rot = (r * self.turn * rot).normalize();
+                    self.face(head, r, dt);
                     let thrown = if self.ahead() > ARM { p } else { p + r * pos };
                     self.trail.push_back((now, thrown, self.rot));
                     while self.trail.front().is_some_and(|t| now - t.0 > THROW_WINDOW) {
@@ -421,6 +435,27 @@ impl Body {
             self.turn_to(head, dt);
         }
         false
+    }
+
+    /// Held far from the hand that has this turn, and moved with the laser, it goes on to face the user.
+    fn face(&mut self, head: Option<Vec3>, hand: Quat, dt: f32) {
+        let far = self.ahead() > ARM;
+        let (Some(since), Some(head)) = (&mut self.faces, head) else { return };
+        *since = if far { *since + dt } else { 0.0 };
+        let eased = (*since / FACE_EASE).min(1.0);
+        if !far {
+            return;
+        }
+        let mut goal = facing(self.pos, head);
+        // Sheets can be read from both sides: the one that shows stays in front.
+        if self.solid.is_none() && (self.rot * Vec3::Z).dot(head - self.pos) < 0.0 {
+            goal *= Quat::from_rotation_y(std::f32::consts::PI);
+        }
+        self.rot = goal.slerp(self.rot, (-dt * eased / FACE_TAU).exp()).normalize();
+        let turn = self.turn;
+        if let State::Held { rot, .. } = &mut self.state {
+            *rot = ((hand * turn).inverse() * self.rot).normalize();
+        }
     }
 
     /// A body that shows its back turns around.
@@ -744,6 +779,40 @@ mod tests {
         let mut placed = resting(9.0, 0.0);
         placed.step(0.0, DT, [None; 2], Some(Vec3::ZERO), None);
         assert_eq!(placed.state, State::Resting);
+    }
+
+    #[test]
+    fn moved_from_afar_with_the_laser_it_gently_turns_to_the_user() {
+        // Seen at an angle, from the front and from behind.
+        for turned in [0.9, 2.4] {
+            let start = |z: f32, laser: bool| {
+                let mut b = resting(0.0, z);
+                b.rot = Quat::from_rotation_y(turned);
+                if laser { b.take_with_laser(0, hand(0.0, 0.0, 0.0)) } else { b.grip(0, hand(0.0, 0.0, 0.0)) }
+                b
+            };
+            let off = |b: &Body| (b.shown_rot(Vec3::ZERO) * Vec3::Z).angle_between(-b.pos);
+            let mut b = start(-2.0, true);
+            let (first, mut most) = (off(&b), 0.0f32);
+            for i in 0..120 {
+                let was = b.rot;
+                // Moved to the side meanwhile.
+                let at = (Vec3::ZERO, Quat::from_rotation_y(-0.005 * i as f32));
+                b.step(i as f64 / 90.0, DT, [Some(at), None], Some(Vec3::ZERO), None);
+                most = most.max(b.rot.angle_between(was));
+                if i == 4 {
+                    assert!(off(&b) > first * 0.9, "it begins slowly");
+                }
+            }
+            assert!(first > 0.7 && off(&b) < 0.15, "{first} {}", off(&b));
+            assert!(most < 0.05, "{most} in a frame");
+            // Close to the hand, or gripped, it keeps its angle.
+            for mut b in [start(-0.4, true), start(-2.0, false)] {
+                let before = b.rot;
+                hold(&mut b, hand(0.0, 0.0, 0.0), 120);
+                assert!(b.rot.abs_diff_eq(before, 1e-4));
+            }
+        }
     }
 
     /// Runs frames with one hand still.

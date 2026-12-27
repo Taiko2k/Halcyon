@@ -141,6 +141,52 @@ fn folder_gizmo_pictures() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn object_gizmo_pictures() {
+    let out = from("HALCYON_GIZMO_OUT");
+    let mut r = Rig::new();
+    let dir = r.files.cache.join("objects");
+    std::fs::create_dir_all(dir.join("Garden plans")).unwrap();
+    for (name, w, h) in [("evening.jpg", 1600, 1000), ("panorama.jpg", 3000, 700), ("tall.jpg", 600, 1500)] {
+        hills(w, h).save(dir.join(name)).unwrap();
+    }
+    for name in ["notes about the greenhouse and the pond.txt", "song.flac", "all.zip"] {
+        std::fs::write(dir.join(name), "x").unwrap();
+    }
+    let size = Vec2::new(1080.0, 900.0);
+    let icons = r.files.icons.clone();
+    let mut prims = vec![ground(size)];
+    let names = ["evening.jpg", "panorama.jpg", "tall.jpg", "notes about the greenhouse and the pond.txt", "song.flac", "all.zip", "Garden plans"];
+    let mut ids: Vec<u32> = names.iter().enumerate().map(|(i, n)| r.real(vec![dir.join(n)], Vec3::new(i as f32 * 0.5, 1.4, -1.0))).collect();
+    ids.push(r.real(names[..3].iter().map(|n| dir.join(n)).collect(), Vec3::new(4.0, 1.4, -1.0)));
+    let start = std::time::Instant::now();
+    while start.elapsed().as_secs_f32() < 2.0 {
+        r.run(&[], 1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    for (i, id) in ids.iter().enumerate() {
+        put(&mut r, *id, Vec2::new(150.0 + 260.0 * (i % 4) as f32, 130.0 + 230.0 * (i / 4) as f32), &mut prims);
+    }
+    let head = (Vec3::new(0.0, 1.6, 0.0), Quat::IDENTITY);
+    let links = [
+        ("https://www.herbs.example/kitchen/thyme?from=tea", Some("Thyme")),
+        ("https://herbs.example/a/rather/long/path/to/one/of/many/pages/about/tea.html", Some("Everything about growing herbs on a balcony that has little sun")),
+        ("https://herbs.example/kitchen", None),
+        ("https://herbs.example/", None),
+    ];
+    let mut links = links.map(|(a, t)| r.files.new_link(0, a.into(), t.map(Into::into), Vec3::ZERO, head)).to_vec();
+    r.run(&[], 300);
+    for (i, id) in links.iter().enumerate() {
+        put(&mut r, *id, Vec2::new(200.0 + 320.0 * (i % 3) as f32, 570.0 + 130.0 * (i / 3) as f32), &mut prims);
+    }
+    let id = links.remove(0);
+    r.files.open_menu(0, id);
+    r.run(&[], 40);
+    put(&mut r, id, Vec2::new(520.0, 790.0), &mut prims);
+    save(prims, size, &icons, &out.join("objects.png"));
+}
+
 /// A made-up view over hills: bright and dark parts, and something to see everywhere.
 pub(super) fn hills(w: u32, h: u32) -> image::RgbImage {
     let (wf, hf) = (w as f32, h as f32);

@@ -6,12 +6,17 @@
 //! Requests go out from any thread; events arrive on a thread of their own as [`Event`]s.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::{self, ExtDataControlDeviceV1};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1::{self, ExtDataControlSourceV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{self, ExtIdleNotificationV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child};
@@ -47,6 +52,9 @@ protocol!(output_management, "./protocols/kde-output-management-v2.xml", output_
 
 /// The pause after which input counts as new.
 pub const IDLE_MS: u32 = 250;
+
+/// What copied text is offered as.
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
 /// evdev button codes for the bridge's 1 left, 2 middle, 3 right.
 const BUTTONS: [u32; 3] = [0x110, 0x112, 0x111];
@@ -101,6 +109,7 @@ pub struct Kwin {
     input: OrgKdeKwinFakeInput,
     management: KdeOutputManagementV2,
     outputs: Arc<Mutex<Outputs>>,
+    clipboard: Option<(ExtDataControlManagerV1, ExtDataControlDeviceV1)>,
 }
 
 impl Kwin {
@@ -115,7 +124,12 @@ impl Kwin {
         let _: KdeOutputDeviceRegistryV2 = globals.bind(&qh, 21..=26, ()).map_err(|e| anyhow!("KWin's output list: {e}. Halcyon needs Plasma 6.8 or newer"))?;
         let management = globals.bind(&qh, 12..=22, ()).map_err(|e| anyhow!("KWin's output management: {e}. {refused}"))?;
         // Tells the desk's own input apart from VR's. Without it, only the mouse is noticed.
-        if let (Ok(seat), Ok(idle)) = (globals.bind::<WlSeat, _, _>(&qh, 1..=1, ()), globals.bind::<ExtIdleNotifierV1, _, _>(&qh, 1..=2, ())) {
+        let seat = globals.bind::<WlSeat, _, _>(&qh, 1..=1, ());
+        let clipboard = seat.as_ref().ok().zip(globals.bind::<ExtDataControlManagerV1, _, _>(&qh, 1..=1, ()).ok()).map(|(seat, m)| {
+            let device = m.get_data_device(seat, &qh, ());
+            (m, device)
+        });
+        if let (Ok(seat), Ok(idle)) = (seat, globals.bind::<ExtIdleNotifierV1, _, _>(&qh, 1..=2, ())) {
             if idle.version() >= 2 {
                 idle.get_input_idle_notification(IDLE_MS, &seat, &qh, ());
             } else {
@@ -136,7 +150,7 @@ impl Kwin {
             log::warn!("connection to KWin ended: {error}");
             tx(Event::Gone);
         })?;
-        Ok(Self { conn, qh, cast, input, management, outputs })
+        Ok(Self { conn, qh, cast, input, management, outputs, clipboard })
     }
 
     fn flush(&self) {
@@ -207,6 +221,16 @@ impl Kwin {
             self.input.keyboard_keysym(keysym, pressed.into());
             self.flush();
         }
+    }
+
+    /// Puts text on the clipboard, until something else is copied. False: KWin doesn't let us.
+    pub fn copy(&self, text: String) -> bool {
+        let Some((manager, device)) = &self.clipboard else { return false };
+        let source = manager.create_data_source(&self.qh, Arc::from(text));
+        TEXT.into_iter().for_each(|t| source.offer(t.into()));
+        device.set_selection(Some(&source));
+        self.flush();
+        true
     }
 
     // ---- outputs
@@ -328,6 +352,34 @@ impl Dispatch<ExtIdleNotificationV1, ()> for State {
     }
 }
 
+impl Dispatch<ExtDataControlSourceV1, Arc<str>> for State {
+    fn event(_: &mut Self, source: &ExtDataControlSourceV1, event: ext_data_control_source_v1::Event, text: &Arc<str>, _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            ext_data_control_source_v1::Event::Send { fd, .. } => {
+                let text = text.clone();
+                // Whoever pastes may read slowly.
+                let _ = std::thread::Builder::new().name("clipboard".into()).spawn(move || std::fs::File::from(fd).write_all(text.as_bytes()));
+            }
+            ext_data_control_source_v1::Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}
+
+/// What others copy is not looked at.
+impl Dispatch<ExtDataControlDeviceV1, ()> for State {
+    fn event(_: &mut Self, _: &ExtDataControlDeviceV1, event: ext_data_control_device_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        use ext_data_control_device_v1::Event as E;
+        if let E::Selection { id: Some(offer) } | E::PrimarySelection { id: Some(offer) } = event {
+            offer.destroy();
+        }
+    }
+
+    event_created_child!(State, ExtDataControlDeviceV1, [ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ())]);
+}
+
+delegate_noop!(State: ignore ExtDataControlManagerV1);
+delegate_noop!(State: ignore ExtDataControlOfferV1);
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore ExtIdleNotifierV1);
 delegate_noop!(State: ignore ZkdeScreencastUnstableV1);

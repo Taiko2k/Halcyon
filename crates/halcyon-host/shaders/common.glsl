@@ -28,7 +28,7 @@ const uint MODE_RING = 3u;
 const uint MODE_OCCLUDER = 4u;
 const uint MODE_BORDER = 5u;
 // MODE_BUTTON: window button (FEATURES 4.6): flat quad of half size extra.w (m), disc + glyph SDF;
-//              colour.rgb = amber (linear), colour.a = fade; extra.x = glyph (0 close, 1 minimize),
+//              colour.rgb = amber (linear), colour.a = fade; extra.x = glyph (0 close, 1 minimize, 2 link),
 //              extra.y = pointed at (0..1).
 const uint MODE_BUTTON = 6u;
 const uint MODE_BACKDROP = 7u;

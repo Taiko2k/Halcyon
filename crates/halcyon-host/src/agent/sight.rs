@@ -66,6 +66,8 @@ pub enum Subject {
     Text(String, String),
     /// A folder in memory, with the files that go into it.
     Folder(String, Vec<PathBuf>),
+    /// To a web page: its title, if that is known, and the address.
+    Link(Option<String>, String),
     Gizmo(String),
     /// In the file manager: the folder it shows, and the file, folder or place under the laser.
     Page { folder: PathBuf, item: Option<PathBuf> },
@@ -111,6 +113,7 @@ fn describe(s: &Subject) -> Seen {
             }
             Seen { text, ..seen }
         }
+        Subject::Link(title, address) => Seen::only(format!("A link to a web page{}. Its address is {address}. What the page says is not known.", title.as_ref().map_or(String::new(), |t| format!(" with the title \"{t}\"")))),
         Subject::Gizmo(n) => Seen::only(format!("A tool of Halcyon called \"{n}\". No picture of it is attached.")),
     }
 }

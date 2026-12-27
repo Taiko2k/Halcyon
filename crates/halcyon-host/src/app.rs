@@ -57,7 +57,7 @@ use crate::files::Surface;
 use crate::files::gun::Behind;
 use crate::files::name::Route;
 use crate::input::voice::{Delivery, Job, Mode, Target, VoiceCtl};
-use crate::panels::notice::{HOST_MODULE as NOTICE_MODULE, PANEL as NOTICE_PANEL, PROGRESS_PANEL, Notices};
+use crate::panels::notice::{HOST_MODULE as NOTICE_MODULE, PANEL as NOTICE_PANEL, PROGRESS_PANEL, Notice, Notices};
 use crate::orb::{GrabButton, Orbs};
 use crate::modules::ModuleHost;
 use crate::modules::retained::Retained;
@@ -480,6 +480,9 @@ fn run_inner(
     }
     let mut local_models = crate::agent::local::Models::default();
     let mut listening = page::Listening::default();
+    let mut browsers = crate::panels::browsers::Browsers::default();
+    // The page of a browser window that is to become a link object.
+    let mut link_wanted: Option<LinkWanted> = None;
     let mut local_pulls = crate::agent::pull::Pulls::default();
     let mut team = Team::default();
     team.sync(settings.effective().agents_on, start_backend, |b| make_agent(args, b, b == start_backend, settings.local_model()));
@@ -980,6 +983,10 @@ fn run_inner(
                     id.and_then(|id| mpanels.px_to_world(&(id, halcyon_proto::PanelId(p)), x, y))
                 }
                 Aim::Win(n, x, y) => win_panels.get(n).map(|p| p.px_to_world((x, y))),
+                Aim::Link(n) => win_panels.get(n).map(|p| {
+                    let size = glam::Vec2::new(p.size.0, p.size.1);
+                    buttons::pose(p, halcyon_layout::interact::link_button(size).center).0
+                }),
                 Aim::At(x, y, z) => Some(c + r * Vec3::new(x, y, z)),
                 Aim::File(n, tile) => tile.map_or_else(|| files.aim_point(n, None), |t| files.aim_tile(n, t)),
                 Aim::Node(n, action) => files.aim_point(n, Some(action)),
@@ -1302,6 +1309,13 @@ fn run_inner(
         }
         let windows_shown = visible && has_content && (stream_ctx.is_some() || fake.is_some());
         let shown_panels: &[WinPanel] = if windows_shown { &win_panels } else { &[] };
+        let browser_keys = link.as_ref().filter(|_| windows_shown).map(|l| browsers.among(shown_panels, &l.state().items.lock().unwrap())).unwrap_or_default();
+        // What a link or a file object can go to, and which panel that is.
+        let app_surface = |i: usize| {
+            let p = &shown_panels[i];
+            if p.popup_of.is_none() && browser_keys.contains(&p.key.as_str()) { Surface::Browser } else { Surface::Window }
+        };
+        buttons.browsers(browser_keys.clone());
 
         // ---- placeholder icons while waiting for a safe capture
         windows.icon_slots.clear();
@@ -1441,7 +1455,7 @@ fn run_inner(
             if let Some(ahead) = files.held_ahead(h).filter(|_| !files.solo(h)) {
                 let page = files_page.and_then(|k| mpanels.hit_panel(k, origin, dir));
                 let front = [
-                    placement::hit(shown_panels, origin, dir).map(|hit| (hit.1, Some(Surface::Window))),
+                    placement::hit(shown_panels, origin, dir).map(|hit| (hit.1, Some(app_surface(hit.0)))),
                     mpanels.hit(origin, dir).filter(|hit| Some(hit.0) != files_page).map(|hit| (hit.1, None)),
                     page.as_ref().map(|hit| (hit.1, Some(Surface::Page))),
                 ];
@@ -1487,7 +1501,7 @@ fn run_inner(
             }
             // A window button beats whatever is behind it, but not what is in front of it.
             if visible && focused && windows_shown && !files.carries(h) {
-                if let Some(b) = buttons::pick(shown_panels, |k| buttons.pickable(k, hide_buttons), origin, dir).filter(|b| b.t < len) {
+                if let Some(b) = buttons::pick(shown_panels, |k, kind| buttons.pickable(k, kind, hide_buttons), origin, dir).filter(|b| b.t < len) {
                     len = b.t;
                     raw[h] = None;
                     mhit[h] = None;
@@ -1550,7 +1564,7 @@ fn run_inner(
             if visible && files.sent(h) {
                 let on = match (mhit[h], raw[h]) {
                     (Some(m), _) => (Some(m.0) == files_page).then_some(Surface::Page),
-                    (None, on) => on.map(|_| Surface::Window),
+                    (None, on) => on.map(|(_, i)| app_surface(i)),
                 };
                 if let Some(d) = files.follow_sent(h, (origin, to_quat(aim.orientation)), len, on) {
                     len = d;
@@ -1861,6 +1875,11 @@ fn run_inner(
                 (pressed_by, active_hand, caught, last_motion) = (Some(hand), hand, true, None);
                 peek = Peek::default();
                 continue;
+            } else if pressed && visible && focused && pressed_by != Some(hand) && right_down_by != Some(hand) && grip_panel[hand].is_none() && !win_grab.holding(hand)
+                && resizer.dragging_hand() != Some(hand) && !voice.as_ref().is_some_and(|v| v.active()) && files.take_with_laser(hand)
+            {
+                (raw[hand], mhit[hand], orb_hit[hand], bhit[hand], control_hit[hand]) = (None, None, None, None, None);
+                continue;
             }
             if src == Some(Source::Trigger) && win_grab.bar_held(hand).is_some() {
                 if !pressed {
@@ -1897,6 +1916,17 @@ fn run_inner(
                         send_bridge(cmd_tx.as_ref(), &mut stage, now, c.method, &c.args_json);
                     }
                     haptics.pulse(hand, Haptic::Click);
+                    continue;
+                }
+                buttons::Routed::Link { hand, index } => {
+                    let p = &shown_panels[index];
+                    let title = link.as_ref().map(|l| window_title(&l.state().items.lock().unwrap(), &p.window)).unwrap_or_default();
+                    haptics.pulse(hand, Haptic::Click);
+                    if link_wanted.is_none() {
+                        let size = glam::Vec2::new(p.size.0, p.size.1);
+                        let from = buttons::pose(p, halcyon_layout::interact::link_button(size).center).0;
+                        link_wanted = Some(LinkWanted { reading: page::Reading::link(&title), title, hand, from });
+                    }
                     continue;
                 }
             }
@@ -2698,8 +2728,50 @@ fn run_inner(
             notices.set_for(crate::input::voice::NOTICE_KEY, n, Instant::now() + NOTICE_SECS);
             haptics.pulse(1, Haptic::Hover);
         }
-        if !team.is_empty() && !args.fake_agent && !args.fake_bridge && !args.headless {
+        // Browsers are asked for the page's address, for an agent or for a link.
+        if (!team.is_empty() && !args.fake_agent || !browser_keys.is_empty()) && !args.fake_bridge && (!args.headless || args.headless_bridge) {
             listening.begin();
+        }
+        if let Some(found) = link_wanted.as_ref().and_then(|w| w.reading.done()) {
+            let w = link_wanted.take().unwrap();
+            let address = found.as_ref().and_then(|p| page::public_address(&p.address));
+            match (address, head) {
+                (Some(address), Some(head)) => {
+                    let title = found.map(|p| p.title).filter(|t| !t.trim().is_empty()).or_else(|| crate::panels::browsers::page_title(&w.title));
+                    files.new_link(w.hand, address, title, w.from, head);
+                }
+                (address, _) => {
+                    let why = match address.is_none() && found.is_some() {
+                        true => "This page has no web address that could be a link.",
+                        false => "The browser doesn't say which page this is. If it was open before Halcyon started, close and open it once.",
+                    };
+                    notices.set_for(LINK_NOTICE, Notice::new("No link was made", why), Instant::now() + NOTICE_SECS);
+                    haptics.pulse(w.hand, Haptic::Refused);
+                }
+            }
+        }
+        // A link was let go over a browser: that opens a new tab, and it is dropped there.
+        if let Some(h) = files.take_tab() {
+            let window = raw[h].filter(|(_, i)| app_surface(*i) == Surface::Browser).map(|(_, i)| &shown_panels[i]);
+            match (window, &pointer_tx) {
+                (Some(p), Some(tx)) => {
+                    let [x, y, w, hh] = p.source;
+                    // In the page, below what a browser has at the top.
+                    let _ = tx.send(InputCmd::NewTab { window: p.window.clone(), at: (x + w * 0.5, y + hh * 0.72) });
+                }
+                _ => files.tab_failed(),
+            }
+        }
+        if let Some(l) = &link
+            && l.state().tab_failed.swap(false, Ordering::Relaxed)
+        {
+            files.tab_failed();
+        }
+        if let Some((id, address)) = files.take_copy() {
+            match &cmd_tx {
+                Some(tx) => drop(tx.send(CommandReq { module: halcyon_proto::ModuleId(u32::MAX), id: halcyon_proto::CommandId(id.into()), method: "SetClipboard".into(), args_json: serde_json::json!([address]).to_string() })),
+                None => files.copied(id, false),
+            }
         }
         // A download goes on while Halcyon is hidden.
         let pulled = local_pulls.poll();
@@ -2831,6 +2903,13 @@ fn run_inner(
         }
         if let Some(rx) = &cmd_rx {
             while let Ok(d) = rx.try_recv() {
+                if d.module == halcyon_proto::ModuleId(u32::MAX) && d.method == "SetClipboard" {
+                    if let Err(e) = &d.result {
+                        log::warn!("[files] a link was not copied: {e}");
+                    }
+                    files.copied(d.id.0 as u32, d.result.is_ok());
+                    continue;
+                }
                 let result = match d.result {
                     Ok(v) => CommandResult::Ok(v),
                     Err(e) => {
@@ -3833,6 +3912,23 @@ fn picture_of(p: &WinPanel, stage: &Stage, feeds: Option<&Feeds>, fake: Option<&
     feeds?.source(&capture, size, monitor_px, ui_scale)
 }
 
+const LINK_NOTICE: &str = "link";
+
+struct LinkWanted {
+    reading: page::Reading,
+    /// Of the window.
+    title: String,
+    hand: usize,
+    /// The button.
+    from: Vec3,
+}
+
+/// What a window is called now, from the bridge's list; empty if it isn't in there. The layout may
+/// still have what it was called before: GNOME sends no new one for that.
+fn window_title(items: &[serde_json::Value], window: &str) -> String {
+    items.iter().find(|i| i["id"] == window).and_then(|i| i["title"].as_str()).unwrap_or_default().into()
+}
+
 /// Begins to read the web page in the window at `px`, if `hand` points at no file object.
 fn page_at(files: &crate::files::Files, hand: usize, px: Option<(f64, f64)>, layout: &serde_json::Value, text: bool) -> Option<page::Reading> {
     let title = context::window_at(layout, px?)?.1?;
@@ -4227,6 +4323,8 @@ enum Aim {
     /// Panel P of the dock's module (the keyboard button is 2, the keyboard 3).
     Panel(u32, f32, f32),
     Win(usize, f64, f64),
+    /// The link button of a browser window.
+    Link(usize),
     /// From the anchor, m.
     At(f32, f32, f32),
     /// The Nth file object, or a file in view of it.
@@ -4244,7 +4342,7 @@ enum Aim {
 }
 
 fn parse_aim(t: &str) -> Result<Aim, String> {
-    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
+    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
     let (kind, rest) = t.split_once(':').ok_or_else(bad)?;
     let n: Vec<f64> = rest.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| bad())?;
     match (kind, n.as_slice()) {
@@ -4261,6 +4359,7 @@ fn parse_aim(t: &str) -> Result<Aim, String> {
         ("button", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Button(*n as usize, *i as usize)),
         ("crop", [n, x, y]) if *n >= 0.0 => Ok(Aim::Crop(*n as usize, *x as f32, *y as f32)),
         ("bar", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Bar(*n as usize, *i as usize)),
+        ("link", [n]) if *n >= 0.0 => Ok(Aim::Link(*n as usize)),
         ("dots", [n]) if *n >= 0.0 => Ok(Aim::Menu(*n as usize, false, None)),
         ("settings", [n]) if *n >= 0.0 => Ok(Aim::Menu(*n as usize, true, None)),
         (kind @ ("menu" | "answer"), [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Menu(*n as usize, kind == "answer", Some(*i as usize))),
