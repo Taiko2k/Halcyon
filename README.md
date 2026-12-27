@@ -75,10 +75,6 @@ It picks the voice backend for you (ROCm if installed, else Vulkan) and tells yo
 
 Speech models are offered for download in the headset the first time you use dictation.
 
-## Known issues
-
- - XWayland windows can bug out once sent back to the desktop
-
 ## Controls
 
 Point at a window with either controller's laser.

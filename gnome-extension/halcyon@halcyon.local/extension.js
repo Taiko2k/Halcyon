@@ -1464,6 +1464,7 @@ export default class HalcyonExtension extends Extension {
         const dash = {
             x11Rects, // X11 windows before the monitor joined; null once they have settled
             returned: new Map(), // MetaWindow -> desktop rect of windows put back by the close
+            fromVr: new WeakSet(), // every window put back since the dashboard opened
             width, height, scale, preferredScale: scale, ownerName, hidden: false,
             knownConnectors: this._existingVirtualConnectors(),
             connector: null,
@@ -1607,7 +1608,7 @@ export default class HalcyonExtension extends Extension {
                     .catch(() => {})
                     .then(() => {
                         if (this._enabled && !this._dash)
-                            this._keepX11Rects(x11Rects);
+                            this._keepX11Rects(x11Rects, {fromVr: dash.fromVr, closed: dash.connector});
                         return this._restoreLayoutAfter(dash);
                     });
         });
@@ -1675,7 +1676,7 @@ export default class HalcyonExtension extends Extension {
         }
         if (this._dash !== dash)
             return;
-        this._keepX11Rects(dash.x11Rects, {}, () => (dash.x11Rects = null));
+        this._keepX11Rects(dash.x11Rects, {fromVr: dash.fromVr}, () => (dash.x11Rects = null));
         this._hideBackground();
         this._fencePointer();
         this._restoreLastShown();
@@ -2443,6 +2444,7 @@ export default class HalcyonExtension extends Extension {
 
         const job = {target};
         this._dash?.returned.set(w, rect);
+        this._dash?.fromVr.add(w);
         const dashboardConnector = this._dash?.connector;
         this._restoring.set(w, job);
         const active = () => this._restoring.get(w) === job && !job.unmanaging && w.get_monitor() >= 0;
@@ -2764,9 +2766,12 @@ export default class HalcyonExtension extends Extension {
             .map(w => [w, rectOf(w)]));
     }
 
-    // Puts windows a scale change resized back to `rects`, for as long as clients take to react.
-    _keepX11Rects(rects, token = {}, settled = null) {
+    // Puts windows a scale change resized back to `rects`, for as long as clients take to react,
+    // and has Mutter configure undecorated ones again. `token`: names this run; its `fromVr`
+    // holds the windows that were in VR, `closed` the connector of the monitor that is leaving.
+    _keepX11Rects(rects, token, settled = null) {
         this._x11Keep = token;
+        token.synced ??= new Map(); // MetaWindow -> display scale it was last configured at
         for (const ms of X11_KEEP_MS) {
             const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
                 this._timeouts.delete(id);
@@ -2779,6 +2784,7 @@ export default class HalcyonExtension extends Extension {
                         if (w.minimized && ms === X11_KEEP_MS.at(-1))
                             this._keepX11RectOnceShown(w, rect, token);
                     }
+                    this._syncX11Windows(token);
                 }
                 if (ms === X11_KEEP_MS.at(-1))
                     settled?.();
@@ -2814,6 +2820,86 @@ export default class HalcyonExtension extends Extension {
         log(`window ${windowId(w)} went from ${rect.width}x${rect.height} to ${now.width}x${now.height} ` +
             'with the display scale; putting it back');
         withoutWindowEffect(w, () => w.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height));
+    }
+
+    // Mutter keeps the size of an X11 window in its own units, and the X server in pixels. When
+    // the display scale changes, only windows with a title bar from GNOME are configured again.
+    // The others (Steam, Electron apps) keep the pixels of the old scale: three times too large
+    // and in the wrong place for the X server, while Mutter's own numbers look right. Mutter only
+    // sends a configure when its numbers change, so change them and put them back.
+    _syncX11Windows(token) {
+        const scale = Math.max(...Main.layoutManager.monitors.map(m => global.display.get_monitor_scale(m.index)));
+        if (global.get_pointer()[2] & Clutter.ModifierType.BUTTON1_MASK)
+            return; // may be dragging one; the next check follows
+        const focus = global.display.focus_window;
+        let raised = false;
+        for (const w of allWindows()) {
+            if (w.get_client_type() !== Meta.WindowClientType.X11 || w.decorated || !isEligible(w) ||
+                this._saved.has(windowId(w)) || this._restoring.has(w) || w.get_monitor() < 0 ||
+                w.get_monitor() === this._dashMonitorIndex() || token.synced.get(w) === scale)
+                continue;
+            // A fullscreen window that was not in VR still has its pixels from before. It may be
+            // a game: leave it alone, unless it stopped taking clicks.
+            if (w.is_fullscreen() && !token.fromVr.has(w) && !(token.closed &&
+                global.backend.get_monitor_manager().get_monitor_for_connector(token.closed) < 0 &&
+                this._clicksFallThrough(w)))
+                continue;
+            token.synced.set(w, scale);
+            withoutWindowEffect(w, () => {
+                raised = this._reconfigure(w) || raised;
+            });
+        }
+        // Changing the state of a window raises it.
+        if (raised)
+            focus?.raise();
+    }
+
+    // Mutter can keep the input area of the old scale: then only the top left third of the window
+    // takes clicks, and the wallpaper behind it gets the others.
+    _clicksFallThrough(w) {
+        if (w.minimized || !w.showing_on_its_workspace() || Main.overview.visible)
+            return false;
+        const {x, y, width, height} = rectOf(w);
+        return [0.4, 0.65, 0.9].some(at => global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
+            x + width * at, y + height * at) instanceof Meta.BackgroundActor);
+    }
+
+    // Changes the window's rectangle and puts it back. True if that took a change of state.
+    _reconfigure(w) {
+        const flags = w.get_maximize_flags();
+        if (w.is_fullscreen()) {
+            w.unmake_fullscreen();
+            w.make_fullscreen();
+            return true;
+        }
+        if (flags === Meta.MaximizeFlags.BOTH) {
+            w.unmaximize();
+            w.set_maximize_flags(flags);
+            return true;
+        }
+        if (flags) {
+            // Tiled to a side: this keeps the tile.
+            w.make_fullscreen();
+            w.unmake_fullscreen();
+            return true;
+        }
+        const {x, y, width, height} = rectOf(w);
+        // Size limits, size steps or a screen edge can refuse some of these.
+        for (const by of [1, -1, 40, -40]) {
+            if (w.allows_resize())
+                w.move_resize_frame(false, x + by, y, width + by, height);
+            else
+                w.move_frame(false, x + by, y);
+            const now = rectOf(w);
+            // Mutter sends the place and the size only if that one changed.
+            if (now.x !== x && (now.width !== width || !w.allows_resize()))
+                break;
+        }
+        if (w.allows_resize())
+            w.move_resize_frame(false, x, y, width, height);
+        else
+            w.move_frame(false, x, y);
+        return false;
     }
 
     // ---- windows VR can't show

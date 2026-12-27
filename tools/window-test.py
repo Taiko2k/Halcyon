@@ -122,6 +122,8 @@ def picture(name):
 
 
 COLOURS = {"Red": (0xC0, 0, 0), "Green": (0, 0xC0, 0), "Blue": (0, 0, 0xC0), "Pink": (0xC0, 0, 0xC0)}
+# X11 windows without a title bar from GNOME: shown in VR, maximised and shown in VR, never shown.
+BARE = ["Bare", "BareMax", "BareDesk"]
 results = []
 
 
@@ -260,6 +262,12 @@ def main():
         apps[title] = spawn(title, [sys.executable, ROOT + "/tools/test_window.py", title, "%02x%02x%02x" % c,
                               "static" if title == "Green" else "moving"], env=x11 if title == "Blue" else wayland)
         wait(title, 8, lambda: shell(f"!!win('{title}')"))
+    if PARTS == ["life"]:
+        for title in BARE:
+            spawn(title, [sys.executable, ROOT + "/tools/test_x11_window.py", title], env=x11)
+            wait(title, 8, lambda: shell(f"!!win('{title}')"))
+            act(f"win('{title}').move_frame(false, 1300, {200 + 60 * BARE.index(title)})")
+        act("win('BareMax').maximize()")
     time.sleep(0.5)
     act("for (const [i, t] of ['Red', 'Green', 'Blue', 'Pink'].entries()) win(t).move_frame(false, 1200 + i * 90, 60 + i * 40)")
     time.sleep(0.5)
@@ -435,6 +443,9 @@ def main():
         monitors = shell("[win('FromDesk').get_monitor(), halcyon._dashMonitorIndex()]")
         check("on one of the desk's monitors", monitors[0] != monitors[1], str(monitors))
 
+        act("halcyon._showWindow(win('Bare'), true, 0, true); halcyon._showWindow(win('BareMax'), true, 0, true)")
+        time.sleep(1.5)
+
     print("-- closing")
     shell("Main.layoutManager.monitors.length")
     act("halcyon._closeDashboard(true)")
@@ -442,6 +453,10 @@ def main():
     after = {t: shell(f"{rect}('{t}')") for t in COLOURS}
     check("every window is back where it was", all(max(abs(a - b) for a, b in zip(before[t], after[t])) <= 2 for t in COLOURS),
           str({t: (before[t], after[t]) for t in COLOURS if before[t] != after[t]}))
+    for title in BARE if PARTS == ["life"] else ():
+        # Mutter's numbers look right even when the X server still has the pixels of the old scale.
+        x = [int(n) for n in re.findall(r"^GEOMETRY (.*)", open(f"{TMP}/{title}.log").read(), re.M)[-1].split()]
+        check(f"the X server agrees where {title} is", x == shell(f"{rect}('{title}')"), f"{x}, {shell(f"{rect}('{title}')")}")
     check("no streams left", shell("halcyon._streams._streams.size") == 0)
     errors = [x for x in open(f"{TMP}/host.log").read().split("\n") if " ERROR " in x]
     check("the host logged no errors", not errors, "\n".join(errors[:5]))
