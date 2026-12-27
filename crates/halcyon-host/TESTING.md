@@ -203,15 +203,6 @@ target/host/release/halcyonctl context
 `--headless --fake-bridge --fake-aim` does the same without OpenXR. Dock item x positions:
 read `lasers[1].widget` in `halcyonctl context` while moving the aim.
 
-## Control legend
-
-Take "Controls" out of the gizmo drawer. Without a headset, `halcyonctl pads index` (or `touch`, `generic`, `simple`,
-`steamvr:knuckles`, `steamvr:vive_controller`) sets the controllers it shows; without a name it shows the real ones again.
-`HALCYON_LEGEND_OUT=DIR cargo test -p halcyon-host legend_pictures -- --ignored` draws it straight on for each controller.
-
-- [ ] In the headset: the dials have the buttons of the controllers in use, the texts can be read at arm's length and the white does not glare, and the texts of each hand follow what it points at and holds.
-- [ ] Every text is true for the button it is at, also with SteamVR.
-
 ## Media bars
 
 `--fake-bridge` shows three made-up players; their buttons work (`halcyonctl aim panel:8,618,72` is
@@ -324,6 +315,7 @@ scaffolds_tests` use a stand-in for ComfyUI, and `cargo test -p halcyon-host dec
 With a GPU, `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host photo_printer_pictures -- --ignored` draws it as the headset
 does, in every state and during a launch, and `cost_of_the_photo_printer -- --ignored --nocapture` measures it.
 
+- [ ] The Comfy printer is in the drawer only while **Experimental** is on in the settings, and comes and goes at once with the switch.
 - [ ] Take the photo printer from the drawer on a profile without ComfyUI: the machine is dark, with an amber "?" in the window and the count, only Comfy is lit, and "Ask the agent" is open beside it.
 - [ ] Press it with a cloud agent chosen: it looks for an installation, then asks whether to use one or set one up. Answer by voice.
 - [ ] Drop ComfyUI's folder anywhere on the Comfy cartridge, then once more by a wire to its ring: the printer starts it and shows its models.

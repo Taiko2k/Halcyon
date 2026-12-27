@@ -2,7 +2,6 @@
 //! buttons. While something it needs is missing: a question mark, the one node for that, and the
 //! buttons that help. Also the sheet of the text gizmo.
 
-use std::sync::Arc;
 
 use halcyon_proto::display::{Border, Fill, Image, Primitive, Radii, Rect, Rgba, Shadow};
 use glam::Vec2;
@@ -50,8 +49,6 @@ pub struct Face {
     pub busy: Option<(Option<u8>, String)>,
     /// The crop gizmo.
     pub crop: Option<CropFace>,
-    /// It is the control legend, and shows only this.
-    pub legend: Option<Arc<crate::legend::Sheet>>,
     /// In place of its name and rows, with its picture.
     pub board: Option<(Board, Option<(String, (u32, u32))>)>,
     /// There is something to set, for one without a board.
@@ -81,7 +78,6 @@ impl Face {
             question: g.needs.as_ref().map(|n| n.text.clone()),
             busy: g.busy.clone(),
             crop,
-            legend: (g.design.id == super::super::legend::LEGEND).then(|| g.legend.clone()),
             board: g.board.clone().filter(|_| g.needs.is_none()).map(|b| (b, g.picture.clone())),
             options: g.board.is_none() && g.crop.is_none() && !g.settings().is_empty(),
             lit,
@@ -95,9 +91,6 @@ impl Face {
     fn size(&self) -> Vec2 {
         if let Some(c) = &self.crop {
             return c.sheet_px();
-        }
-        if self.legend.is_some() {
-            return super::legend::SIZE;
         }
         if self.board.is_some() {
             return board::SIZE;
@@ -196,9 +189,6 @@ impl Face {
 
 impl Look {
     pub(super) fn face(&mut self, f: &Face, origin: Vec2, out: &mut Vec<Primitive>) {
-        if let Some(sheet) = &f.legend {
-            return self.legend(sheet, origin, out);
-        }
         let size = f.size();
         if let Some((b, picture)) = &f.board {
             self.board(b, picture.as_ref(), f.buttons.first().map_or("", |b| &b.0), f.lit == Some(0), origin, out);

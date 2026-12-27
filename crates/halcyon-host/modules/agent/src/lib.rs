@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use halcyon_proto::display::Fill;
-use halcyon_proto::hints::{Button as HintButton, Hint, SET_CALL, SetHints, Way};
 use halcyon_proto::guest::{LOG_INFO, LOG_WARN, Module, log_string};
 use halcyon_proto::{
     Button, Capability, Command, CommandId, CommandKind, Event, Hand, Init, ModuleInfo, Output, PanelDesc, PanelId, PanelUpdate, Placement,
@@ -730,15 +729,6 @@ impl AgentModule {
                 upright(beside(o, yaw, 0.0, ui.dim("agent_label.offset_y_m") - lower, ui.dim("agent_label.offset_z_m")), yaw)
             });
             sync(panel, PanelId(LABELS + slot), wanted, place, &|s| s[0] * LABEL_MM, false, out);
-        }
-        if self.full {
-            // For the control legend; the transcript takes no input.
-            for (panel, scrolls) in [(BUBBLES, true), (STOP, false)] {
-                let mut hints = [HintButton::Trigger, HintButton::A].map(|b| Hint::new(b, Way::Press, "Press")).to_vec();
-                hints.extend(scrolls.then(|| Hint::new(HintButton::Stick, Way::UpDown, "Scroll")));
-                let args_json = serde_json::to_string(&SetHints { panel: panel.0, hints }).unwrap_or_default();
-                out.commands.push(Command { id: CommandId(0), kind: CommandKind::Host { name: SET_CALL.into(), args_json } });
-            }
         }
         self.full = false;
     }

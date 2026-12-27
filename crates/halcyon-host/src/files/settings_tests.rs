@@ -2,11 +2,10 @@
 
 use std::sync::mpsc;
 
-use super::gizmo::{Ask, At, Board, Design, Maker, Say, Setting};
+use super::gizmo::{Ask, Board, Design, Maker, Say, Setting};
 use super::menu::{Choice, MORE, PUT_AWAY, Picks};
 use super::tests::{HAND, Rig, front};
 use super::*;
-use crate::input::hints::tests::of;
 
 const ID: &str = "test.lamp";
 
@@ -259,31 +258,4 @@ fn a_press_on_what_is_seen_meets_that() {
             assert_eq!(meet(Vec3::new(right - 0.001, up * EM - body.half.y, 0.0), away), Some(Part::Button(0)), "{away} {up}");
         }
     }
-}
-
-#[test]
-fn the_control_legend_says_it() {
-    let (mut r, _asks, id) = held();
-    let has = |r: &Rig, what: &str| {
-        let all = of(|h| r.files.hints(1, false, h));
-        assert!(all.iter().any(|h| h == what), "{what}: {all:?}");
-    };
-    has(&r, "Stick Right Settings");
-    has(&r, "Trigger Press Switch on");
-    flick(&mut r, RIGHT);
-    has(&r, "Stick Right Open");
-    has(&r, "Stick Left Close");
-    for _ in 0..3 {
-        flick(&mut r, DOWN);
-    }
-    has(&r, "Stick Right Menu");
-    flick(&mut r, RIGHT);
-    has(&r, "Stick Left Settings");
-    flick(&mut r, LEFT);
-    flick(&mut r, UP);
-    flick(&mut r, RIGHT);
-    has(&r, "Stick Right Set");
-    has(&r, "Stick Left Back");
-    let Stuff::Gizmo(g) = &r.files.objects[&id].stuff else { panic!() };
-    assert_eq!(of(|h| g.hints(At::Held, h)), ["Trigger Press Switch on", "A Press Switch on"]);
 }

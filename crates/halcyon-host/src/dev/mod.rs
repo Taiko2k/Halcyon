@@ -12,8 +12,6 @@
 //! - `SetAim(s target)` / `Click(s button)`: with `--fake-aim`, aim the fake right ray at
 //!   `dock:X,Y`, `panel:P,X,Y`, `win:N,X,Y` or `default`, and click (`left` / `right`) with it (self-tests).
 //! - `OverGame(b on)`: as if a game were in front; only with `--headless`
-//! - `Pads(s name)`: the control legend shows these controllers: `index`, `touch`, `generic`, `simple`,
-//!   `steamvr:TYPE` (as in SteamVR's binding files), or the real ones again with an empty name.
 //! - `Voice(s action, s arg) -> s`: drive the voice / agent / orb without a headset: `dictate-start`,
 //!   `dictate-stop`, `agent-start`, `agent-stop` (as the B gestures, at the current fake aim),
 //!   `cancel` (A while recording), `stop` (A on the orb), `say TEXT` (send text to the agent as if
@@ -84,8 +82,6 @@ pub enum Request {
     ListModules { reply: ReplyTx<String> },
     SetAim { target: String, reply: ReplyTx<Result<(), String>> },
     Click { button: String, reply: ReplyTx<Result<(), String>> },
-    /// Controllers for the control legend, as if they were on; empty: the real ones.
-    Pads { name: String, reply: ReplyTx<Result<(), String>> },
     OverGame { on: bool, reply: ReplyTx<Result<(), String>> },
     /// Voice / agent self-test actions (see `halcyonctl voice`).
     Voice { action: String, arg: String, reply: ReplyTx<Result<String, String>> },
@@ -148,12 +144,6 @@ impl Dev {
     async fn over_game(&self, on: bool) -> fdo::Result<()> {
         let (tx, rx) = oneshot();
         self.send(Request::OverGame { on, reply: tx })?;
-        rx.await.map_err(fdo::Error::Failed)
-    }
-
-    async fn pads(&self, name: String) -> fdo::Result<()> {
-        let (tx, rx) = oneshot();
-        self.send(Request::Pads { name, reply: tx })?;
         rx.await.map_err(fdo::Error::Failed)
     }
 

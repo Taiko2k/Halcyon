@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use super::look::Kind;
 use super::name::{TextBox, Typed};
 use super::preview::About;
-use crate::input::hints::{Button, Hints, Way};
 
 /// Rows shown at once, without Trash, which always is; and choices in a second panel.
 pub const ROWS: usize = 6;
@@ -377,30 +376,6 @@ impl Menu {
     /// How many items scroll: Trash stays where it is, and More.
     pub fn scrolled(&self) -> usize {
         self.items.len() - usize::from(self.items.last().is_some_and(|i| i.id == TRASH || i.id == MORE))
-    }
-
-    /// Buttons or choices in the open second panel.
-    /// It has the whole thumbstick: see [`super::Files::stick`].
-    pub fn hints(&self, out: &mut Hints) {
-        out.add(Button::Stick, Way::UpDown, "Choose");
-        out.add(Button::Stick, Way::Left, match self.second {
-            None if self.settings.is_some() => "Close",
-            None if self.from_settings => "Settings",
-            _ => "Back",
-        });
-        // What follows them is as in an ordinary menu.
-        if self.settings.as_ref().is_some_and(|s| self.place.at < s.len()) || self.is_more(self.place.at) {
-            out.add(Button::Stick, Way::Right, match self.second {
-                Some(_) => "Set",
-                None if self.is_more(self.place.at) => "Menu",
-                None => "Open",
-            });
-        }
-        let asks = matches!(self.panel(), Some(Panel::Confirm { .. } | Panel::Text { .. }));
-        if if self.second.is_some() { asks } else { self.answers() > 0 } {
-            out.add(Button::Stick, Way::Right, "Next");
-        }
-        out.block(Button::Stick);
     }
 
     pub fn answers(&self) -> usize {

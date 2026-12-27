@@ -110,14 +110,6 @@ struct Aim {
     end: Vec3,
 }
 
-/// What the buttons of a hand with a gun do.
-pub(super) struct Says {
-    /// A shot moves the file, or copies it. None: there is nothing to shoot, or nowhere to.
-    pub shot: Option<bool>,
-    pub skips: bool,
-    pub latch: Latch,
-}
-
 /// Where a shot would go.
 enum Target {
     Folder(PathBuf),
@@ -301,13 +293,6 @@ impl Files {
     /// The gun that a hand has.
     pub(super) fn gun_in(&self, hand: usize) -> Option<u32> {
         self.objects.iter().find(|(_, o)| o.gun().is_some() && o.body.holder() == Some(hand)).map(|(id, _)| *id)
-    }
-
-    /// For the control legend.
-    pub(super) fn gun_says(&self, id: u32) -> Option<Says> {
-        let gun = self.objects.get(&id)?.gun()?;
-        let shot = self.gun_target(id).is_ok().then(|| self.gun_node(id) == Node::Move);
-        Some(Says { shot, skips: gun.magazine.len() > 0, latch: gun.latch })
     }
 
     fn gun(&mut self, id: u32) -> Option<&mut Gun> {

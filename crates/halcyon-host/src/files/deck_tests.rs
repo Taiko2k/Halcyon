@@ -177,6 +177,7 @@ fn printer(name: &str) -> (Rig, u32, PathBuf) {
     let (cache, at) = (r.files.cache.clone(), root.clone());
     let roots = move || vec![halcyon_scaffold::Root { path: at, builtin: true }];
     r.files.add_maker(Box::new(Scaffolds::with(r.files.icons.clone(), roots, cache.join("temporary"), cache.join("data"), crate::vram::shared())));
+    r.files.experimental = true;
     r.until(|f| f.drawer().contains("comfy-printer/printer"));
     r.files.eye = EYE;
     let id = r.taken("comfy-printer/printer", PLACE);

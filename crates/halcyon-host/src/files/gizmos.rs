@@ -54,10 +54,10 @@ impl Files {
         self.makers.push(maker);
     }
 
-    /// What the drawer offers, for the module that draws it.
+    /// What the drawer offers, for the module that draws it. Also what an agent can make.
     pub fn drawer(&self) -> String {
         let own = [(FOLDER, "Empty folder", "file:folder"), (TEXT, "Text", "file:document")].map(|(id, label, icon)| serde_json::json!({ "id": id, "label": label, "icon": icon }));
-        let theirs = self.makers.iter().flat_map(|m| m.designs()).map(|d| serde_json::json!({ "id": d.id, "label": d.label, "icon": d.icon }));
+        let theirs = self.makers.iter().flat_map(|m| m.designs().into_iter().filter(|d| self.experimental || !m.extra(&d.id).experimental)).map(|d| serde_json::json!({ "id": d.id, "label": d.label, "icon": d.icon }));
         serde_json::json!({ "gizmos": own.into_iter().chain(theirs).collect::<Vec<_>>() }).to_string()
     }
 

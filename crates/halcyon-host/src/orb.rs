@@ -10,7 +10,6 @@ use ash::vk;
 use glam::{Mat4, Quat, Vec3};
 use halcyon_orb::{DeviceContext, Hit, Orb, OrbConfig, ReloadJob, State, View};
 
-use crate::input::hints::{Button, Hints, Way};
 use crate::agent::{AgentSet, AgentState, Backend};
 
 /// Default offset from the anchor (x right, y up, z towards the user), metres: just right of the
@@ -62,16 +61,6 @@ fn save_offset(path: &Path, b: Backend, o: Vec3) {
 pub enum GrabButton {
     Trigger,
     Grip,
-}
-
-/// The laser is on the orb. `busy`: the agent can be stopped; `selected`: requests go to it.
-pub fn hints(hand: usize, busy: bool, selected: bool, out: &mut Hints) {
-    if hand == 1 && !selected {
-        out.add(Button::B, Way::Double, "Choose agent");
-    }
-    out.add(Button::A, Way::Press, if busy { "Stop agent" } else { "" });
-    out.add(Button::Trigger, Way::Press, "Move");
-    out.add(Button::Grip, Way::Press, "Move");
 }
 
 struct Grab {
@@ -254,13 +243,6 @@ impl OrbHost {
 
     pub fn grabbing(&self) -> Option<usize> {
         self.grab.as_ref().map(|g| g.hand)
-    }
-
-    /// While `hand` moves it.
-    pub fn held_hints(&self, hand: usize, busy: bool, out: &mut Hints) {
-        let Some(grab) = self.grab.as_ref().filter(|g| g.hand == hand) else { return };
-        out.add(Button::A, Way::Press, if busy { "Stop agent" } else { "" });
-        out.release(if grab.button == GrabButton::Trigger { Button::Trigger } else { Button::Grip }, "Place");
     }
 
     pub fn begin_grab(&mut self, hand: usize, button: GrabButton, hand_pose: (Vec3, Quat)) {

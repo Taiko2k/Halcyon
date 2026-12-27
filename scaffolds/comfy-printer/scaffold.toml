@@ -10,6 +10,7 @@ id = "printer"
 label = "Comfy printer"
 icon = "printer.svg"
 speak = true
+experimental = true                # in the drawer only with the setting "Experimental"
 output = true
 run = "Print"
 body = "photo-printer"             # Halcyon's own 3D model

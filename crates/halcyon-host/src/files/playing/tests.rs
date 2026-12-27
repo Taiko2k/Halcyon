@@ -184,16 +184,6 @@ impl Files {
     }
 }
 
-/// The right hand holds a film that plays.
-pub(in crate::files) fn scene(look: impl FnOnce(&Files)) {
-    let mut r = Rig::new(&["/nowhere/a.mkv"]);
-    r.hold(1, 1);
-    r.files.press_held(1);
-    r.frame(1, None);
-    assert!(r.show(1).wanted());
-    look(&r.files);
-}
-
 #[test]
 fn a_dismissed_video_is_heard_and_leaves_no_program() {
     let dir = crate::film::tests::Folder::new("dismissed");

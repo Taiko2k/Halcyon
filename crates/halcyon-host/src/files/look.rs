@@ -11,7 +11,6 @@ pub mod deck;
 mod folder;
 mod gizmo;
 mod gun;
-mod legend;
 mod menu;
 pub mod player;
 
@@ -138,9 +137,6 @@ impl Kind {
 
 /// The picture of a kind, by its image id.
 pub fn icon_svg(id: &str) -> Option<String> {
-    if let Some(pad) = id.strip_prefix("file:pad-") {
-        return legend::pads::svg(pad);
-    }
     let path = match id.strip_prefix("file:")? {
         "document" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
         "image" => "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01",
@@ -169,7 +165,6 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "check" => "M5 12.500l4.500 4.500L19 7.500",
         "gizmos" => "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9",
         "gun" => "M12 4.500L19.500 18.500H4.500zM1.500 13.500L8 11.500M16 11.500L22.500 9.500M17 13.500L22.500 14.500",
-        "legend" => "M8 3.500h8a2 2 0 012 2V11a6 6 0 01-3 5.200V20a1 1 0 01-1 1h-4a1 1 0 01-1-1v-3.800A6 6 0 016 11V5.500a2 2 0 012-2zM12 10.500a1.800 1.800 0 10.01 0M9.500 6.500h.01M14.500 6.500h.01",
         "into" => "M3 12h13M11 6.500L16.500 12 11 17.500M20.500 4.500v15",
         "empty" => "M12 4v14.500M6.500 13L12 18.500 17.500 13",
         "out" => "M12 3v13M6.500 11L12 16.500 17.500 11M4.500 20.500h15",
@@ -191,7 +186,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }
     // Those of the nodes and the menu are shown small.
-    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:legend" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
+    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='none' stroke='#fff' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     ))

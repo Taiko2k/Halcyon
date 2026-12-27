@@ -4,7 +4,6 @@
 //! It can go straight overhead (for use lying down) and down to 65° below eye level.
 //! Reopening the dashboard puts it straight ahead again.
 
-use crate::input::hints::{Button, Hints, Way};
 use glam::{Quat, Vec3};
 
 use halcyon_layout::{
@@ -45,13 +44,6 @@ fn follow_heading(heading: f32, aim_yaw: f32, elevation: f32) -> f32 {
     let slack = t * t * (3.0 - 2.0 * t) * std::f32::consts::PI;
     let behind = wrap(aim_yaw - heading);
     heading + behind - behind.clamp(-slack, slack)
-}
-
-/// While the dashboard's bar is held.
-pub fn hints(out: &mut Hints) {
-    out.release(Button::Trigger, "Place");
-    out.add(Button::Stick, Way::UpDown, "Distance");
-    out.block(Button::Stick);
 }
 
 #[derive(Clone, Copy, Debug)]

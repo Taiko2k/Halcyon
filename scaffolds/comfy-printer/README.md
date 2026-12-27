@@ -4,6 +4,8 @@ A small photo printer to hold. Give it a prompt, by voice, by typing or from a t
 
 ## Using it
 
+It is experimental: it is in the gizmo drawer once **Experimental** is on in Halcyon's settings.
+
 - **Prompt:** type it, connect a text file (`.txt`, `.md`, up to 64 KB), or hold `A` and speak, which prints at once. A connected file is read again for every print. It also prints without a prompt: whatever the model comes up with.
 - **Model:** choose one from the list, or connect a model file. Without a choice it is the model used last, or else the first one the printer can use.
 - **Print** uses the prompt and model of that moment. Pressing it again queues another picture. Every picture gets a new random seed. If there is no model, the printer says so.

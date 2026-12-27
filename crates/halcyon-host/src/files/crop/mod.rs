@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-use crate::input::hints::Button as HintButton;
 use glam::{Vec2, Vec3};
 
 pub use area::{Area, Handle, Turn};
@@ -761,12 +760,6 @@ impl Files {
         let (away, on) = body.beside(at, Vec3::Z * body.gap, body.half, self.eye)?;
         let reaches = away > 0.0 && body.distance(at.0) <= GRIP_REACH;
         (!reaches && self.crop_face(id)?.handle_at(on, away) == Some((handle, true))).then_some((id, handle))
-    }
-
-    /// The button that this hand holds a part of a frame with.
-    pub(super) fn pulls_crop(&self, hand: usize) -> Option<HintButton> {
-        self.crops.pulls[hand].as_ref()?;
-        Some(if self.gripping[hand] { HintButton::Grip } else { HintButton::Trigger })
     }
 
     /// The grip went down: on one of the marks it takes that, and not the gizmo. A hand that reaches

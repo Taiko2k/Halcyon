@@ -171,8 +171,6 @@ fn a_wire_says_whether_it_copies_or_moves() {
     // Only the other mode: the place in the list stays.
     r.load(Node::Move);
     assert_eq!((r.files.gun_node(r.gun), r.ready()), (Node::Move, "2.txt".into()));
-    let says = r.files.gun_says(r.gun).unwrap();
-    assert!(says.shot.is_none() && says.skips, "aimed at nothing");
     // From its own input: what it lands on decides.
     let (gun, source) = (r.gun, r.source);
     r.files.let_go(0.0);
@@ -402,13 +400,4 @@ fn its_pictures_are_there_and_go_with_it() {
             assert!(flat.1.dot(s.1).abs() > 0.9999, "{held} {k}");
         }
     }
-}
-
-/// The right hand has a gun that is ready to copy a file into a folder.
-pub(in crate::files) fn scene(look: impl FnOnce(&Files)) {
-    let mut r = Range::new("gun-scene");
-    r.load(Node::Copy);
-    r.pick_up();
-    r.aim(Some(r.cats), Behind::Nothing);
-    look(&r.files);
 }

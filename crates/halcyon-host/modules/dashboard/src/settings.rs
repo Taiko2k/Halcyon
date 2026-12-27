@@ -48,13 +48,14 @@ pub struct Values {
     pub block_game_input: bool,
     pub screenshot_shortcut: bool,
     pub web_covers: bool,
+    pub experimental: bool,
     /// Whether the host can decode `CommandKind::Sound`.
     pub ui_sound_commands: bool,
 }
 
 impl Default for Values {
     fn default() -> Self {
-        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, ui_sound_commands: false }
+        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, experimental: false, ui_sound_commands: false }
     }
 }
 
@@ -147,6 +148,7 @@ pub enum Field {
     BlockGameInput,
     ScreenshotShortcut,
     WebCovers,
+    Experimental,
 }
 
 const CONTROLS: [Field; 2] = [Field::BlockGameInput, Field::ScreenshotShortcut];
@@ -161,6 +163,7 @@ impl Field {
             Field::BlockGameInput => "block_game_input",
             Field::ScreenshotShortcut => "screenshot_shortcut",
             Field::WebCovers => "web_covers",
+            Field::Experimental => "experimental",
         }
     }
 
@@ -172,6 +175,7 @@ impl Field {
             Field::BlockGameInput => ("settings-block-input", "settings-block-input-help"),
             Field::ScreenshotShortcut => ("settings-screenshot", "settings-screenshot-help"),
             Field::WebCovers => ("settings-web-covers", "settings-web-covers-help"),
+            Field::Experimental => ("settings-experimental", "settings-experimental-help"),
         }
     }
 
@@ -183,6 +187,7 @@ impl Field {
             Field::BlockGameInput => v.block_game_input,
             Field::ScreenshotShortcut => v.screenshot_shortcut,
             Field::WebCovers => v.web_covers,
+            Field::Experimental => v.experimental,
         }
     }
 
@@ -194,6 +199,7 @@ impl Field {
             Field::BlockGameInput => v.block_game_input = on,
             Field::ScreenshotShortcut => v.screenshot_shortcut = on,
             Field::WebCovers => v.web_covers = on,
+            Field::Experimental => v.experimental = on,
         }
     }
 }
@@ -848,9 +854,12 @@ impl Page {
             return;
         }
         if self.tab == Tab::Display {
-            let [first, second] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
+            let [first, second, third] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
             self.display_card(first, smoke);
             self.about_card(second, smoke);
+            let ui = &mut self.ui;
+            let experimental = ui.add(third, Div::new().col().w_pct(1.0).pad(ui.dim("space.lg")).card(ui.theme(), smoke));
+            self.switch_rows(experimental, &[Field::Experimental]);
             return;
         }
         let [first, second, third] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
@@ -1100,8 +1109,8 @@ mod tests {
     fn every_setting_is_on_the_board_and_sends_its_own_key() {
         assert!(Values::default().screenshot_shortcut);
         let mut p = opened();
-        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::WebCovers] {
-            turn_to(&mut p, if field == Field::WebCovers { Tab::Display } else { Tab::General });
+        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::WebCovers, Field::Experimental] {
+            turn_to(&mut p, if matches!(field, Field::WebCovers | Field::Experimental) { Tab::Display } else { Tab::General });
             let xy = p.page.switch_center(field).unwrap_or_else(|| panic!("{field:?} is missing"));
             let on = !field.get(&p.page.values);
             let mut out = Output::default();

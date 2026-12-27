@@ -410,7 +410,10 @@ fn the_photo_printer_is_in_the_drawer_and_says_that_it_is_not_set_up() {
     let program = format!("run = [\"env\", \"HALCYON_COMFY_PORT={free}\", \"python3\", \"main.py\"]");
     std::fs::write(to.join("scaffold.toml"), manifest.replace("run = [\"python3\", \"main.py\"]", &program)).unwrap();
     let mut r = with(root.clone());
+    r.files.experimental = true;
     r.until(|f| f.drawer().contains("comfy-printer/printer"));
+    r.files.experimental = false;
+    assert!(!r.files.drawer().contains("comfy-printer") && r.files.drawer().contains("halcyon.folder"), "only with the setting");
     let id = r.taken("comfy-printer/printer", Vec3::new(0.0, 1.2, -1.0));
     let extra = &gizmo(&r.files, id).extra;
     assert!(extra.speak && extra.printer);

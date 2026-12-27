@@ -596,10 +596,3 @@ fn only_the_newest_wish_is_made_and_one_at_a_time() {
     assert!(l.next(wish(51), true, 60.0 + LIVE_S * 0.5).is_none() && l.next(wish(51), true, 71.0).is_some());
     assert_eq!((l.came(None), l.next(wish(51), true, 80.0), l.shown.as_ref().unwrap().0.as_str()), (None, None, "cover:3"));
 }
-
-/// The right laser is on a corner of the frame.
-pub(in crate::files) fn scene(look: impl FnOnce(&Files)) {
-    let (mut r, _, id) = Rig::loaded("crop-scene");
-    assert!(matches!(r.aim(1, FAR, id, [3.0, 2.0]), Some((_, Part::Crop(TOP_LEFT)))));
-    look(&r.files);
-}

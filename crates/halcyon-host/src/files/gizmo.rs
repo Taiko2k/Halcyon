@@ -3,13 +3,11 @@
 //! contract in CONCEPT/SCAFFOLDS.md; nothing here knows what a gizmo is for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use super::crop;
 use super::look::Kind;
 pub use super::menu::Setting;
 use super::menu::{Choice, Item};
-use crate::input::hints::{Button, Hints, Way};
 
 /// How long a node flashes, s.
 pub const FLASH_S: f64 = 1.2;
@@ -103,6 +101,8 @@ pub struct Extra {
     pub speak: bool,
     /// It is a 3D model: [`super::printer`].
     pub printer: bool,
+    /// Only offered with the setting for that.
+    pub experimental: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -268,22 +268,6 @@ pub trait Maker {
     fn items(&self) -> Vec<Item> {
         Vec::new()
     }
-
-    /// For the control legend: what the buttons do with one of its gizmos, where that differs from
-    /// what its design says ([`Gizmo::hints`]). What is claimed here comes first. Only asked while
-    /// a legend is out, but in each frame then.
-    fn hints(&self, _object: u32, _gizmo: &str, _at: At, _out: &mut Hints) {}
-}
-
-/// Where a gizmo is for the hand that the hints are for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum At {
-    /// The laser is on it, but not on its menu or a node.
-    Pointed,
-    Held,
-    /// It stays in the hand without the grip, until that is pressed again. No gizmo does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Locked,
 }
 
 #[derive(Clone, Debug)]
@@ -358,8 +342,6 @@ pub struct Gizmo {
     pub pane: Option<crop::Pane>,
     /// It is the sort gun.
     pub gun: Option<Box<super::gun::Gun>>,
-    /// What the control legend shows.
-    pub legend: Arc<crate::legend::Sheet>,
     pub board: Option<Board>,
     /// Image id and size, px.
     pub picture: Option<(String, (u32, u32))>,
@@ -374,20 +356,7 @@ impl Gizmo {
     pub fn new(maker: usize, design: Design, extra: Extra) -> Self {
         let inputs = design.inputs.iter().map(|d| Input { design: d.clone(), value: Value::None, choices: Vec::new(), chosen: None, from: None, moves: false, flash: 0.0 }).collect();
         let pane = (design.id == crop::CROP).then(crop::Pane::default);
-        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, gun: None, legend: Default::default(), board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
-    }
-
-    /// What its design says about the buttons.
-    pub fn hints(&self, at: At, out: &mut Hints) {
-        if at == At::Pointed {
-            return;
-        }
-        if at == At::Locked {
-            out.add(Button::Grip, Way::Press, "Put down");
-        }
-        if let (Some(run), None) = (self.run(), &self.needs) {
-            out.press(run);
-        }
+        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, gun: None, board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
     }
 
     /// The inputs that show, by their place.

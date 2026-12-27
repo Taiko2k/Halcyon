@@ -103,6 +103,7 @@ On SteamVR, click the right thumbstick to show or hide the dashboard (Index and 
 ### Comfy printer
 
 A gizmo that prints pictures with [ComfyUI](https://github.com/comfyanonymous/ComfyUI) on your own computer.
+ - It is experimental: turn on **Experimental** in the settings to have it in the gizmo drawer
  - Take it out of the gizmo drawer. While it shows "?", drag your ComfyUI folder onto it, or press **Ask the agent** to get help
  - Each input is a cartridge on top. Press one to see or change what is in it, or drop a file on it
  - Write a prompt or connect a text file, and press **Print**. Without a prompt, the model makes something up. Or hold it and speak with `A`

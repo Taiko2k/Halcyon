@@ -608,7 +608,7 @@ impl Maker for Scaffolds {
     }
 
     fn extra(&self, gizmo: &str) -> Extra {
-        self.gizmo(gizmo).map(|(_, g)| Extra { speak: g.speak, printer: g.body.as_deref() == Some(PRINTER) }).unwrap_or_default()
+        self.gizmo(gizmo).map(|(_, g)| Extra { speak: g.speak, printer: g.body.as_deref() == Some(PRINTER), experimental: g.experimental }).unwrap_or_default()
     }
 
     fn items(&self) -> Vec<Item> {

@@ -70,6 +70,8 @@ pub struct Gizmo {
     pub icon: Option<PathBuf>,
     /// Can be spoken to while it is held.
     pub speak: bool,
+    /// Only for users who turned experimental things on.
+    pub experimental: bool,
     /// Has an output node.
     pub output: bool,
     /// Label of the action that starts it, if it has one.
@@ -259,6 +261,8 @@ struct RawGizmo {
     #[serde(default)]
     speak: bool,
     #[serde(default)]
+    experimental: bool,
+    #[serde(default)]
     output: bool,
     run: Option<String>,
     #[serde(default)]
@@ -416,6 +420,7 @@ fn load(folder: &Path, builtin: bool) -> Result<Scaffold, String> {
             id: g.id,
             label: g.label,
             speak: g.speak,
+            experimental: g.experimental,
             output: g.output,
             run: g.run,
             inputs,

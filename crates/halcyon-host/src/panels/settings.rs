@@ -25,6 +25,8 @@
 //! `halcyon_web_covers = true` (top level) lets media bars load album covers behind https links;
 //! `--no-web-covers` turns it off for the session.
 //!
+//! `halcyon_experimental = true` (top level) offers gizmos that are still experimental in the drawer.
+//!
 //! Two more keys hold the preferred audio devices (pactl names, unset = desktop default):
 //! `halcyon_audio_output` and `halcyon_audio_input` (see panels/audio.rs).
 //!
@@ -89,11 +91,14 @@ pub struct Values {
     /// Load album covers from the web for the media bars.
     #[serde(default = "default_true")]
     pub web_covers: bool,
+    /// Offer gizmos that are still experimental.
+    #[serde(default)]
+    pub experimental: bool,
 }
 
 impl Default for Values {
     fn default() -> Self {
-        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true }
+        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, experimental: false }
     }
 }
 
@@ -129,6 +134,7 @@ pub struct Overrides {
     pub block_game_input: Option<bool>,
     pub screenshot_shortcut: Option<bool>,
     pub web_covers: Option<bool>,
+    pub experimental: Option<bool>,
 }
 
 // ---------------------------------------------------------------- the file
@@ -154,6 +160,9 @@ struct File {
     /// Load album covers from the web (default true).
     #[serde(default = "default_true")]
     halcyon_web_covers: bool,
+    /// Offer gizmos that are still experimental (default false).
+    #[serde(default)]
+    halcyon_experimental: bool,
     /// Main speech model size: "large", "medium" or "small" (unset: the backend's default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voice_model_size: Option<String>,
@@ -229,6 +238,7 @@ fn parse(text: &str) -> Result<(Values, u32)> {
         block_game_input: f.halcyon_block_game_input,
         screenshot_shortcut: f.halcyon_screenshot_shortcut,
         web_covers: f.halcyon_web_covers,
+        experimental: f.halcyon_experimental,
     };
     Ok((v, f.version))
 }
@@ -256,6 +266,7 @@ fn render(v: &Values, audio: &[Option<String>; 2], voice_size: Option<halcyon_vo
         halcyon_block_game_input: v.block_game_input,
         halcyon_screenshot_shortcut: v.screenshot_shortcut,
         halcyon_web_covers: v.web_covers,
+        halcyon_experimental: v.experimental,
         voice_model_size: voice_size.map(|m| m.as_str().to_string()),
         components: Components { local_model: local_model.map(Into::into), ..Components::of(v) },
         feedback: Feedback { sounds: v.sounds, system_volume: v.system_volume, media_volume: v.media_volume, key_sounds: v.key_sounds, hover_haptics: v.hover_haptics },
@@ -386,6 +397,7 @@ impl Store {
             block_game_input: o.block_game_input.unwrap_or(s.block_game_input),
             screenshot_shortcut: o.screenshot_shortcut.unwrap_or(s.screenshot_shortcut),
             web_covers: o.web_covers.unwrap_or(s.web_covers),
+            experimental: o.experimental.unwrap_or(s.experimental),
         }
     }
 
@@ -470,6 +482,7 @@ impl Store {
         set(patch.block_game_input, &mut s.block_game_input, &mut o.block_game_input);
         set(patch.screenshot_shortcut, &mut s.screenshot_shortcut, &mut o.screenshot_shortcut);
         set(patch.web_covers, &mut s.web_covers, &mut o.web_covers);
+        set(patch.experimental, &mut s.experimental, &mut o.experimental);
         let change = Change { old, new: self.effective() };
         self.pending = true;
         self.save()?;
@@ -841,6 +854,15 @@ mod tests {
         assert!(!load(Overrides { web_covers: Some(false), ..Default::default() }).effective().web_covers);
         assert!(!load(Overrides::default()).set(r#"{"web_covers":false}"#).unwrap().new.web_covers);
         assert!(!load(Overrides::default()).effective().web_covers);
+    }
+
+    #[test]
+    fn experimental_defaults_off_and_round_trips() {
+        assert!(!parse("version = 1\n").unwrap().0.experimental);
+        let p = dir("experimental").join("settings.toml");
+        let load = || Store::load(Some(p.clone()), Overrides::default());
+        assert!(load().set(r#"{"experimental":true}"#).unwrap().new.experimental);
+        assert!(load().effective().experimental);
     }
 
     #[test]

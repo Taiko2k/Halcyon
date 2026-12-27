@@ -51,8 +51,6 @@ mod gizmos;
 mod hands;
 pub mod gun;
 mod handoff;
-mod hints;
-mod legend;
 pub mod look;
 mod make;
 mod menu;
@@ -674,6 +672,8 @@ pub struct Files {
     crops: crop::Hands,
     /// Who makes gizmos work, and how many things they were asked to do.
     makers: Vec<Box<dyn Maker>>,
+    /// The drawer also has the experimental ones ([`gizmo::Extra::experimental`]).
+    pub experimental: bool,
     jobs: u64,
     /// As if there were a desktop.
     #[cfg(test)]
@@ -709,7 +709,6 @@ impl Files {
             files.add_maker(fake);
             files.bring_test_files();
         }
-        files.add_maker(Box::new(legend::Legends));
         if desktop {
             target::tidy_later(files.cache.join("targets"));
         }
@@ -774,6 +773,7 @@ impl Files {
             cache,
             tidied: f64::NEG_INFINITY,
             makers: Vec::new(),
+            experimental: false,
             crops: Default::default(),
             jobs: 0,
             #[cfg(test)]
@@ -2346,7 +2346,7 @@ impl Files {
         }
     }
 
-    /// Which object that is for, and what it does. The hints say the same.
+    /// Which object that is for, and what it does.
     fn held_press(&self, hand: usize) -> Option<(u32, HeldPress)> {
         let (id, o) = self.objects.iter().find(|(_, o)| o.body.holder() == Some(hand))?;
         Some((*id, match o.stuff {
@@ -4337,153 +4337,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // ---- what the control legend is told (hints.rs)
-
-    use crate::input::hints::{Button, Hints, LONGEST, Way, tests::told};
-
-    impl Rig {
-        /// The right hand points there.
-        fn laser(&mut self, at: Vec3) {
-            assert!(self.files.point(1, front(at), 9.0).is_some());
-        }
-
-        /// Of the right hand, without B.
-        fn hints(&self) -> Vec<String> {
-            let mut hints = Hints::default();
-            self.files.hints(1, false, &mut hints);
-            hints.press("Behind");
-            assert!(hints.list().iter().all(|h| h.text.chars().count() <= LONGEST), "{:?}", hints.list());
-            told(&hints).into_iter().filter(|h| !h.starts_with("B ")).collect()
-        }
-
-        fn back_hint(&self, hand: usize) -> Vec<String> {
-            let mut hints = Hints::default();
-            self.files.hints(hand, false, &mut hints);
-            hints.add(Button::B, Way::Hold, "Dictate");
-            told(&hints).into_iter().filter(|h| h.starts_with("B ")).collect()
-        }
-    }
-
-    const HELD: [&str; 5] = ["Grip Release Let go", "Stick Right Menu", "Stick Up Further", "Stick Down Closer", "Stick HoldDown Drag copy"];
-
-    /// The right hand holds a picture; its laser is on a node of a gizmo; and it has a menu open.
-    pub(super) fn scenes(mut look: impl FnMut(&'static str, &Files)) {
-        let mut r = Rig::with_object();
-        r.laser(r.files.objects[&1].body.pos);
-        look("file", &r.files);
-        assert!(r.files.grip_down(1, Some(HAND)));
-        r.run(&[], 5);
-        r.files.objects.get_mut(&1).unwrap().small = Some(("small".into(), (4, 3)));
-        look("held file", &r.files);
-        r.files.open_menu(1, 1);
-        look("menu", &r.files);
-        let (mut r, _asks, id) = mill();
-        r.laser(r.at_node(id, Node::Input(0)));
-        look("node", &r.files);
-    }
-
-    #[test]
-    fn a_file_says_what_the_buttons_do_with_it() {
-        let mut r = Rig::with_object();
-        assert_eq!(r.hints(), ["Trigger Press Behind", "A Press Behind"], "not pointed at");
-        r.laser(r.files.objects[&1].body.pos);
-        assert_eq!(r.hints(), ["Grip Press Grab"], "and nothing behind it gets the press");
-        assert_eq!([r.back_hint(0), r.back_hint(1)], [vec!["B Hold Dictate"], vec!["B Press Dismiss"]]);
-
-        assert!(r.files.grip_down(1, Some(HAND)));
-        r.run(&[], 5);
-        assert_eq!(r.hints(), HELD, "no small picture yet: a press does nothing");
-        r.files.solo = Some(Solo { hand: 1, object: 1, node: Node::Copy, waits: None });
-        assert_eq!(r.hints(), ["Trigger Press Drop", "A Press Drop", "Stick Right Move instead", "Stick Up Cancel", "Grip Release Let go"]);
-        r.files.solo = None;
-
-        r.files.open_menu(1, 1);
-        assert_eq!(r.hints(), ["Trigger Press Choose", "A Press Choose", "Stick UpDown Choose", "Stick Left Back", "Grip Release Let go"]);
-    }
-
-    /// The press and the text for it come from two functions: they must agree.
-    #[test]
-    fn a_press_opens_what_says_so() {
-        let (mut r, dir) = open_folder("hinted", 30);
-        let id = *r.files.objects.keys().next().unwrap();
-        let mut image = Rig::with_object();
-        for (r, id, known) in [(&mut r, id, true), (&mut image, 1, false)] {
-            if !r.files.holding(1) {
-                r.laser(r.files.objects[&id].body.pos);
-                assert!(r.files.grip_down(1, Some(HAND)));
-            }
-            for _ in 0..2 {
-                let (says, was) = (r.hints(), r.files.objects[&id].expanded);
-                r.files.press_held(1);
-                assert_eq!(r.files.objects[&id].expanded != was, known);
-                let wanted = if was { "Trigger Press Close" } else { "Trigger Press Open" };
-                assert_eq!(says.iter().any(|h| h == wanted), known, "{says:?}");
-            }
-        }
-        assert!(r.files.objects[&id].expanded);
-        assert!(r.hints().contains(&"Stick UpDown Scroll".into()) && !r.hints().contains(&"Stick Up Further".into()));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A new feature: nothing but its maker knows of it.
-    struct Kites;
-
-    impl gizmo::Maker for Kites {
-        fn designs(&self) -> Vec<gizmo::Design> {
-            let kite = |id: &str| gizmo::Design { id: id.into(), label: "Kite".into(), icon: "file:archive".into(), inputs: Vec::new(), output: false, run: Some("Fly it".into()), menu: Vec::new() };
-            vec![kite("test.kite"), kite("test.stunt-kite")]
-        }
-
-        fn ask(&mut self, _: Ask) {}
-
-        fn poll(&mut self) -> Option<gizmo::Say> {
-            None
-        }
-
-        fn hints(&self, _: u32, gizmo: &str, at: gizmo::At, out: &mut Hints) {
-            if gizmo == "test.stunt-kite" && at == gizmo::At::Held {
-                out.add(Button::Stick, Way::LeftRight, "Loop");
-                out.add(Button::A, Way::Press, "Cut the line");
-            }
-        }
-    }
-
-    #[test]
-    fn a_new_gizmo_shows_in_the_legend_without_any_change_there() {
-        let mut r = Rig::new();
-        r.files.add_maker(Box::new(Kites));
-        for (id, wanted) in [
-            ("test.kite", vec!["Trigger Press Fly it", "A Press Fly it"]),
-            ("test.stunt-kite", vec!["Stick LeftRight Loop", "A Press Cut the line", "Trigger Press Fly it"]),
-        ] {
-            let object = r.taken(id, Vec3::new(0.0, 1.2, -1.0));
-            r.laser(r.body(object).pos);
-            assert!(r.files.grip_down(1, Some(HAND)));
-            let mut legend = crate::legend::Legend::default();
-            r.files.hints(1, false, &mut legend.hints[1]);
-            legend.rest();
-            let shown: Vec<_> = legend.step([None; 2], [0; 2], 0.0)[1].hints.iter().map(|h| format!("{:?} {:?} {}", h.button, h.way, h.text)).filter(|h| !h.starts_with("B ")).collect();
-            assert_eq!(shown[..wanted.len()], wanted);
-            assert_eq!(shown.iter().any(|h| h == "Stick Right Menu"), id == "test.kite", "its own claim comes first");
-            r.files.objects.clear();
-        }
-        // Locked to a hand, as the design says it.
-        let g = Gizmo::new(0, gizmo::Maker::designs(&Kites).remove(0), Default::default());
-        assert_eq!(crate::input::hints::tests::of(|h| g.hints(gizmo::At::Locked, h)), ["Grip Press Put down", "Trigger Press Fly it", "A Press Fly it"]);
-    }
-
-    #[test]
-    fn nodes_and_buttons_of_a_gizmo_say_what_they_do() {
-        let (mut r, _asks, id) = mill();
-        r.until(|f| matches!(&f.objects[&id].stuff, Stuff::Gizmo(g) if !g.inputs[2].choices.is_empty()));
-        for (node, wanted) in [(Node::Input(0), "Trigger Press What fits?"), (Node::Input(1), "Trigger Press Write"), (Node::Input(2), "Trigger Press Choose"), (Node::Output, "Trigger Hold Set target")] {
-            r.laser(r.at_node(id, node));
-            assert_eq!(r.hints()[0], wanted, "{node:?}");
-        }
-        let at = r.files.aim_button(0, 0).unwrap();
-        r.laser(at);
-        assert_eq!(r.hints(), ["Grip Press Grab", "Trigger Press Grind", "A Press Grind"]);
-    }
     #[test]
     fn a_video_converter_is_used_with_wires_and_lasers() {
         if ["ffmpeg", "ffprobe"].iter().any(|p| std::process::Command::new(p).arg("-version").output().is_err()) {

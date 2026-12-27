@@ -285,11 +285,6 @@ impl Files {
         self.pull.as_ref().filter(|p| p.hand == hand && p.released.is_none() && (p.object.is_some() || p.entered == Some(true))).map(|_| LaserDrag::App)
     }
 
-    /// A drag of files can be brought into the hand with a flick back.
-    pub(super) fn can_pull_in(&self, hand: usize) -> bool {
-        self.laser_drag(hand).is_some()
-    }
-
     fn pull_in(&mut self, hand: usize, from: LaserDrag) {
         let id = match from {
             LaserDrag::Sent => return self.sent_back(hand),
@@ -593,7 +588,6 @@ mod tests {
     use super::super::object::NOTCH;
     use super::super::tests::{HAND, Rig, names, place};
     use super::*;
-    use crate::input::hints::{Hints, tests::told};
 
     const R: usize = 1;
     const UP: (f32, f32) = (0.0, 1.0);
@@ -698,12 +692,6 @@ mod tests {
             matches!(self.r.body(id).state, State::Transient { hand: R, tip: Some(_) })
         }
 
-        fn hints(&self) -> Vec<String> {
-            let mut out = Hints::default();
-            self.r.files.hints(R, false, &mut out);
-            told(&out)
-        }
-
         fn folder(&mut self, ahead: f32) -> u32 {
             self.r.real(vec![self.dir.join("to")], HAND.0 + Vec3::NEG_Z * ahead)
         }
@@ -723,7 +711,6 @@ mod tests {
         for on in [Surface::Page, Surface::Window] {
             h.aim(Some(on), None);
             assert_eq!(h.grey, Some(WALL));
-            assert!(h.hints().contains(&"Stick Up Send there".into()));
         }
         h.r.files.pretend = false;
         h.frame();
@@ -753,8 +740,6 @@ mod tests {
         h.flick(UP);
         assert!(h.r.files.sent(R) && h.at_tip(id) && h.r.files.owns_grip(R));
         assert!(h.r.files.browser.glows().is_some_and(|(on, moves)| on.starts_with('i') && moves), "the folder under the laser");
-        let hints = h.hints();
-        assert!(hints.contains(&"Grip Release Move here".into()) && hints.contains(&"Stick Down To hand".into()), "{hints:?}");
         // To the hand and back, as often as one likes.
         for _ in 0..3 {
             h.flick(DOWN);
@@ -774,7 +759,6 @@ mod tests {
         let id = h.hold("a.txt");
         let quiet = |h: &Hand| {
             assert!(h.r.files.page_drop(R).is_none() && h.r.files.browser.glows().is_none());
-            assert!(h.hints().contains(&"Grip Release Let go".into()), "{:?}", h.hints());
         };
         // Aimed at it, the grey laser is all that shows; and so it is after a flick there and back.
         h.aim(Some(Surface::Page), Some("to"));
@@ -941,12 +925,10 @@ mod tests {
                 h.on = None;
                 h.frames(frames);
             }
-            assert!(h.hints().contains(&"Stick Down To hand".into()));
             h.flick(DOWN);
             assert_eq!(h.r.files.take_recall(), Some(R));
             let id = h.r.files.held_by(R).unwrap();
             assert!(h.r.files.by_trigger(R) && !h.r.files.owns_grip(R) && h.r.files.node.is_none());
-            assert!(h.hints().contains(&"Trigger Release Let go".into()), "{:?}", h.hints());
             h.frames(60);
             assert!(h.r.body(id).pos.distance(HAND.0) < 0.2);
             h.aim(Some(Surface::Page), Some("to"));

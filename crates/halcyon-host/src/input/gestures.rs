@@ -15,7 +15,6 @@
 //! - on a window: right button down on press, up on release (immediate);
 //! - elsewhere, double-tap and hold: play-space grab, start on the second press, end on release.
 
-use crate::input::hints::{Button, Hints, Way};
 use std::time::{Duration, Instant};
 
 /// Max gap between release and the second press of a double tap.
@@ -168,15 +167,6 @@ impl Recogniser {
 
     pub fn right_held(&self) -> bool {
         self.st == St::RightHeld
-    }
-}
-
-/// The left Y anywhere else than on a window or a panel. `moving`: the hand does it now.
-pub fn space_hints(hand: usize, moving: bool, out: &mut Hints) {
-    if moving {
-        out.release(Button::B, "Stop moving");
-    } else if hand == 0 {
-        out.add(Button::B, Way::DoubleHold, "Move space");
     }
 }
 

@@ -146,8 +146,6 @@ pub struct Input {
     pub aim_spaces: Vec<xr::Space>,
     /// Current interaction profile per hand (path string, "none" if unbound).
     pub profiles: [String; 2],
-    /// The runtime gives us the menu or system button of the hand.
-    pub menu_bound: [bool; 2],
     stick_engaged: [bool; 2],
     grip_pressed: [bool; 2],
     window_grip_pressed: [bool; 2],
@@ -245,7 +243,6 @@ impl Input {
             hands,
             aim_spaces: Vec::new(),
             profiles: ["none".into(), "none".into()],
-            menu_bound: [false; 2],
             stick_engaged: [false; 2],
             grip_pressed: [false; 2],
             window_grip_pressed: [false; 2],
@@ -300,7 +297,6 @@ impl Input {
                 .unwrap_or_default()
         };
         let menu = names(self.menu.bound_sources(session));
-        self.menu_bound = HANDS.map(|h| menu.iter().any(|m| m.starts_with(&format!("/user/hand/{h}/"))));
         log::info!(
             "[profile] bound sources: select={:?} menu={menu:?} back={:?} thumbstick={:?} aim={:?}",
             names(self.select.bound_sources(session)),
