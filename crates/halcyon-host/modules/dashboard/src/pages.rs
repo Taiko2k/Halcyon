@@ -149,7 +149,7 @@ impl Meter {
             Meter::Vram => (&s["gpu"]["vram_used"], &s["gpu"]["vram_total"]),
             Meter::Cpu | Meter::Gpu => return "Last minute".into(),
         };
-        used.as_f64().zip(total.as_f64()).map(|(u, t)| format!("{} of {}", gib(u), gib(t))).unwrap_or_default()
+        used.as_f64().zip(total.as_f64()).map(|(u, t)| format!("{} of {}", gib(u), gib(t))).unwrap_or_else(|| "—".into())
     }
 }
 
@@ -254,6 +254,9 @@ impl Pages {
     /// Opens `page`, or closes it when it is already open.
     pub fn toggle(&mut self, page: Page) {
         self.page = if self.page == Some(page) { None } else { Some(page) };
+        if self.page == Some(Page::Apps) {
+            self.apps = None;
+        }
         self.query.clear();
         self.history = Default::default();
         self.next_poll = 0;
@@ -440,12 +443,9 @@ impl Pages {
         let root = ui.root();
         let page = ui.add(root, Div::new().col().w(width).pad(pad).gap(gap));
         let s = &self.stats;
-        // A machine without a readable graphics card has only the first and third.
-        let shown: Vec<(Meter, &Vec<f32>)> = Meter::ALL.into_iter().zip(&self.history)
-            .filter(|(m, _)| matches!(m, Meter::Cpu | Meter::Memory) || m.load(s).is_some()).collect();
-        for pair in shown.chunks(2) {
+        for (meters, histories) in Meter::ALL.chunks(2).zip(self.history.chunks(2)) {
             let row = ui.add(page, Div::new().row().gap(gap));
-            for (meter, history) in pair {
+            for (meter, history) in meters.iter().zip(histories) {
                 let load = meter.load(s);
                 let warn = load.is_some_and(|l| l > 0.9) && *meter != Meter::Gpu;
                 let card = Div::new().col().w(card_w).pad(ui.dim("space.lg")).gap(ui.dim("space.sm")).card(ui.theme(), smoke);
@@ -469,19 +469,20 @@ impl Pages {
             }
         }
         let temps = temperatures(&s["temps"]);
-        if !temps.is_empty() {
-            let card = Div::new().row().items(Align::CENTER).pad(ui.dim("space.lg")).gap(ui.dim("space.xl")).card(ui.theme(), smoke);
-            let card = ui.add(page, card);
-            ui.label(card, "Temperatures", "card_title");
-            for (name, c) in temps {
-                let part = ui.add(card, Div::new().row().items(Align::CENTER).gap(ui.dim("space.sm")));
-                ui.label(part, name, "card_help");
-                let mut value = ui.text_style("card_row");
-                if c >= 85.0 {
-                    value.color = ui.color("primary");
-                }
-                ui.label_styled(part, &format!("{c:.0} °C"), value, 0.0, false);
+        let card = Div::new().row().items(Align::CENTER).pad(ui.dim("space.lg")).gap(ui.dim("space.xl")).card(ui.theme(), smoke);
+        let card = ui.add(page, card);
+        ui.label(card, "Temperatures", "card_title");
+        if temps.is_empty() {
+            ui.label(card, if s.is_null() { "Waiting for readings" } else { "No readings available" }, "card_help");
+        }
+        for (name, c) in temps {
+            let part = ui.add(card, Div::new().row().items(Align::CENTER).gap(ui.dim("space.sm")));
+            ui.label(part, name, "card_help");
+            let mut value = ui.text_style("card_row");
+            if c >= 85.0 {
+                value.color = ui.color("primary");
             }
+            ui.label_styled(part, &format!("{c:.0} °C"), value, 0.0, false);
         }
     }
 

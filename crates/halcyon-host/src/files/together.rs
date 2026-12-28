@@ -33,7 +33,7 @@ impl Both {
         self.r.run(&[], 1);
         self.r.files.show_page(true);
         if let Some(on) = &self.on {
-            self.r.files.on_page(H, Some(on), (self.px, 100.0), TIP);
+            self.r.files.on_page(H, Some(on), (self.px, 100.0), TIP, glam::Quat::IDENTITY);
         }
         let behind = if self.on.is_some() { Behind::Panel } else { Behind::Nothing };
         self.r.files.aim_gun(H, behind, 1.0);

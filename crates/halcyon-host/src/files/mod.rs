@@ -2138,7 +2138,7 @@ impl Files {
         if self.menu.as_ref().is_some_and(|m| m.1.makes_folder()) {
             return self.close_menu();
         }
-        self.open_proxy(hand, folder, Kind::Folder, at, browser::PAGE);
+        self.open_proxy(hand, folder, Kind::Folder, at, browser::PAGE, None);
         let Some((id, m)) = &mut self.menu else { return };
         *m = Menu::new_folder(name, self.now);
         m.hand = hand;
@@ -2502,14 +2502,17 @@ impl Files {
         } else {
             let at = o.body.place(drag.origin.extend(0.02), self.eye);
             let path = drag.entry.path;
-            self.open_proxy(drag.hand, path, drag.entry.kind, at, drag.folder);
+            self.open_proxy(drag.hand, path, drag.entry.kind, at, drag.folder, None);
         }
     }
 
     /// The menu of a file or folder that is no object itself, but in the page or an open folder.
-    fn open_proxy(&mut self, hand: usize, path: PathBuf, kind: Kind, at: Vec3, from: u32) {
-        let id = self.add(vec![path.clone()], at, Some(self.eye), State::Resting, self.now, Some((from, path)));
+    fn open_proxy(&mut self, hand: usize, path: PathBuf, kind: Kind, at: Vec3, from: u32, rot: Option<Quat>) {
+        let id = self.add(vec![path.clone()], at, rot.is_none().then_some(self.eye), State::Resting, self.now, Some((from, path)));
         let o = self.objects.get_mut(&id).unwrap();
+        if let Some(rot) = rot {
+            o.body.rot = rot;
+        }
         o.menu_proxy = true;
         if kind == Kind::Folder {
             // A click opens it, so the disk may not have said yet that it is one.
@@ -2523,13 +2526,13 @@ impl Files {
     /// Letting go does nothing then.
     fn hold_folder(&mut self) {
         let now = self.now;
-        if let Some((hand, entry, at)) = self.held_on_page(now - FOLDER_HOLD) {
-            return self.open_proxy(hand, entry.path, entry.kind, at, browser::PAGE);
+        if self.open_held_page_menu(now - FOLDER_HOLD) {
+            return;
         }
         let Some(d) = self.tile_drag.take_if(|d| !d.moved && d.entry.kind == Kind::Folder && now - d.since >= FOLDER_HOLD) else { return };
         if let Some(o) = self.objects.get(&d.folder).filter(|o| o.body.real() && o.expanded) {
             let at = o.body.place(d.origin.extend(0.02), self.eye);
-            self.open_proxy(d.hand, d.entry.path, Kind::Folder, at, d.folder);
+            self.open_proxy(d.hand, d.entry.path, Kind::Folder, at, d.folder, None);
         }
     }
 

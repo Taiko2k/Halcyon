@@ -351,6 +351,8 @@ pub enum DropTarget {
     Main,
     /// A new side slot at the right end of the row: it is locked there.
     Side,
+    /// An empty position in the headset's right-hand stack. The bridge appends it to its row.
+    SideAt(usize),
     /// The n-th side slot (from 1, counted without the carried window), which is occupied.
     Occupied(i32),
     /// The side slot it was carried out of, which stays empty meanwhile.
@@ -375,7 +377,7 @@ pub fn preview_drop(layout: &ExtLayout, base: [f32; 2], window: &str, target: Dr
                 || layout.pinned.iter().any(|p| p.id == window && p.mode == PinMode::Detached);
             if ours { Change::Lock { id: window.to_owned(), slot: 0 } } else { Change::Show(window.to_owned()) }
         }
-        DropTarget::Side => Change::Lock { id: window.to_owned(), slot: -1 },
+        DropTarget::Side | DropTarget::SideAt(_) => Change::Lock { id: window.to_owned(), slot: -1 },
         DropTarget::Occupied(slot) => Change::Lock { id: window.to_owned(), slot },
         DropTarget::Home => Change::Pin { id: window.to_owned(), mode: None },
     };
@@ -388,7 +390,7 @@ pub fn preview_drop(layout: &ExtLayout, base: [f32; 2], window: &str, target: Dr
     let occupied = match target {
         DropTarget::Main => main_window(layout).is_some_and(|m| m != window),
         DropTarget::Occupied(_) => true,
-        DropTarget::Side | DropTarget::Home => false,
+        DropTarget::Side | DropTarget::SideAt(_) | DropTarget::Home => false,
     };
     Some(DropPreview { layout: next, window: window.to_owned(), target, occupied })
 }

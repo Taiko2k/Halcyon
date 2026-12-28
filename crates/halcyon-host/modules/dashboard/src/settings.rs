@@ -167,15 +167,15 @@ impl Field {
         }
     }
 
-    fn messages(self) -> (&'static str, &'static str) {
+    fn messages(self) -> (&'static str, Option<&'static str>) {
         match self {
-            Field::Sounds => ("settings-ui-sounds", "settings-ui-sounds-help"),
-            Field::KeySounds => ("settings-key-sounds", "settings-key-sounds-help"),
-            Field::HoverHaptics => ("settings-hover-haptics", "settings-hover-haptics-help"),
-            Field::BlockGameInput => ("settings-block-input", "settings-block-input-help"),
-            Field::ScreenshotShortcut => ("settings-screenshot", "settings-screenshot-help"),
-            Field::WebCovers => ("settings-web-covers", "settings-web-covers-help"),
-            Field::Experimental => ("settings-experimental", "settings-experimental-help"),
+            Field::Sounds => ("settings-ui-sounds", Some("settings-ui-sounds-help")),
+            Field::KeySounds => ("settings-key-sounds", Some("settings-key-sounds-help")),
+            Field::HoverHaptics => ("settings-hover-haptics", Some("settings-hover-haptics-help")),
+            Field::BlockGameInput => ("settings-block-input", Some("settings-block-input-help")),
+            Field::ScreenshotShortcut => ("settings-screenshot", Some("settings-screenshot-help")),
+            Field::WebCovers => ("settings-web-covers", Some("settings-web-covers-help")),
+            Field::Experimental => ("settings-experimental", None),
         }
     }
 
@@ -607,8 +607,10 @@ impl Page {
             let (title, help_message) = f.messages();
             let language = self.values.ui_language;
             ui.label(text, &language.text(title), "card_row");
-            let help = ui.text_style("card_help");
-            ui.label_styled(text, &language.text(help_message), help, 0.0, true);
+            if let Some(help_message) = help_message {
+                let help = ui.text_style("card_help");
+                ui.label_styled(text, &language.text(help_message), help, 0.0, true);
+            }
             let switch = ui.switch(row, f.get(&self.values));
             self.switches.push((switch, *f));
         }

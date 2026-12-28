@@ -10,10 +10,15 @@
 //!
 //! The audio worker and its profile state live in `patchbay.rs`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use crate::bridge::connect::Desktop;
 
 // ---------------------------------------------------------------- apps
 
@@ -50,9 +55,13 @@ pub fn parse_desktop(id: &str, text: &str) -> Option<App> {
     (kind.as_deref() == Some("Application") && !hidden).then(|| App { id: id.to_string(), name: name.unwrap_or_else(|| id.trim_end_matches(".desktop").into()), icon_ok: true })
 }
 
-pub fn data_dirs() -> Vec<PathBuf> {
+fn data_home() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let mut v = vec![std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"))];
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".local/share"))
+}
+
+pub fn data_dirs() -> Vec<PathBuf> {
+    let mut v = vec![data_home()];
     let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
@@ -76,6 +85,48 @@ pub fn installed_apps() -> Vec<App> {
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     apps
+}
+
+fn gnome_app_usage(home: &Path) -> Option<HashMap<String, u64>> {
+    let privacy = Command::new("gsettings").args(["get", "org.gnome.desktop.privacy", "remember-app-usage"]).output().ok()?;
+    if !privacy.status.success() || std::str::from_utf8(&privacy.stdout).ok()?.trim() != "true" {
+        return None;
+    }
+    let xml = std::fs::read_to_string(home.join("gnome-shell/application_state")).ok()?;
+    let doc = roxmltree::Document::parse(&xml).ok()?;
+    Some(doc.descendants().filter(|node| node.has_tag_name("application")).filter_map(|node| {
+        Some((node.attribute("id")?.to_owned(), node.attribute("last-seen")?.parse().ok()?))
+    }).collect())
+}
+
+fn kde_app_usage(home: &Path) -> Option<HashMap<String, u64>> {
+    #[derive(Deserialize)]
+    struct Usage {
+        resource: String,
+        last_seen: u64,
+    }
+    let database = home.join("kactivitymanagerd/resources/database");
+    if !database.is_file() {
+        return None;
+    }
+    // Query only application resources in Plasma Activities' existing database.
+    let query = "SELECT targettedResource AS resource, MAX(lastUpdate) AS last_seen
+                 FROM ResourceScoreCache WHERE targettedResource GLOB 'applications:*'
+                 AND lastUpdate > 0 GROUP BY targettedResource";
+    let result = Command::new("sqlite3").args(["-batch", "-readonly", "-init", "/dev/null", "-json"])
+        .arg(database).arg(query).output().ok()?;
+    if !result.status.success() {
+        return None;
+    }
+    let rows: Vec<Usage> = serde_json::from_slice(&result.stdout).ok()?;
+    let mut usage = HashMap::<String, u64>::new();
+    for row in rows {
+        let Some(id) = row.resource.strip_prefix("applications:").filter(|id| !id.is_empty()) else { continue };
+        let id = if id.ends_with(".desktop") { id.to_owned() } else { format!("{id}.desktop") };
+        let last_seen = usage.entry(id).or_default();
+        *last_seen = (*last_seen).max(row.last_seen);
+    }
+    Some(usage)
 }
 
 // ---------------------------------------------------------------- system stats
@@ -158,8 +209,9 @@ impl Stats {
 
 #[derive(Default)]
 pub struct Pages {
-    apps: Arc<Mutex<Option<Vec<App>>>>,
-    loading_apps: bool,
+    apps: Option<Vec<App>>,
+    loading_apps: Option<Receiver<Vec<App>>>,
+    simulated: bool,
     audio: crate::patchbay::Audio,
     stats: Stats,
     icons: crate::gfx::icons::Icons,
@@ -167,7 +219,7 @@ pub struct Pages {
 
 impl Pages {
     pub fn new(simulated: bool, icons: crate::gfx::icons::Icons) -> Self {
-        Self { icons, audio: crate::patchbay::Audio::start(simulated), ..Self::default() }
+        Self { icons, simulated, audio: crate::patchbay::Audio::start(simulated), ..Self::default() }
     }
 
     pub fn starts_on_desktop(&self) -> bool {
@@ -189,21 +241,43 @@ impl Pages {
     pub fn call(&mut self, name: &str, args: &str) -> Result<String, String> {
         match name {
             "apps.list" => {
-                if let Some(a) = self.apps.lock().unwrap().as_ref() {
-                    return Ok(serde_json::to_string(a).unwrap_or_default());
+                if let Some(pending) = &self.loading_apps {
+                    match pending.try_recv() {
+                        Ok(apps) => {
+                            let body = serde_json::to_string(&apps).map_err(|e| e.to_string());
+                            self.apps = Some(apps);
+                            self.loading_apps = None;
+                            return body;
+                        }
+                        Err(TryRecvError::Empty) => return Err("loading".into()),
+                        Err(TryRecvError::Disconnected) => self.loading_apps = None,
+                    }
                 }
-                if !self.loading_apps {
-                    self.loading_apps = true;
-                    let slot = self.apps.clone();
-                    let icons = self.icons.clone();
-                    std::thread::spawn(move || {
+                let (send, receive) = mpsc::channel();
+                let cached = self.apps.take();
+                let icons = self.icons.clone();
+                let simulated = self.simulated;
+                std::thread::spawn(move || {
+                    let mut apps = cached.unwrap_or_else(|| {
                         let mut apps = installed_apps();
                         for app in &mut apps {
                             app.icon_ok = icons.path(&format!("app:{}", app.id)).is_some();
                         }
-                        *slot.lock().unwrap() = Some(apps);
+                        apps
                     });
-                }
+                    let usage = if simulated {
+                        None
+                    } else {
+                        let home = data_home();
+                        match Desktop::current() {
+                            Desktop::Gnome => gnome_app_usage(&home),
+                            Desktop::Kde => kde_app_usage(&home),
+                        }
+                    }.unwrap_or_default();
+                    apps.sort_by_cached_key(|app| (Reverse(usage.get(&app.id).copied().unwrap_or_default()), app.name.to_lowercase(), app.id.clone()));
+                    let _ = send.send(apps);
+                });
+                self.loading_apps = Some(receive);
                 Err("loading".into())
             }
             name if crate::patchbay::Audio::handles(name) => self.audio.call(name, args),

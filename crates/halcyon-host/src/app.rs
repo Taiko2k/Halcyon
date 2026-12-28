@@ -591,6 +591,7 @@ fn run_inner(
     let mut grip_panel: [Option<Key>; 2] = [None, None];
     // Hard-grip window gestures: detach, move, re-attach, dock (panels/window_grab.rs).
     let mut win_grab = WindowGrab::default();
+    win_grab.set_side_angles(&theme_text);
     let mut show = ShowState::default();
     let mut capture_req: Option<(PathBuf, dev::ReplyTx<Result<Vec<String>, String>>)> = None;
     // Screenshot of Halcyon's own view (screenshot.rs): the system button's hold, `halcyonctl screenshot`.
@@ -852,6 +853,7 @@ fn run_inner(
                                 theme_file = t;
                                 theme_text = theme_for_sky(&theme_file, theme_afterglow);
                                 curve_radius = dashboard_curve_radius(&theme_text, can_curve);
+                                win_grab.set_side_angles(&theme_text);
                                 log::info!("[ui] theme {} changed; sent to the modules", args.theme.display());
                                 notices.set_theme(&theme_text);
                                 download_progress.set_theme(&theme_text);
@@ -1208,7 +1210,9 @@ fn run_inner(
                 last_mpp = Some(m);
             }
         }
-        let window_curve = if module_layout.is_none_or(|(m, _)| Some(*m) == dashboard_module) {
+        let window_curve = if stage.confirmed().is_some() && module_layout.is_none_or(|(m, _)| Some(*m) == dashboard_module) {
+            curve_radius
+        } else if module_layout.is_none_or(|(m, _)| Some(*m) == dashboard_module) {
             placement::window_curve(win_layout, curve_radius, design_distance)
         } else {
             0.0
@@ -1221,6 +1225,10 @@ fn run_inner(
         let page_open = dashboard_module.is_some_and(|module| [6, 20, 21, crate::files::browser::PANEL.0].into_iter().any(|id| {
             retained.panels.contains_key(&(module, halcyon_proto::PanelId(id)))
         }));
+        let main_slot_size = stage.main_slot_size(last_mpp);
+        if !idle {
+            win_grab.arrange_side_slots(&mut win_panels, anchor.filter(|_| !page_open), stage.main_window(), main_slot_size, window_curve, |w| stage.origin(w));
+        }
         // Only draw windows there is a picture of.
         let stage_out = if idle { Default::default() } else {
             let has_frame = |k: &str| windows.has_frame(k);
@@ -1260,7 +1268,7 @@ fn run_inner(
             rays: frames.hands.map(|a| a.map(|(p, r)| (p, r * Vec3::NEG_Z))),
             aims: frames.hands,
             anchor: anchor.filter(|_| !page_open),
-            main_slot_size: stage.main_slot_size(last_mpp),
+            main_slot_size,
             main: stage.main_window(),
             origin: &|w| stage.origin(w),
             curve_radius: window_curve,
@@ -1278,21 +1286,23 @@ fn run_inner(
         // already shows the window in it. Outlined like an insertion slot, drawn below.
         // Both hint outlines (main and side) keep the default slot's shape, whatever window is
         // carried; the one a release would use is drawn brighter, below.
-        let slot_panel = |key: &str, r: halcyon_layout::grab::DropRect| {
+        let slot_panel = |key: &str, r: halcyon_layout::grab::DropRect, radius| {
             let mut p = win_panels.iter().find(|p| p.popup_of.is_none())?.clone();
             p.key = key.into();
             p.window = String::new();
             p.pos = r.pose.position;
             p.rot = r.pose.rotation;
             p.size = (r.half.x * 2.0, r.half.y * 2.0);
-            p.curve_radius = window_curve;
+            p.curve_radius = radius;
             p.interactive = false;
             Some(p)
         };
-        let side_panel = win_grab.side_slot().and_then(|r| slot_panel(SIDE_SLOT_KEY, r));
-        let home_panel = win_grab.home_slot().and_then(|r| slot_panel(HOME_SLOT_KEY, r));
-        let occupied_panel = win_grab.occupied_slot().and_then(|r| slot_panel(OCCUPIED_SLOT_KEY, r));
-        let main_panel = win_grab.main_slot().and_then(|r| slot_panel(MAIN_SLOT_KEY, r));
+        let side_panel = win_grab.side_slot().and_then(|r| slot_panel(SIDE_SLOT_KEY, r, 0.0));
+        let home_panel = win_grab.home_slot().and_then(|r| slot_panel(HOME_SLOT_KEY, r, 0.0));
+        let occupied_panel = win_grab.occupied_slot().and_then(|r| slot_panel(OCCUPIED_SLOT_KEY, r, 0.0));
+        let main_panel = win_grab.main_slot().and_then(|r| slot_panel(MAIN_SLOT_KEY, r, window_curve));
+        let stack_slots = win_grab.open_stack_slots();
+        let stack_panels = std::array::from_fn::<_, 3, _>(|i| stack_slots[i].and_then(|r| slot_panel(STACK_SLOT_KEYS[i], r, 0.0)));
         let win_curved = win_layout.curved || win_panels.iter().any(|p| p.curve_radius > 0.0);
         if link.is_some() && new_layout {
             // Window opens/closes for the context's recent interactions.
@@ -1348,6 +1358,13 @@ fn run_inner(
                     borders.show(key, if occupied { BorderStyle::Replacement } else { BorderStyle::Target }, 1.0);
                 } else {
                     borders.show(key, BorderStyle::Insertion, 0.35);
+                }
+            }
+            for (i, panel) in stack_panels.iter().enumerate().filter_map(|(i, p)| p.as_ref().map(|p| (i, p))) {
+                if target == Some(window_grab::DropTarget::SideAt(i)) {
+                    borders.show(&panel.key, BorderStyle::Target, 1.0);
+                } else {
+                    borders.show(&panel.key, BorderStyle::Insertion, 0.35);
                 }
             }
         }
@@ -1418,10 +1435,10 @@ fn run_inner(
                 if let Some((i, t, ..)) = placement::hit(shown_panels, from, way).filter(|hit| hit.1 < len) {
                     (len, behind) = (t, Behind::Window(&shown_panels[i].key));
                 }
-                if let Some((k, t, xy, p, _)) = mpanels.hit(from, way).filter(|hit| visible && hit.1 < len) {
+                if let Some((k, t, xy, p, rot)) = mpanels.hit(from, way).filter(|hit| visible && hit.1 < len) {
                     (len, behind) = (t, Behind::Panel);
                     if focused && Some(k) == files_page {
-                        files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p);
+                        files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p, rot);
                     }
                 }
                 if let Some(b) = files.aim_gun(h, behind, len).filter(|_| visible) {
@@ -1469,8 +1486,8 @@ fn run_inner(
                     scene.beams.push((Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, len * 0.5), rot, origin + dir * (len * 0.5)), color.extend(0.35)));
                 }
                 // Let go over the file manager, the object goes in there.
-                if let Some((k, _, xy, p, _)) = page.filter(|_| matches!(front, Some((_, Some(Surface::Page)))) && !files.aims_at_object(h)) {
-                    files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p);
+                if let Some((k, _, xy, p, rot)) = page.filter(|_| matches!(front, Some((_, Some(Surface::Page)))) && !files.aims_at_object(h)) {
+                    files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p, rot);
                 }
                 halcyon_hit[h] = true;
                 continue;
@@ -1585,8 +1602,8 @@ fn run_inner(
             if let (Some((at, rot)), Some((k, ..))) = (page_holds[h].point(now, (origin, dir), live), on_page) {
                 mhit[h] = Some((k, (at.px.0 as f32, at.px.1 as f32), at.world, rot));
             }
-            if visible && focused && let Some((k, xy, p, _)) = mhit[h].filter(|m| Some(m.0) == files_page) {
-                files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p);
+            if visible && focused && let Some((k, xy, p, rot)) = mhit[h].filter(|m| Some(m.0) == files_page) {
+                files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p, rot);
             }
             wire_ends[h] = Some(origin + dir * len);
             let hit_any = on_file || bar_reach.is_some() || raw[h].is_some() || mhit[h].is_some() || orb_hit[h].is_some() || bhit[h].is_some() || control_hit[h].is_some();
@@ -2554,6 +2571,12 @@ fn run_inner(
                         }
                         Target::Panel { module, panel, x, y } => {
                             let (m, p) = (halcyon_proto::ModuleId(module), halcyon_proto::PanelId(panel));
+                            if a == Action::RightClick && visible && focused && files_page == Some((m, p))
+                                && let Some((at, rot)) = mpanels.pose_at_px(&(m, p), x, y)
+                                && files.open_page_menu(hand, retained.object_at(m, p, x, y).map(|o| o.object.id.as_str()), at, rot)
+                            {
+                                continue;
+                            }
                             if down {
                                 modules.push_event(m, Event::Pointer { panel: p, hand: hand_of(hand), x, y, kind: PointerKind::Down(PButton::Secondary) });
                             }
@@ -3408,7 +3431,7 @@ fn run_inner(
                 if visible {
                     windows.occluders(shown_panels, &mut scene.occluders);
                     borders.draw(shown_panels, &mut scene.borders);
-                    for p in [&main_panel, &side_panel, &occupied_panel, &home_panel].into_iter().flatten() {
+                    for p in [&main_panel, &side_panel, &occupied_panel, &home_panel].into_iter().chain(&stack_panels).flatten() {
                         borders.draw(std::slice::from_ref(p), &mut scene.borders);
                     }
                     buttons.draw(shown_panels, &mut scene.buttons);
@@ -4395,6 +4418,7 @@ fn send_bridge(cmd_tx: Option<&mpsc::Sender<CommandReq>>, stage: &mut Stage, now
 /// the command worker; the result goes nowhere) and haptic cues.
 /// Border key of the empty side slot shown while a window is carried (not a window's panel).
 const SIDE_SLOT_KEY: &str = "side-slot|";
+const STACK_SLOT_KEYS: [&str; 3] = ["side-middle|", "side-upper|", "side-lower|"];
 const OCCUPIED_SLOT_KEY: &str = "occupied-slot|";
 const HOME_SLOT_KEY: &str = "home-slot|";
 const MAIN_SLOT_KEY: &str = "main-slot|";

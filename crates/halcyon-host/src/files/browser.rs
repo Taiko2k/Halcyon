@@ -20,7 +20,7 @@ use std::time::SystemTime;
 
 use halcyon_dnd::Action;
 use halcyon_proto::PanelId;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde_json::{Value as Json, json};
 
 use crate::film::{Hover, Shown, Stores};
@@ -145,6 +145,7 @@ struct Spot {
     /// On the page, px.
     px: (f32, f32),
     at: Vec3,
+    rot: Quat,
 }
 
 /// The trigger is held on a file.
@@ -153,6 +154,7 @@ struct Press {
     entry: Entry,
     px: (f32, f32),
     at: Vec3,
+    rot: Quat,
     since: f64,
 }
 
@@ -883,9 +885,9 @@ impl Files {
     }
 
     /// A hand's laser is on the page here; `object`: the id of what it is on there.
-    pub fn on_page(&mut self, hand: usize, object: Option<&str>, px: (f32, f32), at: Vec3) {
+    pub fn on_page(&mut self, hand: usize, object: Option<&str>, px: (f32, f32), at: Vec3, rot: Quat) {
         let b = &mut self.browser;
-        b.spots[hand] = b.open.then(|| Spot { on: On::parse(object, b.generation, b.visit), px, at });
+        b.spots[hand] = b.open.then(|| Spot { on: On::parse(object, b.generation, b.visit), px, at, rot });
     }
 
     /// Whether what this hand's laser is on lights up there. With both on the page only one does:
@@ -1096,12 +1098,12 @@ impl Files {
         }
         let since = self.now;
         let b = &mut self.browser;
-        let Some(Spot { on: On::Item(i), px, at }) = b.spots[hand] else { return false };
+        let Some(Spot { on: On::Item(i), px, at, rot }) = b.spots[hand] else { return false };
         if since - b.entered < SECOND_CLICK {
             return false;
         }
         let Some(entry) = b.rows.get(i).map(|r| r.entry.clone()) else { return false };
-        b.press = Some(Press { hand, entry, px, at, since });
+        b.press = Some(Press { hand, entry, px, at, rot, since });
         true
     }
 
@@ -1128,9 +1130,25 @@ impl Files {
 
     /// The file or folder that the trigger has been held on since then or longer, and where its menu
     /// stands. The press is over with that.
-    pub(super) fn held_on_page(&mut self, since: f64) -> Option<(usize, Entry, Vec3)> {
-        let p = self.browser.press.take_if(|p| p.since <= since)?;
-        Some((p.hand, p.entry, self.before_page(p.at)))
+    pub(super) fn open_held_page_menu(&mut self, since: f64) -> bool {
+        let Some(p) = self.browser.press.take_if(|p| p.since <= since) else { return false };
+        self.open_page_entry_menu(p.hand, p.entry, p.at, p.rot);
+        true
+    }
+
+    pub fn open_page_menu(&mut self, hand: usize, object: Option<&str>, at: Vec3, rot: Quat) -> bool {
+        let b = &self.browser;
+        if !b.open || self.holding(hand) {
+            return false;
+        }
+        let On::Item(i) = On::parse(object, b.generation, b.visit) else { return false };
+        let Some(entry) = b.rows.get(i).map(|row| row.entry.clone()) else { return false };
+        self.open_page_entry_menu(hand, entry, at, rot);
+        true
+    }
+
+    fn open_page_entry_menu(&mut self, hand: usize, entry: Entry, at: Vec3, rot: Quat) {
+        self.open_proxy(hand, entry.path, entry.kind, self.before_page(at), PAGE, Some(rot));
     }
 
     fn drag_from_page(&mut self) {
@@ -1392,7 +1410,7 @@ mod tests {
             self.files.frame(self.now, 1.0 / 90.0, [None, Some(HAND)], Some(Vec3::new(0.0, 1.6, 0.0)), None);
             self.files.show_page(true);
             if let Some(on) = &self.on {
-                self.files.on_page(1, Some(on), (self.px, 100.0), TIP);
+                self.files.on_page(1, Some(on), (self.px, 100.0), TIP, glam::Quat::IDENTITY);
             }
             self.files.frame_page();
         }
@@ -1718,9 +1736,9 @@ mod tests {
         let aim = |r: &mut Rig, left: bool| {
             r.files.show_page(true);
             if left {
-                r.files.on_page(0, Some(&old), (300.0, 100.0), TIP);
+                r.files.on_page(0, Some(&old), (300.0, 100.0), TIP, glam::Quat::IDENTITY);
             }
-            r.files.on_page(1, Some(&new), (100.0, 100.0), TIP);
+            r.files.on_page(1, Some(&new), (100.0, 100.0), TIP, glam::Quat::IDENTITY);
             r.files.frame_page();
             [0, 1].map(|h| r.files.has_page(h))
         };

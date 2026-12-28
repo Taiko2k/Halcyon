@@ -710,7 +710,7 @@ mod tests {
             }
             if page {
                 let item = self.item.clone().unwrap_or("shown".into());
-                f.on_page(R, Some(&item), (100.0, 100.0), HAND.0 + Vec3::NEG_Z * self.wall);
+                f.on_page(R, Some(&item), (100.0, 100.0), HAND.0 + Vec3::NEG_Z * self.wall, glam::Quat::IDENTITY);
             }
             f.frame_page();
         }

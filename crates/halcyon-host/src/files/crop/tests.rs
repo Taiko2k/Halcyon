@@ -513,7 +513,7 @@ fn the_large_preview_shows_what_would_be_written() {
     r.files.show_page(true);
     stay(&mut r, &|r| r.files.browser.lists("other.txt"));
     let item = r.files.browser.item("other.txt");
-    r.files.on_page(0, Some(&item), (5.0, 5.0), Vec3::ZERO);
+    r.files.on_page(0, Some(&item), (5.0, 5.0), Vec3::ZERO, glam::Quat::IDENTITY);
     r.aim(1, FAR, id, [200.0, 110.0]);
     assert_eq!(r.preview["name"], "other.txt", "of the page");
     r.files.show_page(true);

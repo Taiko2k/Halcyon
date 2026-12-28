@@ -42,6 +42,7 @@ const PANEL_BORDER: u32 = 2;
 const PANEL_OVERSAMPLE: f32 = 1.25;
 // Give small icons and glass highlights a denser raster before compositor filtering.
 const APP_DOCK: PanelId = PanelId(1);
+const STATUS_ROW: PanelId = PanelId(4);
 const DASHBOARD_RAIL: PanelId = PanelId(7);
 const ICON_RASTER_MULTIPLIER: f32 = 1.4;
 const MIN_PANEL_SPAN: u32 = 64;
@@ -370,8 +371,12 @@ impl ModulePanels {
                 s.curve_radius = curve_radius;
                 s.born = born;
                 s.dying = None;
-                // Keep the last drawn aspect ratio until a changed display list is drawn.
-                s.size_m = if has_size { (size.0 * grow, size.0 * grow * s.logical[1] / s.logical[0]) } else { (0.0, 0.0) };
+                // Keep the old size until the raster matches the new layout.
+                if !has_size {
+                    s.size_m = (0.0, 0.0);
+                } else if s.logical == dl.size {
+                    s.size_m = (size.0 * grow, size.1 * grow);
+                }
                 s.interactive = p.desc.interactive;
             }
             if !draw || !has_size {
@@ -413,7 +418,9 @@ impl ModulePanels {
             let need = vk::Extent2D { width: extent.0, height: extent.1 };
             let shadow = k.0 == super::window_shadow::MODULE;
             let recreate = old.is_none_or(|s| if shadow { !fits(s.cap, need) } else { s.extent != extent });
-            if recreate && !shadow && since_resize < RESIZE_INTERVAL {
+            // The clock and battery strip can change width on its first samples.
+            let status_reflow = dashboard.is_some() && k.1 == STATUS_ROW && same_size.is_none();
+            if recreate && !shadow && !status_reflow && since_resize < RESIZE_INTERVAL {
                 continue;
             }
             if let Some(s) = same_size.filter(|_| !recreate && !shadow) {
@@ -702,9 +709,15 @@ impl ModulePanels {
 
     /// World position of a logical px point on a panel (the `--fake-aim` / `--aim-at` self-test).
     pub fn px_to_world(&self, k: &Key, x: f32, y: f32) -> Option<Vec3> {
+        self.pose_at_px(k, x, y).map(|(position, _)| position)
+    }
+
+    /// The position and tangent of a logical px point on a panel.
+    pub fn pose_at_px(&self, k: &Key, x: f32, y: f32) -> Option<(Vec3, Quat)> {
         let s = self.map.get(k).filter(|s| s.size_m.0 > 0.0 && s.logical[0] > 0.0)?;
-        let l = surface::point((x / s.logical[0] - 0.5) * s.size_m.0, (0.5 - y / s.logical[1]) * s.size_m.1, s.curve_radius);
-        Some(s.pos + s.rot * l)
+        let x = (x / s.logical[0] - 0.5) * s.size_m.0;
+        let l = surface::point(x, (0.5 - y / s.logical[1]) * s.size_m.1, s.curve_radius);
+        Some((s.pos + s.rot * l, surface::tangent(s.rot, x, s.curve_radius)))
     }
 
     /// The border of a rectangle of a panel, px, just in front of it; it bends with the panel.

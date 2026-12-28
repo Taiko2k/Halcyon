@@ -89,6 +89,8 @@ files_halo = "#000000E1"       # the shadow of its letters and symbols
 
 [dims]
 dashboard.curve_radius_m = 3.0
+dashboard.side_yaw_deg = 24.0
+dashboard.side_pitch_deg = 12.0
 space.xs = 4
 space.sm = 8
 space.md = 14
