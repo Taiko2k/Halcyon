@@ -85,7 +85,7 @@ Point at a window with either controller's laser.
 | `B` on object | Dismiss object |
 | Tap and hold left `B` | Move the playspace (Monado only) |
 | Hold right `B` | Dictate to target |
-| Grip | Drag target |
+| Grip | Drag target (for windows with a bar, this can be turned off in the settings) |
 | Trigger on the long bar | Move the whole dashboard |
 | Trigger on the short bar beside it | Pull the docked window out and drag it |
 | Tap and hold right `B` | Dictate to the chosen agent |

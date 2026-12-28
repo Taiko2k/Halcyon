@@ -2024,7 +2024,9 @@ fn run_inner(
                 }
                 // A firmer squeeze on a desktop window: detach / move / dock gestures.
                 InputEvent::WindowGrip { hand } if visible && grip_panel[hand].is_none() && mhit[hand].is_none() => {
-                    if let (Some((hit, i)), Some((origin, _)), false) = (raw[hand], rays[hand], win_grab.holding(hand)) {
+                    if let (Some((hit, i)), Some((origin, _)), false) = (raw[hand], rays[hand], win_grab.holding(hand))
+                        && !(settings.effective().disable_grip_drag && window_grab::has_bar(&win_panels[i], stage.main_window()))
+                    {
                         let (_, acts) = win_grab.begin(hand, &win_panels[i], hit.px, hit.world, origin);
                         window_grab_actions(acts, cmd_tx.as_ref(), &mut haptics, &mut stage, now);
                     }

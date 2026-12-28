@@ -48,6 +48,7 @@ pub struct Values {
     pub block_game_input: bool,
     pub screenshot_shortcut: bool,
     pub web_covers: bool,
+    pub disable_grip_drag: bool,
     pub experimental: bool,
     /// Whether the host can decode `CommandKind::Sound`.
     pub ui_sound_commands: bool,
@@ -55,7 +56,7 @@ pub struct Values {
 
 impl Default for Values {
     fn default() -> Self {
-        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, experimental: false, ui_sound_commands: false }
+        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, experimental: false, ui_sound_commands: false }
     }
 }
 
@@ -148,10 +149,11 @@ pub enum Field {
     BlockGameInput,
     ScreenshotShortcut,
     WebCovers,
+    DisableGripDrag,
     Experimental,
 }
 
-const CONTROLS: [Field; 2] = [Field::BlockGameInput, Field::ScreenshotShortcut];
+const CONTROLS: [Field; 3] = [Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag];
 const FEEDBACK: [Field; 3] = [Field::Sounds, Field::KeySounds, Field::HoverHaptics];
 
 impl Field {
@@ -163,6 +165,7 @@ impl Field {
             Field::BlockGameInput => "block_game_input",
             Field::ScreenshotShortcut => "screenshot_shortcut",
             Field::WebCovers => "web_covers",
+            Field::DisableGripDrag => "disable_grip_drag",
             Field::Experimental => "experimental",
         }
     }
@@ -175,6 +178,7 @@ impl Field {
             Field::BlockGameInput => ("settings-block-input", Some("settings-block-input-help")),
             Field::ScreenshotShortcut => ("settings-screenshot", Some("settings-screenshot-help")),
             Field::WebCovers => ("settings-web-covers", Some("settings-web-covers-help")),
+            Field::DisableGripDrag => ("settings-disable-grip-drag", Some("settings-disable-grip-drag-help")),
             Field::Experimental => ("settings-experimental", None),
         }
     }
@@ -187,6 +191,7 @@ impl Field {
             Field::BlockGameInput => v.block_game_input,
             Field::ScreenshotShortcut => v.screenshot_shortcut,
             Field::WebCovers => v.web_covers,
+            Field::DisableGripDrag => v.disable_grip_drag,
             Field::Experimental => v.experimental,
         }
     }
@@ -199,6 +204,7 @@ impl Field {
             Field::BlockGameInput => v.block_game_input = on,
             Field::ScreenshotShortcut => v.screenshot_shortcut = on,
             Field::WebCovers => v.web_covers = on,
+            Field::DisableGripDrag => v.disable_grip_drag = on,
             Field::Experimental => v.experimental = on,
         }
     }
@@ -1111,7 +1117,7 @@ mod tests {
     fn every_setting_is_on_the_board_and_sends_its_own_key() {
         assert!(Values::default().screenshot_shortcut);
         let mut p = opened();
-        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::WebCovers, Field::Experimental] {
+        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag, Field::WebCovers, Field::Experimental] {
             turn_to(&mut p, if matches!(field, Field::WebCovers | Field::Experimental) { Tab::Display } else { Tab::General });
             let xy = p.page.switch_center(field).unwrap_or_else(|| panic!("{field:?} is missing"));
             let on = !field.get(&p.page.values);

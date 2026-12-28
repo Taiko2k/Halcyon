@@ -48,6 +48,16 @@ pub enum Action {
     Click(usize),
 }
 
+/// Whether there is a bar to drag `panel` by: under a floating window, and under the one in the main
+/// slot (`main`). The others can only be gripped.
+pub fn has_bar(panel: &WinPanel, main: Option<&str>) -> bool {
+    match panel.instance {
+        WindowInstance::Detached => true,
+        WindowInstance::Tile => main == Some(panel.window.as_str()),
+        WindowInstance::DockedLeft | WindowInstance::DockedRight => false,
+    }
+}
+
 /// How far a docked window's bar moves before the window comes out: a mere click leaves it there.
 const BAR_PULL: f32 = 0.05;
 
@@ -1119,6 +1129,15 @@ pub(crate) mod tests {
         for instance in [WindowInstance::Tile, WindowInstance::DockedLeft] {
             assert!(!g.begin_bar(0, &panel("b", instance, a.pos), bar, a.pos, origin));
         }
+    }
+
+    #[test]
+    fn only_floating_windows_and_the_main_one_have_a_bar() {
+        let at = |instance| panel("a", instance, Vec3::ZERO);
+        assert!(has_bar(&at(WindowInstance::Detached), None));
+        assert!(has_bar(&at(WindowInstance::Tile), Some("a")));
+        assert!(!has_bar(&at(WindowInstance::Tile), Some("b")), "in a side slot");
+        assert!(!has_bar(&at(WindowInstance::DockedLeft), Some("a")));
     }
 
     #[test]

@@ -245,7 +245,7 @@ found, with GNOME Files. In the headset:
 - [ ] With one hand: hold an object and the thumbstick back. The left ring lights up, then the wire appears. Tap right and left: the ring and the wire change. Click the trigger over a folder: it drops there. Try letting go of the object first, and tapping forward to cancel. A short flick back still pulls the object closer. Are the 0.4 s right?
 - [ ] The two rings are easy to tell apart and to hit, from near and far, and their icons are readable.
 - [ ] The trigger or `A`/`X` while holding a picture shows it large; holding a folder opens it. Take a file out with the other hand's trigger: into the air, and into a window.
-- [ ] Open a folder with many files, held and at arm's length: the names, the count and the range are readable, and up / down scrolls it smoothly, also when you only point at it. The pictures come in while it stays smooth.
+- [ ] Open a folder with many files, held and at arm's length: the names, the count and the range are readable, and up / down scrolls it smoothly when you point at it without holding it. Held with the grip, up / down moves it away and nearer instead, and it does not scroll. The pictures come in while it stays smooth.
 - [ ] Grip a file in it: it is in your hand as an object of its own, the one in the folder is outlined while you hold it, and nothing changes on disk.
 - [ ] Thumbstick right while holding an object opens its menu; up, down, trigger and left work and don't move the object. The same with the laser on the three dots. The text is readable, and the path in "Move to trash?" too.
 - [ ] Open and Show in Files bring up the app and the file manager, on the desktop or in VR.
@@ -261,6 +261,7 @@ found, with GNOME Files. In the headset:
 - [ ] Let go of several objects in one place and take the hands away: after a second they part slowly, up, down and to the sides, and stop. Is the speed right, and the space between them? One under the laser, or with its menu open, stays where it is.
 - [ ] Bring a file to a gizmo that lies among others: nothing slips away from the file, and once joined the two move together and stay connected.
 - [ ] Scrolling, text selection and moving windows work as before.
+- [ ] With **Disable grip drag** on, a grip on the main window or a floating one does nothing, and their bars still move them. Windows in the side slots and on the wrist have no bar and still move with the grip.
 
 ### Links
 
