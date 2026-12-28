@@ -92,6 +92,7 @@ impl Row {
                 Part::SteamVr => "Quit SteamVR to finish",
             }, true),
             (State::Off, _) => ("Off", false),
+            (State::On, _) if look.old => ("Log out and back in to apply the update", true),
             (State::On, _) => (match self.part {
                 Part::Bridge => "On",
                 Part::Envision => "Starts with Envision",

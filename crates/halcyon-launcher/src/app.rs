@@ -482,7 +482,7 @@ mod tests {
     use super::*;
 
     fn now(bridge: State, runtime: Option<&'static str>) -> Now {
-        Now { runtime, parts: [(Part::Bridge, Look { state: bridge, trouble: None })].into(), ..Now::default() }
+        Now { runtime, parts: [(Part::Bridge, Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
     }
 
     #[test]

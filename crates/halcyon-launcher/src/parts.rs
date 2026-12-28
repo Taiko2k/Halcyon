@@ -2,7 +2,7 @@
 //! Whether each is there and on, and changing that. The scripts in tools/ install and remove.
 //! None of it is for the thread of the window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -169,6 +169,8 @@ pub struct Parts {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub state: State,
+    /// It works, but GNOME still runs the version from before an update.
+    pub old: bool,
     pub trouble: Option<String>,
 }
 
@@ -184,7 +186,8 @@ impl Parts {
 
     pub fn look(&self, part: Part) -> Look {
         let state = if self.later.contains_key(&part) { State::Wait } else { self.state(part) };
-        Look { state, trouble: self.trouble.get(&part).cloned() }
+        let old = part == Part::Bridge && !kde() && state == State::On && self.old();
+        Look { state, old, trouble: self.trouble.get(&part).cloned() }
     }
 
     fn state(&self, part: Part) -> State {
@@ -233,7 +236,7 @@ impl Parts {
         if meta.is_symlink() && !same(&link, &self.places.root.join("gnome-extension").join(UUID)) {
             return State::Broken;
         }
-        let Some(info) = self.shell("GetExtensionInfo").and_then(|m| m.body().deserialize::<std::collections::HashMap<String, OwnedValue>>().ok()) else {
+        let Some(info) = self.info() else {
             return if self.listed() { State::On } else { State::Off };
         };
         let number = |k: &str| info.get(k).and_then(|v| f64::try_from(v).ok());
@@ -244,6 +247,17 @@ impl Parts {
             Some(s) if FAILED.contains(&s) => State::Wait,
             Some(_) => State::Off,
         }
+    }
+
+    /// What the shell knows of the extension; it read that when the user logged in.
+    fn info(&self) -> Option<HashMap<String, OwnedValue>> {
+        self.shell("GetExtensionInfo")?.body().deserialize().ok()
+    }
+
+    /// The shell runs another version than ours. It only loads an extension's code once.
+    fn old(&self) -> bool {
+        let ours = read(&self.places.root.join("gnome-extension").join(UUID).join("metadata.json"));
+        self.info().zip(ours).is_some_and(|(runs, ours)| differs(&runs, &ours))
     }
 
     fn shell(&self, method: &str) -> Option<zbus::Message> {
@@ -372,6 +386,11 @@ impl Parts {
     }
 }
 
+fn differs(runs: &HashMap<String, OwnedValue>, ours: &Value) -> bool {
+    let number = runs.get("version").and_then(|v| f64::try_from(v).ok());
+    number.is_some_and(|n| Some(n) != ours["version"].as_f64())
+}
+
 fn gnome() -> Option<gio::Settings> {
     // Making one without its schema would end the program.
     gio::SettingsSchemaSource::default()?.lookup("org.gnome.shell", true)?;
@@ -392,6 +411,27 @@ mod tests {
         }
         fs::write(places.programs.join("halcyon-host"), "").unwrap();
         Parts::new(places, None)
+    }
+
+    /// The launcher tells by the version that GNOME still runs an older extension.
+    #[test]
+    fn a_changed_extension_has_a_new_version() {
+        const LAST: (u64, u64) = (5, 10_915_819_273_376_255_012);
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gnome-extension").join(UUID);
+        let mut files: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
+        files.sort();
+        // FNV-1a
+        let sum = files.iter().flat_map(|f| fs::read(f).unwrap()).fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let version = read(&folder.join("metadata.json")).unwrap()["version"].as_u64().unwrap();
+        assert_eq!((version, sum), LAST, "the extension has changed: raise \"version\" in its metadata.json, then put the left values here");
+    }
+
+    #[test]
+    fn an_older_extension_is_noticed() {
+        let runs = |v: f64| HashMap::from([("version".to_owned(), OwnedValue::from(v))]);
+        let ours = json!({"version": 5});
+        assert!(differs(&runs(4.0), &ours) && !differs(&runs(5.0), &ours));
+        assert!(!differs(&HashMap::new(), &ours), "a shell that doesn't say is left alone");
     }
 
     #[test]
