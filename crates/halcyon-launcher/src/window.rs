@@ -110,7 +110,7 @@ impl Row {
         self.install.set_label(if look.state == State::Broken { "Repair" } else { "Install" });
         set_class(&self.install, "main", self.part == parts::bridge());
         self.bin.set_visible(there);
-        self.switch.set_visible(there && self.part != Part::Menu);
+        self.switch.set_visible(there);
         for w in [self.install.upcast_ref::<gtk::Widget>(), self.bin.upcast_ref(), self.switch.upcast_ref()] {
             w.set_sensitive(!working);
         }
@@ -118,6 +118,66 @@ impl Row {
         self.switch.set_active(look.state == State::On);
         self.switch.set_state(look.state == State::On);
         self.ours.set(false);
+    }
+}
+
+/// What is seldom needed.
+struct Menu {
+    button: gtk::MenuButton,
+    entry: gtk::Button,
+    /// Why the entry could not be changed.
+    trouble: gtk::Label,
+    /// The entry is there.
+    there: Rc<Cell<bool>>,
+}
+
+impl Menu {
+    fn new(over: &gtk::Window) -> Self {
+        let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let pop = gtk::Popover::builder().child(&all).has_arrow(false).halign(gtk::Align::End).build();
+        pop.add_css_class("choices");
+        let item = |text: &str, act: Box<dyn Fn()>| {
+            let shut = pop.clone();
+            let b = button(text, &["choice"], move || {
+                shut.popdown();
+                act();
+            });
+            if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+                l.set_xalign(0.0);
+            }
+            all.append(&b);
+            b
+        };
+        item("Open data folder", Box::new(|| app::act(Act::Data)));
+        let there = Rc::new(Cell::new(false));
+        let (is, w) = (there.clone(), over.clone());
+        let entry = item("", Box::new(move || {
+            if is.get() {
+                ask(&w, "Uninstall the desktop menu entry?", "Uninstall", || app::act(Act::Set(Part::Menu, Want::Removed)));
+            } else {
+                app::act(Act::Set(Part::Menu, Want::Installed));
+            }
+        }));
+        let trouble = label("sub");
+        trouble.add_css_class("warn");
+        trouble.set_max_width_chars(28);
+        all.append(&trouble);
+        let button = gtk::MenuButton::builder().child(&Icon::new(&icon::MENU)).popover(&pop).valign(gtk::Align::Center).tooltip_text("Menu").build();
+        button.add_css_class("opens");
+        button.update_property(&[gtk::accessible::Property::Label("Menu")]);
+        Self { button, entry, trouble, there }
+    }
+
+    fn show(&self, look: &Look, working: bool) {
+        self.there.set(look.state == State::On);
+        self.entry.set_label(match look.state {
+            State::On => "Uninstall desktop menu entry",
+            State::Broken => "Repair desktop menu entry",
+            _ => "Install desktop menu entry",
+        });
+        self.entry.set_sensitive(!working);
+        self.trouble.set_text(look.trouble.as_deref().unwrap_or_default());
+        self.trouble.set_visible(look.trouble.is_some());
     }
 }
 
@@ -132,6 +192,7 @@ pub struct Window {
     window: gtk::Window,
     title: gtk::Label,
     sub: gtk::Label,
+    menu: Menu,
     go: gtk::Button,
     exit: gtk::Button,
     rows: Vec<Row>,
@@ -180,7 +241,7 @@ impl Window {
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
         }
-        let window = gtk::Window::builder().title("Halcyon").default_width(480).default_height(590 + ROW).build();
+        let window = gtk::Window::builder().title("Halcyon").default_width(480).default_height(590).build();
         window.add_css_class("launcher");
 
         // ---- the top: mark, jobs, close
@@ -199,11 +260,12 @@ impl Window {
         let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(420).width_request(300).build();
         let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).halign(gtk::Align::End).build();
         let jobs = gtk::MenuButton::builder().child(&over).popover(&pop).valign(gtk::Align::Center).tooltip_text("Jobs").build();
-        jobs.add_css_class("jobs");
+        jobs.add_css_class("opens");
         jobs.update_property(&[gtk::accessible::Property::Label("Jobs")]);
         let w = window.clone();
         top.append(&mark);
-        top.append(&round(&icon::FOLDER, "Open data folder", || app::act(Act::Data)));
+        let menu = Menu::new(&window);
+        top.append(&menu.button);
         top.append(&jobs);
         top.append(&round(&icon::CROSS, "Close", move || w.close()));
         window.set_titlebar(Some(&gtk::WindowHandle::builder().child(&top).build()));
@@ -224,12 +286,11 @@ impl Window {
         main.append(&line);
 
         // ---- the rest of the computer
-        let rows: Vec<Row> = parts::all().into_iter().map(|part| {
+        let rows: Vec<Row> = parts::all().into_iter().filter(|p| *p != Part::Menu).map(|part| {
             let w = window.clone();
             Row::new(part, move || {
                 let what = match part {
                     Part::Gnome | Part::Kde => format!("Uninstall the {}?", part.name()),
-                    Part::Menu => "Uninstall the desktop menu entry?".into(),
                     _ => format!("Uninstall from {}?", part.name()),
                 };
                 ask(&w, &what, "Uninstall", move || app::act(Act::Set(part, Want::Removed)));
@@ -256,7 +317,7 @@ impl Window {
             }
             glib::Propagation::Stop
         });
-        Self { window, title, sub, go, exit, rows, recall, tray, badge, list, jobs: RefCell::new(None) }
+        Self { window, title, sub, menu, go, exit, rows, recall, tray, badge, list, jobs: RefCell::new(None) }
     }
 
     pub fn visible(&self) -> bool {
@@ -286,7 +347,11 @@ impl Window {
         self.go.set_sensitive(v.go == Go::Ready);
         self.exit.set_visible(v.running);
         self.exit.set_sensitive(v.go != Go::Busy);
-        for (r, p) in self.rows.iter().zip(&v.parts) {
+        for (part, p) in parts::all().into_iter().zip(&v.parts) {
+            let Some(r) = self.rows.iter().find(|r| r.part == part) else {
+                self.menu.show(&p.look, p.working);
+                continue;
+            };
             r.show(&p.look, p.working);
             if r.all.get_visible() != p.shown {
                 r.all.set_visible(p.shown);

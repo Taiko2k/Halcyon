@@ -26,8 +26,9 @@ pub const MARK: Shape = Shape {
     lines: "M49 43A20 20 0 1 1 32 12",
     filled: "M55 19A6 6 0 1 1 43 19A6 6 0 1 1 55 19ZM38.8 32A6.8 6.8 0 1 1 25.2 32A6.8 6.8 0 1 1 38.8 32Z",
 };
-pub const JOBS: Shape = lines(22, "M4 6.5h16M4 12h11M4 17.5h6");
-pub const FOLDER: Shape = lines(22, "M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2.4 2.5h7a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-14a1.5 1.5 0 0 1-1.5-1.5Z");
+/// A pulse: as lines, it would look like the menu beside it.
+pub const JOBS: Shape = lines(22, "M3 12.5h4l3-7.5 4.5 14 2.8-6.5h3.7");
+pub const MENU: Shape = lines(22, "M4 6.5h16M4 12h16M4 17.5h16");
 pub const CROSS: Shape = lines(20, "M6.5 6.5l11 11M17.5 6.5l-11 11");
 pub const RETRY: Shape = lines(20, "M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4");
 pub const BIN: Shape = lines(20, "M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7");

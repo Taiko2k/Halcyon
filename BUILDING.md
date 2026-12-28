@@ -24,7 +24,7 @@ Speech models are offered for download in the headset the first time you use dic
 
 ## The launcher
 
-`tools/start-launcher.sh` shows the launcher's window. To start it from your app menu instead, install **Desktop menu entry** there. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
+`tools/start-launcher.sh` shows the launcher's window. To start it from your app menu instead, choose **Install desktop menu entry** in its menu. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
 
 GNOME shows tray icons only with an extension such as AppIndicator. Without a tray, the launcher shows its window instead.
 
@@ -43,7 +43,7 @@ Moving and copying files and converting videos happens in the launcher, so this 
 
 ## Uninstalling
 
-The launcher's bin buttons remove one part each. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
+The launcher's bin buttons remove one part each, and its menu removes the desktop menu entry. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
 
 ```sh
 tools/uninstall.py

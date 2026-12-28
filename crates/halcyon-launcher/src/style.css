@@ -5,8 +5,8 @@ window.launcher button:focus-visible, window.ask button:focus-visible, window.la
 
 .top { min-height: 68px; padding: 0 20px 0 36px; }
 .mark { color: #CFC4F5; }
-window.launcher button.icon, window.launcher .jobs > button { min-width: 38px; min-height: 38px; border-radius: 19px; color: #A5A2AF; }
-window.launcher button.icon:hover, window.launcher .jobs > button:hover, window.launcher .jobs > button:checked { background: #24242B; color: #EFEDF4; }
+window.launcher button.icon, window.launcher .opens > button { min-width: 38px; min-height: 38px; border-radius: 19px; color: #A5A2AF; }
+window.launcher button.icon:hover, window.launcher .opens > button:hover, window.launcher .opens > button:checked { background: #24242B; color: #EFEDF4; }
 .badge { min-width: 8px; min-height: 18px; margin-top: 1px; padding: 0 5px; border-radius: 9px; background: #CFC4F5; color: #1B1726; font-size: 11px; font-weight: 700; }
 .badge.bad { background: #F0B37E; }
 
@@ -40,6 +40,11 @@ window.launcher switch:checked > slider { background: #1B1726; }
 .no-tray { margin-top: 8px; color: #A5A2AF; font-size: 13px; }
 
 window.launcher popover > contents { padding: 4px 10px 4px 18px; background: #222228; color: #EFEDF4; border: 1px solid #3F3E46; border-radius: 14px; }
+window.launcher popover.choices > contents { padding: 6px; }
+window.launcher button.choice { padding: 9px 12px; border-radius: 8px; }
+window.launcher button.choice:hover { background: #2E2E37; }
+window.launcher button.choice:disabled { color: #A5A2AF; }
+.choices .sub { padding: 2px 12px 8px; font-size: 14px; }
 .job { min-height: 61px; border-top: 1px solid #3A3A42; }
 .job:first-child { border-top: 0; }
 .job .sub { font-size: 14px; }
