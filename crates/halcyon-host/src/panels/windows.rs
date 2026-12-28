@@ -1,7 +1,7 @@
 //! Desktop windows from their streams: one footprint-sized quad per window panel,
-//! drawn from the picture [`crate::capture::feeds`] has of it, with hysteresis, a 2 px transparent
-//! border, rounded corners, and the occluder rects for the lasers layer. Where each quad goes
-//! comes from [`super::placement`] (the dashboard module's placement).
+//! drawn from the picture [`crate::capture::feeds`] has of it, with hysteresis, a transparent
+//! border with the window's shadow, rounded corners, and the occluder rects for the lasers layer.
+//! Where each quad goes comes from [`super::placement`] (the dashboard module's placement).
 
 use std::collections::HashMap;
 
@@ -21,6 +21,12 @@ use crate::xr::swapchain::{Chain, Factory};
 /// Transparent border inside each window swapchain (px): the runtime's bilinear tap then fades
 /// the window edge out instead of cutting it.
 pub const WIN_BORDER: u32 = 2;
+/// Room for a window's shadow (`filter_v.frag`) at its sides, and above and below it, mm. It is part of
+/// the window's own image: every layer costs the runtime time in every frame, and with too many
+/// Monado misses each second refresh of the headset.
+const SHADOW_ROOM: (f32, f32) = (28.0, 40.0);
+/// The shadow's scale may be off by this much before the window is drawn anew for it.
+const SHADOW_HYSTERESIS: f32 = 0.02;
 /// Recreate window swapchains only when the footprint scale changes by more than this.
 pub const FOOTPRINT_HYSTERESIS: f32 = 0.15;
 /// Occluders sit this far (m) behind the window plane, so the beam's end at the hit point and
@@ -35,6 +41,8 @@ pub struct WinSurface {
     /// Content size in swapchain px (without the border).
     pub out: (u32, u32),
     pub rect_src: [f32; 4],
+    /// Image px per mm of the window for its shadow; 0 = no shadow.
+    shadow: f32,
     /// Has a released image (may be submitted).
     pub ready: bool,
     pub dirty: bool,
@@ -57,15 +65,36 @@ pub struct Windows {
 }
 
 /// The size to allocate: rounded up, so interactive resizes don't recreate every frame.
-pub(super) fn roomy(need: vk::Extent2D) -> vk::Extent2D {
+fn roomy(need: vk::Extent2D) -> vk::Extent2D {
     vk::Extent2D { width: need.width.next_multiple_of(128), height: need.height.next_multiple_of(128) }
 }
 
 /// Large enough, and not wastefully large. Compared with what would be allocated instead: a
 /// small menu needs far less than the smallest allocation.
-pub(super) fn fits(cap: vk::Extent2D, need: vk::Extent2D) -> bool {
+fn fits(cap: vk::Extent2D, need: vk::Extent2D) -> bool {
     let area = |e: vk::Extent2D| e.width as u64 * e.height as u64;
     cap.width >= need.width && cap.height >= need.height && area(cap) <= 3 * area(roomy(need))
+}
+
+impl WinSurface {
+    fn border(&self) -> (u32, u32) {
+        border(self.shadow)
+    }
+}
+
+/// Around the content, px: at the sides, and above and below.
+fn border(shadow: f32) -> (u32, u32) {
+    let room = |mm: f32| (mm * shadow).ceil() as u32 + WIN_BORDER;
+    (room(SHADOW_ROOM.0), room(SHADOW_ROOM.1))
+}
+
+/// Px per mm for the shadow of `p`, `out` px wide; popups have one of their own, drawn by the app.
+fn shadow_scale(p: &WinPanel, out: u32, old: Option<f32>) -> f32 {
+    if p.popup_of.is_some() || p.size.0 <= 0.0 || p.size.1 <= 0.0 {
+        return 0.0;
+    }
+    let want = out as f32 / (p.size.0 * 1000.0);
+    old.filter(|old| (want / old - 1.0).abs() <= SHADOW_HYSTERESIS).unwrap_or(want)
 }
 
 impl Windows {
@@ -105,7 +134,9 @@ impl Windows {
             };
             let rect_src = src.rect;
             let out = ((rect_src[2] * scale).round().max(4.0) as u32, (rect_src[3] * scale).round().max(4.0) as u32);
-            let need = vk::Extent2D { width: out.0 + 2 * WIN_BORDER, height: out.1 + 2 * WIN_BORDER };
+            let shadow = shadow_scale(p, out.0, self.surfaces.get(&p.key).map(|s| s.shadow));
+            let border = border(shadow);
+            let need = vk::Extent2D { width: out.0 + 2 * border.0, height: out.1 + 2 * border.1 };
             let fits = |s: &WinSurface| fits(s.cap, need);
             if !self.surfaces.contains_key(&p.key)
                 && let Some(index) = gone.iter().position(|key| fits(&self.surfaces[key]))
@@ -120,27 +151,30 @@ impl Windows {
                 let cap = roomy(need);
                 let chain = Chain::new(f, vkc, self.format, cap, 1, true)?;
                 log::info!(
-                    "[windows] {}: swapchain {}x{} for {}x{} content (+{WIN_BORDER} px border) from {:.0}x{:.0} stream px",
+                    "[windows] {}: swapchain {}x{} for {}x{} content (+{}x{} px border) from {:.0}x{:.0} stream px",
                     p.key,
                     cap.width,
                     cap.height,
                     out.0,
                     out.1,
+                    border.0,
+                    border.1,
                     rect_src[2],
                     rect_src[3]
                 );
-                let s = WinSurface { chain, cap, out, rect_src, ready: false, dirty: true, alpha: 1.0 };
+                let s = WinSurface { chain, cap, out, rect_src, shadow, ready: false, dirty: true, alpha: 1.0 };
                 if let Some(old) = self.surfaces.insert(p.key.clone(), s) {
                     old.chain.destroy(&vkc.device);
                 }
             }
             let s = self.surfaces.get_mut(&p.key).unwrap();
             let alpha = self.alpha.get(&p.key).copied().unwrap_or(1.0);
-            if s.out != out || s.rect_src != rect_src || force_dirty || src.fresh || s.alpha != alpha {
+            if s.out != out || s.shadow != shadow || s.rect_src != rect_src || force_dirty || src.fresh || s.alpha != alpha {
                 s.dirty = true;
             }
             s.alpha = alpha;
             s.out = out;
+            s.shadow = shadow;
             s.rect_src = rect_src;
             if s.dirty && draw && (alpha > 0.0 || !s.ready) {
                 s.chain.acquire()?;
@@ -150,7 +184,8 @@ impl Windows {
                     source_extent: src.extent,
                     rect: rect_src,
                     out,
-                    border: WIN_BORDER,
+                    border,
+                    shadow,
                     radius: (radius_px * rect_src[2] as f64 / p.source[2].max(1.0) * scale as f64) as f32,
                     kernel: self.kernel,
                     phase: (0.0, 0.0),
@@ -190,11 +225,6 @@ impl Windows {
             .filter_map(|p| self.surfaces.get(&p.key).filter(|s| s.ready || s.chain.acquired.is_some()).map(|s| (p, s)))
     }
 
-    /// The windows that are drawn this frame.
-    pub fn drawn<'a>(&'a self, panels: &'a [WinPanel]) -> impl Iterator<Item = &'a WinPanel> {
-        self.shown(panels).map(|(p, _)| p)
-    }
-
     /// Whether the window's surface has an image yet.
     pub fn has_frame(&self, key: &str) -> bool {
         self.surfaces.get(key).is_some_and(|s| s.ready)
@@ -204,8 +234,9 @@ impl Windows {
     pub fn layers<'a>(&'a self, panels: &'a [WinPanel], out: &mut Vec<Layer<'a>>) {
         self.icons.layers(&self.icon_slots, self.icon_time, out);
         for (p, s) in self.shown(panels) {
-            let used = (s.out.0 + 2 * WIN_BORDER, s.out.1 + 2 * WIN_BORDER);
-            // The quad grows by the transparent border so the content's size doesn't change.
+            let border = s.border();
+            let used = (s.out.0 + 2 * border.0, s.out.1 + 2 * border.1);
+            // The quad grows by the border so the content's size doesn't change.
             let size = (p.size.0 * used.0 as f32 / s.out.0 as f32, p.size.1 * used.1 as f32 / s.out.1 as f32);
             out.push(Layer::Panel { chain: &s.chain, used, pos: p.pos, rot: p.rot, size, radius: p.curve_radius, family: family_of(p), popup: p.popup_of.is_some() });
         }
@@ -261,5 +292,31 @@ mod tests {
         }
         let small = vk::Extent2D { width: 100, height: 100 };
         assert!(!fits(vk::Extent2D { width: 1024, height: 640 }, small));
+    }
+
+    #[test]
+    fn windows_have_room_for_a_shadow_and_popups_do_not() {
+        let mut p = WinPanel {
+            key: "a".into(),
+            window: "a".into(),
+            popup_of: None,
+            instance: halcyon_proto::windows::WindowInstance::Tile,
+            pos: Vec3::ZERO,
+            rot: glam::Quat::IDENTITY,
+            size: (1.0, 0.6),
+            source: [0.0, 0.0, 1000.0, 600.0],
+            radius_m: 0.012,
+            curve_radius: 2.0,
+            interactive: true,
+        };
+        let shadow = shadow_scale(&p, 2000, None);
+        assert_eq!((shadow, border(shadow)), (2.0, (56 + WIN_BORDER, 80 + WIN_BORDER)));
+        // A window that grows a little is not drawn anew for it, one that grows more is.
+        p.size = (1.01, 0.606);
+        assert_eq!(shadow_scale(&p, 2000, Some(shadow)), shadow);
+        p.size = (1.1, 0.66);
+        assert_ne!(shadow_scale(&p, 2000, Some(shadow)), shadow);
+        p.popup_of = Some("b".into());
+        assert_eq!(border(shadow_scale(&p, 2000, Some(shadow))), (WIN_BORDER, WIN_BORDER));
     }
 }

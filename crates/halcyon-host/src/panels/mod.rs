@@ -25,5 +25,4 @@ pub mod audio;
 pub mod stage;
 pub mod window_grab;
 pub mod window_controls;
-pub mod window_shadow;
 pub mod windows;

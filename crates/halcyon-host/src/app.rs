@@ -379,7 +379,7 @@ fn run_inner(
     let mut layout_checked = false;
     let mut windows = Windows::new(color_format, args.kernel, args.oversample);
     let mut mpanels = ModulePanels::new(color_format);
-    mpanels.files_in_scene = projection_layers;
+    mpanels.small_in_scene = projection_layers;
     let mut win_panels: Vec<WinPanel> = Vec::new();
     let mut fallback_layout: (u64, WindowLayout) = (u64::MAX, WindowLayout::default());
     let mut owner_rot = Quat::IDENTITY;
@@ -577,7 +577,6 @@ fn run_inner(
     window_controls.set_theme(&theme_text);
     // The window whose bar each hand's laser is on (hover pulse).
     let mut last_bar_hover: [Option<String>; 2] = [None, None];
-    let mut window_shadows = crate::panels::window_shadow::WindowShadows::default();
     let mut backdrop = 0.0f32;
     let debug_borders = std::env::var_os(border::DEBUG_ENV).is_some();
     let hold_cfg = HoldCfg { after_press: args.hold_press_ms as f64 / 1e3, after_release: args.hold_release_ms as f64 / 1e3, drag_deg: args.drag_deg };
@@ -3324,7 +3323,6 @@ fn run_inner(
             [0, 1].map(|h| win_grab.bar_held(h).map(|(window, _)| window)),
             (!projection_layers).then_some(&buttons),
         );
-        mpanels.window_shadows = window_shadows.sync(&mut retained, windows.drawn(shown_panels));
         files.fade_in_front_of_keyboard(&keyboard_rays);
         mpanels.file_opacity = files.sync(&mut retained, head.map_or(Vec3::ZERO, |h| h.0), now);
         mpanels.file_scale = files.scales();
@@ -3927,7 +3925,7 @@ fn finish_shot_failed(job: crate::screenshot::Job, reason: &str, notices: &mut c
     }
 }
 
-/// Back to front: env (Home), window shadows, window quads, module panels, lasers and file objects,
+/// Back to front: env (Home), window quads, module panels, lasers and file objects,
 /// the pop-up of a dictation.
 #[allow(clippy::too_many_arguments)]
 fn build_layers<'a>(
@@ -3946,7 +3944,6 @@ fn build_layers<'a>(
         ls.push(Layer::Projection { color, depth, blend: false });
     }
     if visible {
-        mpanels.shadow_layers(&mut ls);
         windows.layers(win_panels, &mut ls);
         let main_window = win_panels.iter().find(|p| p.instance == halcyon_proto::windows::WindowInstance::Tile && p.popup_of.is_none());
         mpanels.layers(&mut ls, main_window);

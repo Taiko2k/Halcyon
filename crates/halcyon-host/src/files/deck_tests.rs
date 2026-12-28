@@ -53,7 +53,7 @@ impl Camera {
         let half = 0.2;
         let fov = openxr::Fovf { angle_left: -half, angle_right: half, angle_up: half, angle_down: -half };
         panels.set_views(vk::Extent2D { width: WIDTH, height: WIDTH }, [fov; 2]);
-        panels.files_in_scene = true;
+        panels.small_in_scene = true;
         let info = vk::CommandPoolCreateInfo::default().queue_family_index(gpu.queue_family);
         let pool = unsafe { gpu.device.create_command_pool(&info, None) }.unwrap();
         Self { gpu, shaders, lasers, meshes, ui, panels, retained: Retained::default(), pool, start: Instant::now(), rig: None }
@@ -122,7 +122,7 @@ impl Camera {
         let vp = crate::xr::math::projection(fov, crate::xr::math::NEAR, crate::xr::math::FAR) * Mat4::look_at_rh(from, to, Vec3::Y);
         self.lasers.update_uniforms(&FrameUniforms { view_proj: [vp; 2], cam_pos: [from.extend(1.0); 2] });
         let (objects, models) = (self.panels.objects(from), r.files.models());
-        let drawn = self.retained.panels.keys().filter(|k| !objects.iter().any(|o| o.panel == k.1)).collect::<Vec<_>>();
+        let drawn = self.retained.panels.keys().filter(|k| !objects.iter().any(|o| o.file == Some(k.1))).collect::<Vec<_>>();
         assert!(drawn.is_empty(), "not drawn: {drawn:?}");
         let mut rig = Shot3d::new(&self.gpu, &self.shaders, COLOR, DEPTH).unwrap();
         // The device is only used here, and is done before anything is let go.

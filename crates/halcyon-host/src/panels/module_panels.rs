@@ -21,7 +21,7 @@ use halcyon_proto::display::{DISPLAY_LIST_VERSION, DisplayList, Primitive};
 use halcyon_proto::{ModuleId, PanelId, Placement};
 use halcyon_ui::render::Renderer;
 
-use super::windows::{FOOTPRINT_HYSTERESIS, fits, roomy};
+use super::windows::FOOTPRINT_HYSTERESIS;
 use crate::gfx::scene::ObjectDraw;
 use crate::gfx::device::VkContext;
 use crate::gfx::ui::{UiGfx, glass_view};
@@ -62,6 +62,8 @@ const FADE_IN: Duration = Duration::from_millis(160);
 const FADE_OUT: Duration = Duration::from_millis(100);
 /// Size of a page as it starts to appear.
 const GROW_FROM: f32 = 0.97;
+/// The agent module's panels from here on are the names at the orbs (its `LABELS`).
+const AGENT_LABELS: u32 = 10;
 const RESIZE_INTERVAL: Duration = Duration::from_millis(500);
 
 fn footprint_scale(logical: [f32; 2], size_m: (f32, f32), radius: f32, panel_eye: Vec3, density: [f32; 2]) -> f32 {
@@ -108,8 +110,6 @@ fn view_px_per_degree(extent: vk::Extent2D, fov: openxr::Fovf) -> [f32; 2] {
 
 pub struct Surface {
     chain: Chain,
-    /// The allocated size; `extent` is the part in use.
-    cap: vk::Extent2D,
     extent: (u32, u32),
     scale: f32,
     allocated_at: Instant,
@@ -127,6 +127,8 @@ pub struct Surface {
     pub logical: [f32; 2],
     pub interactive: bool,
     input_regions: Vec<halcyon_proto::display::Rect>,
+    /// The part with something on it, px ([`painted`]).
+    painted: halcyon_proto::display::Rect,
     ready: bool,
     born: Instant,
     opacity: f32,
@@ -148,6 +150,38 @@ impl Surface {
     }
 }
 
+/// The rectangle around everything drawn on a panel, px. Shadows and halos do not count.
+fn painted(dl: &DisplayList) -> halcyon_proto::display::Rect {
+    use halcyon_proto::display::{Fill, Rect};
+    let whole = Rect::new(0.0, 0.0, dl.size[0], dl.size[1]);
+    let mut on: Option<[f32; 4]> = None;
+    for prim in &dl.prims {
+        let r = match prim {
+            Primitive::Rect { fill, border, .. } if *fill == Fill::None && border.is_none() => continue,
+            Primitive::Rect { rect, .. } | Primitive::Glass { rect, .. } => *rect,
+            Primitive::Image(image) => image.rect,
+            Primitive::Text(run) => {
+                let (from, to) = run.glyphs.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), g| (a.min(g.x), b.max(g.x)));
+                if from > to {
+                    continue;
+                }
+                Rect::new(run.origin[0] + from, run.origin[1] - run.size, to - from + run.size, 1.3 * run.size)
+            }
+            Primitive::Line { from, to, width, .. } => {
+                let (x, y) = (from[0].min(to[0]), from[1].min(to[1]));
+                Rect::new(x - width / 2.0, y - width / 2.0, (from[0] - to[0]).abs() + width, (from[1] - to[1]).abs() + width)
+            }
+            _ => continue,
+        };
+        let r = r.intersect(&whole);
+        if r.w > 0.0 && r.h > 0.0 {
+            let o = on.unwrap_or([r.x, r.y, r.right(), r.bottom()]);
+            on = Some([o[0].min(r.x), o[1].min(r.y), o[2].max(r.right()), o[3].max(r.bottom())]);
+        }
+    }
+    on.map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |[x, y, r, b]| Rect::new(x, y, r - x, b - y))
+}
+
 /// Poses the placements are relative to.
 pub struct Frames {
     pub anchor: Option<(Vec3, Quat)>,
@@ -161,14 +195,14 @@ pub struct ModulePanels {
     /// The pop-up of a dictation: in front of everything, see [`Self::prompt_layer`].
     pub prompt: Option<Key>,
     pub window_control_families: Vec<u64>,
-    pub window_shadows: Vec<super::window_shadow::Host>,
     /// Panels of file objects that are not opaque.
     pub file_opacity: std::collections::HashMap<PanelId, f32>,
     /// Those that are not in their own size.
     pub file_scale: std::collections::HashMap<PanelId, f32>,
-    /// File objects are drawn into the lasers layer ([`Self::objects`]) instead of being layers of
-    /// their own: there can be many, and each layer costs the runtime time in every frame.
-    pub files_in_scene: bool,
+    /// File objects and other small things ([`Self::in_scene`]) are drawn into the lasers layer
+    /// ([`Self::objects`]) instead of being layers of their own: there can be many, and each layer
+    /// costs the runtime time in every frame.
+    pub small_in_scene: bool,
     /// How far the icons have faded behind the preview (0 to 1), and when that was so.
     covered: (f32, Option<Instant>),
     /// The moving pictures on them.
@@ -237,11 +271,10 @@ impl ModulePanels {
             dashboard_curve: None,
             prompt: None,
             window_control_families: Vec::new(),
-            window_shadows: Vec::new(),
             file_opacity: Default::default(),
             file_scale: Default::default(),
             map: BTreeMap::new(),
-            files_in_scene: false,
+            small_in_scene: false,
             covered: (0.0, None),
             films: Default::default(),
             format,
@@ -265,6 +298,15 @@ impl ModulePanels {
         if let Some(density) = density {
             self.px_per_degree = Some(density);
         }
+    }
+
+    /// Whether a panel is drawn into the lasers layer: the file objects, the controls at the windows'
+    /// edges and the agents' names. They are flat, small, and nothing on them is read at length.
+    fn in_scene(&self, key: Key) -> bool {
+        self.small_in_scene
+            && (key.0 == crate::files::MODULE
+                || key.0 == super::window_controls::MODULE
+                || key.1.0 >= AGENT_LABELS && self.prompt.is_some_and(|(agent, _)| key.0 == agent))
     }
 
     fn fades(&self, key: Key) -> bool {
@@ -346,12 +388,6 @@ impl ModulePanels {
                 }
                 continue;
             };
-            // A shadow follows its window's own curve.
-            let curve_radius = if k.0 == super::window_shadow::MODULE {
-                self.window_shadows.get(k.1.0 as usize).map_or(curve_radius, |host| host.curve_radius)
-            } else {
-                curve_radius
-            };
             let fades = self.fades(*k);
             let born = self.map.get(k).filter(|s| s.dying.is_none()).map_or(now, |s| s.born);
             // At least a trace on the first frame: it is submitted as soon as it exists.
@@ -416,17 +452,14 @@ impl ModulePanels {
                 (None, desired) => clamp_scale(dl.size, desired.unwrap_or(dl.scale * detail)),
             };
             let extent = Renderer::scaled_target_size(dl.size, scale, PANEL_BORDER);
-            // A shadow must fit its window in every frame, also right after a switch or while the
-            // window settles. It gets a roomy image, so that a new size seldom needs a new one.
             let need = vk::Extent2D { width: extent.0, height: extent.1 };
-            let shadow = k.0 == super::window_shadow::MODULE;
-            let recreate = old.is_none_or(|s| if shadow { !fits(s.cap, need) } else { s.extent != extent });
+            let recreate = old.is_none_or(|s| s.extent != extent);
             // The clock and battery strip can change width on its first samples.
             let status_reflow = dashboard.is_some() && k.1 == STATUS_ROW && same_size.is_none();
-            if recreate && !shadow && !status_reflow && since_resize < RESIZE_INTERVAL {
+            if recreate && !status_reflow && since_resize < RESIZE_INTERVAL {
                 continue;
             }
-            if let Some(s) = same_size.filter(|_| !recreate && !shadow) {
+            if let Some(s) = same_size.filter(|_| !recreate) {
                 scale = s.scale;
             }
             let has_glass = dl.prims.iter().any(|p| matches!(p, Primitive::Glass { .. }));
@@ -449,14 +482,13 @@ impl ModulePanels {
                 continue;
             }
 
-            let cap = if shadow { roomy(need) } else { need };
             let mut replacement = if recreate {
                 Some(Chain::new(
                     // A picture we read ourselves must not be the runtime's.
-                    if self.files_in_scene && k.0 == crate::files::MODULE { &Factory::Local } else { f },
+                    if self.in_scene(*k) { &Factory::Local } else { f },
                     vkc,
                     self.format,
-                    cap,
+                    need,
                     1,
                     true,
                 )?)
@@ -510,7 +542,6 @@ impl ModulePanels {
                 }
                 let s = Surface {
                     chain,
-                    cap,
                     extent,
                     scale,
                     allocated_at: now,
@@ -523,6 +554,7 @@ impl ModulePanels {
                     rot,
                     curve_radius,
                     input_regions: Vec::new(),
+                    painted: halcyon_proto::display::Rect::new(0.0, 0.0, 0.0, 0.0),
                     size_m: size,
                     logical: dl.size,
                     interactive: p.desc.interactive,
@@ -552,6 +584,7 @@ impl ModulePanels {
                 Primitive::InputRegion(rect) => Some(*rect),
                 _ => None,
             }).collect();
+            s.painted = painted(dl);
             s.drawn_eye = eye;
             s.drawn_over_game = over_game;
             s.awaits_icons = (stats.icons_waiting > 0).then_some(icons_loaded);
@@ -579,7 +612,7 @@ impl ModulePanels {
         let preview_visible = self.dashboard_curve.is_some_and(|(module, _)| {
             self.visible().any(|(key, _)| *key == (module, PREVIEW))
         });
-        for (key, s) in self.visible().filter(|(key, _)| key.0 != super::window_shadow::MODULE && Some(**key) != self.prompt) {
+        for (key, s) in self.visible().filter(|(key, _)| !self.in_scene(**key) && Some(**key) != self.prompt) {
             let family = if key.0 == super::window_controls::MODULE {
                 self.window_control_families.get(key.1.0 as usize).copied().unwrap_or(0)
             } else if key.1 == PanelId(5) && self.dashboard_curve.is_some_and(|(module, _)| key.0 == module) {
@@ -588,10 +621,8 @@ impl ModulePanels {
                 0
             };
             if key.0 == crate::files::MODULE {
-                if !self.files_in_scene {
-                    out.push(s.layer(crate::files::family(key.1), false));
-                    out.extend(self.films.layer(*key, crate::files::family(key.1), false));
-                }
+                out.push(s.layer(crate::files::family(key.1), false));
+                out.extend(self.films.layer(*key, crate::files::family(key.1), false));
                 continue;
             }
             // The preview and its film draw over the rails even when panel centres sort differently.
@@ -616,11 +647,8 @@ impl ModulePanels {
         self.visible().find(|(key, _)| Some(**key) == self.prompt).map(|(_, s)| s.layer(0, false))
     }
 
-    /// The sheets of the file objects for the lasers layer, far to near.
+    /// The sheets of the file objects and the other small things for the lasers layer, far to near.
     pub fn objects(&self, head: Vec3) -> Vec<ObjectDraw> {
-        if !self.files_in_scene {
-            return Vec::new();
-        }
         // An object is as near as its nearest sheet; its own sheets go from back to front.
         let mut near = BTreeMap::new();
         for (key, s) in self.visible().filter(|(key, _)| key.0 == crate::files::MODULE) {
@@ -629,24 +657,25 @@ impl ModulePanels {
         }
         let mut sheets: Vec<_> = self
             .visible()
-            .filter(|(key, _)| key.0 == crate::files::MODULE)
+            .filter(|(key, _)| self.in_scene(**key))
             .filter_map(|(key, s)| {
                 let i = s.chain.acquired.or(s.chain.last)?;
-                let near = near[&crate::files::family(key.1)];
+                let file = key.0 == crate::files::MODULE;
+                let near = if file { near[&crate::files::family(key.1)] } else { s.pos.distance(head) };
                 let Layer::Panel { size, used, .. } = s.layer(0, false) else { return None };
-                let scale = self.file_scale.get(&key.1).copied().unwrap_or(1.0);
+                let scale = self.file_scale.get(&key.1).copied().filter(|_| file).unwrap_or(1.0);
                 let draw = ObjectDraw {
                     image: s.chain.images[i],
                     view: s.chain.views[i],
                     model: Mat4::from_scale_rotation_translation(Vec3::new(size.0 / 2.0 * scale, size.1 / 2.0 * scale, 1.0), s.rot, s.pos),
                     uv: [used.0 as f32 / s.chain.extent.width as f32, used.1 as f32 / s.chain.extent.height as f32],
                     opacity: 1.0,
-                    panel: key.1,
+                    file: file.then_some(key.1),
                 };
                 let film = self.films.on(*key).and_then(|(chain, f)| {
                     let i = chain.acquired.or(chain.last)?;
                     let model = Mat4::from_scale_rotation_translation(Vec3::new(f.size_m.x / 2.0, f.size_m.y / 2.0, 1.0), f.rot, f.pos);
-                    Some((near, ObjectDraw { image: chain.images[i], view: chain.views[i], model, uv: [1.0, 1.0], opacity: f.opacity, panel: key.1 }))
+                    Some((near, ObjectDraw { image: chain.images[i], view: chain.views[i], model, uv: [1.0, 1.0], opacity: f.opacity, file: Some(key.1) }))
                 });
                 Some([Some((near, draw)), film])
             })
@@ -657,21 +686,18 @@ impl ModulePanels {
         sheets.into_iter().map(|s| s.1).collect()
     }
 
-    /// The window shadows: before the windows in `out`, since equal members of a family keep
-    /// their order.
-    pub fn shadow_layers<'a>(&'a self, out: &mut Vec<Layer<'a>>) {
-        for (key, s) in self.visible().filter(|(key, _)| key.0 == super::window_shadow::MODULE) {
-            if let Some(host) = self.window_shadows.get(key.1.0 as usize) {
-                out.push(s.layer(host.family, false));
-            }
-        }
-    }
-
+    /// What hides the lasers layer's things behind it: the painted part of a panel. Its empty margins
+    /// hide nothing.
     pub fn occluders(&self, out: &mut Vec<(Mat4, Vec4)>, behind: f32) {
-        for (_, s) in self.visible().filter(|(_, s)| s.interactive && s.input_regions.is_empty()) {
-            let half = (s.size_m.0 / 2.0, s.size_m.1 / 2.0);
+        for (key, s) in self.visible().filter(|(_, s)| s.interactive && s.input_regions.is_empty()) {
+            let on = s.painted;
+            let Some((pos, rot)) = self.pose_at_px(key, on.x + on.w / 2.0, on.y + on.h / 2.0) else { continue };
+            let half = (s.size_m.0 * on.w / s.logical[0] / 2.0, s.size_m.1 * on.h / s.logical[1] / 2.0);
+            if half.0 <= 0.0 || half.1 <= 0.0 {
+                continue;
+            }
             out.push((
-                Mat4::from_scale_rotation_translation(Vec3::new(half.0, half.1, half.0), s.rot, s.pos - s.rot * Vec3::Z * behind),
+                Mat4::from_scale_rotation_translation(Vec3::new(half.0, half.1, half.0), rot, pos - rot * Vec3::Z * behind),
                 Vec4::new(half.0, half.1, 0.0, surface::half_angle(half.0, s.curve_radius)),
             ));
         }
@@ -963,49 +989,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Vulkan"]
-    fn a_window_edge_fits_its_window_in_every_frame() -> Result<()> {
-        use crate::gfx::icons::Icons;
-        use crate::panels::placement::WinPanel;
-        use crate::panels::window_shadow::{MODULE, WindowShadows};
-
-        let mut gpu = VkContext::standalone()?;
-        let mut ui = unsafe { UiGfx::new(&gpu, Icons::default()) }?;
-        let mut panels = ModulePanels::new(vk::Format::R8G8B8A8_SRGB);
-        panels.set_views(vk::Extent2D { width: 1280, height: 1280 }, [test_fov(); 2]);
-        let frames = Frames { anchor: None, head: Some((Vec3::new(0.0, 1.6, 0.0), Quat::IDENTITY)), hands: [None, None] };
-        let (mut retained, mut shadows) = (Retained::default(), WindowShadows::default());
-        let start = Instant::now();
-        // A switch and a window that settles, all well within `RESIZE_INTERVAL`.
-        let sizes = [(1.6, 0.9), (0.7, 0.5), (0.72, 0.5), (1.2, 0.95), (1.6, 0.9)];
-        for (i, size) in sizes.into_iter().enumerate() {
-            let window = WinPanel {
-                key: format!("{i}"),
-                window: format!("{i}"),
-                popup_of: None,
-                instance: halcyon_proto::windows::WindowInstance::Tile,
-                pos: Vec3::new(0.0, 1.6, -1.5),
-                rot: Quat::IDENTITY,
-                size,
-                source: [0.0, 0.0, 1000.0, 600.0],
-                radius_m: 0.012,
-                curve_radius: 0.0,
-                interactive: true,
-            };
-            panels.window_shadows = shadows.sync(&mut retained, [window].iter());
-            let now = start + Duration::from_millis(11 * i as u64);
-            panels.sync(&Factory::Local, &gpu, &retained, &frames, &mut ui, false, false, true, now)?;
-            panels.release()?;
-            let key = (MODULE, PanelId(0));
-            let (drawn, want) = (&panels.map[&key], &retained.panels[&key]);
-            assert_eq!(drawn.logical, want.size(), "frame {i}");
-            assert_eq!(drawn.drawn_revision, Some(want.revision), "frame {i}");
-            assert!(drawn.extent.0 <= drawn.cap.width && drawn.extent.1 <= drawn.cap.height);
-        }
-        panels.destroy(&gpu.device);
-        drop(ui);
-        unsafe { gpu.destroy() };
-        Ok(())
+    fn empty_margins_are_not_painted() {
+        use halcyon_proto::display::{Fill, Rect};
+        let rect = |x, y, w, h, fill| Primitive::Rect { rect: Rect::new(x, y, w, h), radii: Default::default(), fill, border: None, shadow: None };
+        let ink = Fill::Solid(halcyon_proto::Rgba([255; 4]));
+        let mut dl = DisplayList::new([400.0, 100.0], 2.0);
+        dl.prims.push(rect(0.0, 0.0, 400.0, 100.0, Fill::None));
+        dl.prims.push(Primitive::InputRegion(Rect::new(0.0, 0.0, 400.0, 100.0)));
+        assert_eq!(painted(&dl).w, 0.0);
+        dl.prims.push(rect(50.0, 40.0, 20.0, 10.0, ink.clone()));
+        dl.prims.push(rect(300.0, 30.0, 500.0, 10.0, ink));
+        assert_eq!(painted(&dl), Rect::new(50.0, 30.0, 350.0, 20.0));
     }
 
     #[test]

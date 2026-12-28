@@ -11,7 +11,7 @@
 //!  1. horizontal: stream copy (sRGB bytes, UNORM view) -> decode -> kernel -> RGBA16F
 //!     intermediate (out_w x source rows), linear light;
 //!  2. vertical: intermediate -> kernel -> coverage alpha of the rounded content rect inside a
-//!     transparent border -> premultiplied -> *_SRGB target (hardware encode).
+//!     border (transparent, or with the window's shadow) -> premultiplied -> *_SRGB target (hardware encode).
 //!
 //! Kernel choice (compared in the first prototype): Mitchell-Netravali (B = C = 1/3).
 
@@ -63,8 +63,11 @@ pub struct Job {
     pub rect: [f32; 4],
     /// Content size in output px (without the border).
     pub out: (u32, u32),
-    /// Transparent border on every side, output px.
-    pub border: u32,
+    /// Border around the content, output px: at the sides, and at the top and bottom. Transparent
+    /// but for the shadow.
+    pub border: (u32, u32),
+    /// Output px per mm for the window's shadow in that border; 0 = no shadow.
+    pub shadow: f32,
     /// Corner radius in output px (0 = square).
     pub radius: f32,
     pub kernel: Kernel,
@@ -85,6 +88,7 @@ struct Push {
     outp: [f32; 4],
     misc: [f32; 4],
     lim: [i32; 4],
+    deco: [f32; 4],
 }
 
 pub struct Downsampler {
@@ -278,9 +282,10 @@ impl Downsampler {
             let (base, rows) = Self::rows_for(j.rect, j.source_extent.height);
             let push = Push {
                 rect: j.rect,
-                outp: [j.out.0 as f32, j.out.1 as f32, j.border as f32, j.radius],
+                outp: [j.out.0 as f32, j.out.1 as f32, j.border.0 as f32, j.radius],
                 misc: [base as f32, j.phase.0, j.phase.1, j.alpha],
                 lim: [j.kernel as i32, j.source_extent.width as i32, j.source_extent.height as i32, rows as i32],
+                deco: [j.border.1 as f32, j.shadow, 0.0, 0.0],
             };
             let bytes = unsafe { std::slice::from_raw_parts(&push as *const _ as *const u8, size_of::<Push>()) };
             unsafe {
@@ -336,8 +341,8 @@ impl Downsampler {
                 let used = vk::Rect2D {
                     offset: vk::Offset2D::default(),
                     extent: vk::Extent2D {
-                        width: (j.out.0 + 2 * j.border).min(j.target_extent.width),
-                        height: (j.out.1 + 2 * j.border).min(j.target_extent.height),
+                        width: (j.out.0 + 2 * j.border.0).min(j.target_extent.width),
+                        height: (j.out.1 + 2 * j.border.1).min(j.target_extent.height),
                     },
                 };
                 // Clear everything to transparent (the runtime's clamp-to-edge sampler then

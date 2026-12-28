@@ -87,7 +87,7 @@ pub struct BorderDraw {
     pub color: Vec4,
 }
 
-/// One sheet of a file object: an image of the host's own, not a swapchain's.
+/// One sheet of a file object, or another small panel: an image of the host's own, not a swapchain's.
 pub struct ObjectDraw {
     pub image: vk::Image,
     pub view: vk::ImageView,
@@ -97,7 +97,8 @@ pub struct ObjectDraw {
     pub uv: [f32; 2],
     /// Beyond what is in the image itself.
     pub opacity: f32,
-    pub panel: halcyon_proto::PanelId,
+    /// The panel of a file object; `None` for anything else.
+    pub file: Option<halcyon_proto::PanelId>,
 }
 
 /// Sheets drawn at most in a frame.
@@ -350,14 +351,14 @@ impl LaserLayer {
                     &[],
                 );
                 d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.object_layout, 0, &[self.set, set], &[]);
-                let screen = models.iter().any(|m| m.picture == s.panel);
+                let screen = models.iter().any(|m| Some(m.picture) == s.file);
                 let pc = PushConstants::of(s.model, Vec4::new(s.uv[0], s.uv[1], s.opacity, if screen { 1.0 } else { 0.0 }));
                 let bytes = std::slice::from_raw_parts(&pc as *const _ as *const u8, size_of::<PushConstants>());
                 d.cmd_push_constants(cmd, self.object_layout, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT, 0, bytes);
                 d.cmd_set_depth_write_enable(cmd, screen);
                 d.cmd_draw(cmd, 6, 1, 0, 0);
                 if screen {
-                    models.iter().filter(|m| m.picture == s.panel).for_each(|m| meshes.record_glass(cmd, extent, m));
+                    models.iter().filter(|m| Some(m.picture) == s.file).for_each(|m| meshes.record_glass(cmd, extent, m));
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes.object);
                     d.cmd_set_depth_test_enable(cmd, true);
                 }

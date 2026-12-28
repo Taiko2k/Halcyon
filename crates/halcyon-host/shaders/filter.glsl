@@ -1,16 +1,17 @@
 // Shared by filter_h.frag / filter_v.frag: separable resampling kernels.
 // Pass 1 (horizontal) reads the sRGB-encoded stream copy, decodes to linear light, filters
 // rows into an RGBA16F intermediate (out_w x source rows). Pass 2 (vertical) filters columns,
-// adds the window's coverage alpha (rounded rect, transparent border), premultiplies and
-// writes an *_SRGB attachment (the hardware re-encodes).
+// adds the window's coverage alpha (rounded rect, transparent border) and its shadow, premultiplies
+// and writes an *_SRGB attachment (the hardware re-encodes).
 
 layout(set = 0, binding = 0) uniform sampler2D src;
 
 layout(push_constant, std430) uniform Push {
     vec4 rect;    // source rect in stream px: x, y, w, h
-    vec4 outp;    // content size in output px (w, h), border px, corner radius (output px)
+    vec4 outp;    // content size in output px (w, h), border px at the sides, corner radius (output px)
     vec4 misc;    // x: first stream row held in the intermediate, y/z: phase (src px), w: window opacity
     ivec4 lim;    // x: kernel, y: stream width, z: stream height, w: intermediate rows
+    vec4 deco;    // x: border px at the top and bottom, y: output px per mm for the shadow (0 = none)
 } pc;
 
 const int K_BILINEAR = 0; // single bilinear tap: what the runtime does with an unfiltered texture

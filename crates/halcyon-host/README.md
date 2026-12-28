@@ -81,7 +81,7 @@ src/
                 logs only), monado.rs (play-space via libmonado, input blocking)
   panels/       placement.rs (window panels from the module's placement, hits -> monitor px,
                 built-in halcyon-layout fallback), windows.rs (footprint quads per window panel,
-                2 px border, hysteresis, occluders), module_panels.rs (exact-size sRGB
+                border with the window's shadow, hysteresis, occluders), module_panels.rs (exact-size sRGB
                 swapchain per module panel, halcyon-ui render on change, hit test)
   modules/      wasmtime runtime: a worker per module, a loader thread, epoch CPU limit,
                 swap/rollback/freeze, the retained output tree
@@ -97,9 +97,11 @@ shaders/        host GLSL (compiled at startup; this directory is the default ov
 
 **Layers, back to front:**
 1. Projection with sky and floor. Home mode only.
-2. One quad per window and popup (tiles first, popups last).
+2. One quad per window and popup (tiles first, popups last). A window's shadow is part of its image.
 3. One quad per module panel (the dock).
-4. Projection with lasers and pointer rings. It uses premultiplied alpha and is depth-tested against window and panel rects drawn 0.5 mm behind them.
+4. Projection with lasers and pointer rings. It uses premultiplied alpha and is depth-tested against window and panel rects drawn 0.5 mm behind them. The file objects, the controls at the windows' edges and the agents' names are drawn here too.
+
+Every layer costs the runtime time in every frame. Monado gives itself 3 ms per frame by default; with too many layers it misses every second refresh, and the picture looks double while Halcyon's own frame rate stays full. `U_PACING_COMP_MIN_TIME_MS=7` in Monado's environment gives it more time.
 
 **Toggle.** In Home, the toggle hides only the dashboard. In OverGame, hidden means zero layers are submitted. When the dashboard is shown again, the anchor is placed 1.2 m in front of the head, using yaw only.
 
