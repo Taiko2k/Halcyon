@@ -200,6 +200,7 @@ impl Window {
         jobs.update_property(&[gtk::accessible::Property::Label("Jobs")]);
         let w = window.clone();
         top.append(&mark);
+        top.append(&round(&icon::FOLDER, "Open data folder", || app::act(Act::Data)));
         top.append(&jobs);
         top.append(&round(&icon::CROSS, "Close", move || w.close()));
         window.set_titlebar(Some(&gtk::WindowHandle::builder().child(&top).build()));

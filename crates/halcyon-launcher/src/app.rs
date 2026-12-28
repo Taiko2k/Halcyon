@@ -10,7 +10,8 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use gtk::glib;
+use gtk::prelude::*;
+use gtk::{gio, glib};
 use halcyon_jobs::temp::Temp;
 
 use crate::jobs::{Jobs, Shown, State as Job, World, thread};
@@ -40,6 +41,8 @@ pub enum Act {
     Go,
     Exit,
     Recall,
+    /// Opens the folder with Halcyon's data.
+    Data,
     Set(Part, Want),
     Cancel(u64),
     Retry(u64),
@@ -87,6 +90,7 @@ enum Ask {
 pub struct App {
     bus: Option<zbus::blocking::Connection>,
     root: PathBuf,
+    data: PathBuf,
     host: Host,
     jobs: OnceLock<Jobs>,
     tray: OnceLock<Tray>,
@@ -279,6 +283,7 @@ pub fn act(what: Act) {
         Act::Go => app.change(true),
         Act::Exit => app.change(false),
         Act::Recall => app.host.recall(),
+        Act::Data => open(&app.data),
         Act::Set(part, want) => {
             let _ = app.asks.send(Ask::Set(part, want));
         }
@@ -321,6 +326,22 @@ fn quit() {
         let _ = std::fs::remove_file(s);
     }
     std::process::exit(0);
+}
+
+/// In the user's file manager.
+fn open(folder: &std::path::Path) {
+    let done = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|()| {
+        let with = gtk::gdk::Display::default().map(|d| d.app_launch_context());
+        if let Some(w) = &with {
+            // That is only for our own window.
+            w.unsetenv("GSK_RENDERER");
+        }
+        gio::AppInfo::launch_default_for_uri(&gio::File::for_path(folder).uri(), with.as_ref()).map_err(|e| e.to_string())
+    });
+    if let (Err(why), Some(app)) = (done, APP.get()) {
+        log::warn!("the data folder can't be opened: {why}");
+        app.tell("The data folder can't be opened", &why);
+    }
 }
 
 /// The user closes the window. True: it is only hidden.
@@ -422,6 +443,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
     let app = Arc::new(App {
         bus: bus.clone(),
         root: places.root.clone(),
+        data: places.own_data(),
         host: Host::default(),
         jobs: OnceLock::new(),
         tray: OnceLock::new(),

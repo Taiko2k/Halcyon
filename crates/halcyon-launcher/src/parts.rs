@@ -106,6 +106,11 @@ impl Places {
         Some(Self { root, programs, data: base("XDG_DATA_HOME", ".local/share"), config: base("XDG_CONFIG_HOME", ".config") })
     }
 
+    /// Halcyon's own data: models, layouts, history.
+    pub fn own_data(&self) -> PathBuf {
+        self.data.join("halcyon")
+    }
+
     fn envision_entry(&self) -> PathBuf {
         self.data.join("applications/halcyon.desktop")
     }
