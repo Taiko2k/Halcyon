@@ -308,6 +308,9 @@ fn run_inner(
     env.set_mode(EnvMode::Home);
     settings.set_afterglow_available(env.has_afterglow());
     let mut ui = unsafe { UiGfx::new(&vkc, icons.clone())? };
+    if let Err(e) = ui.renderer.load_in_background(Box::new(icons.clone())) {
+        log::warn!("[ui] icons are loaded in the frame loop: {e}");
+    }
     ui.select_sky(&mut env, settings.effective().afterglow);
     ui.follow_sky(&vkc, &env);
     let mut theme_file = read_theme(&args.theme);
@@ -591,6 +594,7 @@ fn run_inner(
     let mut grip_panel: [Option<Key>; 2] = [None, None];
     // Hard-grip window gestures: detach, move, re-attach, dock (panels/window_grab.rs).
     let mut win_grab = WindowGrab::default();
+    let mut priority = crate::priority::FramePriority::new(args.realtime, start.elapsed().as_secs_f64());
     win_grab.set_side_angles(&theme_text);
     let mut show = ShowState::default();
     let mut capture_req: Option<(PathBuf, dev::ReplyTx<Result<Vec<String>, String>>)> = None;
@@ -1097,6 +1101,7 @@ fn run_inner(
             }
         }
         let over_game = env.mode() == EnvMode::OverGame;
+        priority.update(visible, now);
 
         // ---- hidden for a while: the desktop need not send pictures that nobody sees
         if visible {
@@ -3484,8 +3489,10 @@ fn run_inner(
             device.end_command_buffer(cmd)?;
             let cmds = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
             let submit = vk::SubmitInfo2::default().wait_semaphore_infos(&copy_waits).command_buffer_infos(&cmds).signal_semaphore_infos(&copy_signals);
+            let t_fence = Instant::now();
             device.queue_submit2(vkc.queue, &[submit], fence)?;
             device.wait_for_fences(&[fence], true, u64::MAX)?;
+            stats.w.fence_ms.push(t_fence.elapsed().as_secs_f32() * 1e3);
             device.reset_fences(&[fence])?;
             if let Some(s) = sight_shot {
                 sight_jobs.push(s.read());
@@ -3782,6 +3789,7 @@ fn run_inner(
     }
     audio.shutdown();
     pages.shutdown(); // Restore the patch bay's startup graph and defaults last.
+    drop(priority);
     if let Some(p) = playspace.as_mut() {
         if let Some(t) = p.end_grab() {
             p.save(t);

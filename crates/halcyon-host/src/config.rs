@@ -35,6 +35,7 @@ halcyon-host [options]
   --block-game-input     block the game's controller input while you point at Halcyon (default on)
   --no-block-game-input  never block the game's input (this session)
   --no-web-covers        never load album covers from the web (this session)
+  --no-realtime          never ask for real-time priority (it has that while the dashboard is shown)
   --no-system-buttons-ext
   --no-voice             do not load the speech model (B hold only logs)
   --voice-unload SECS    the speech model is loaded when you dictate and freed after so long without (300);
@@ -79,6 +80,7 @@ pub struct Args {
     pub distance: f32,
     pub width_m: f32,
     pub seconds: Option<f32>,
+    pub realtime: bool,
     pub system_buttons_ext: bool,
     pub fake_aim: bool,
     pub hold_press_ms: u64,
@@ -175,6 +177,7 @@ pub fn parse() -> Result<Args> {
         distance: 1.2,
         width_m: 1.6,
         seconds: None,
+        realtime: true,
         system_buttons_ext: true,
         fake_aim: false,
         hold_press_ms: 200,
@@ -244,6 +247,7 @@ pub fn parse() -> Result<Args> {
             "--distance" => a.distance = val("M")?.parse()?,
             "--width-m" => a.width_m = val("M")?.parse()?,
             "--seconds" => a.seconds = Some(val("N")?.parse()?),
+            "--no-realtime" => a.realtime = false,
             "--no-system-buttons-ext" => a.system_buttons_ext = false,
             "--fake-aim" => a.fake_aim = true,
             "--hold-press-ms" => a.hold_press_ms = val("N")?.parse()?,

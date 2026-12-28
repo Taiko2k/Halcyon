@@ -262,6 +262,11 @@ impl Icons {
 }
 
 impl ImageSource for Icons {
+    /// Found by searching the icon themes, and often large.
+    fn slow(&self, id: &str) -> bool {
+        ["app:", "appsym:", "steam:"].iter().any(|kind| id.starts_with(kind))
+    }
+
     fn load(&mut self, id: &str) -> Option<ImageData> {
         // One that is gone, or could not be read.
         if id.starts_with("cover:") {

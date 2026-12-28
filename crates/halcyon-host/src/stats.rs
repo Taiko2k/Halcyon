@@ -12,6 +12,9 @@ pub struct Window {
     pub cpu_ms: Vec<f32>,
     pub gpu_ms: Vec<f32>,
     pub wait_ms: Vec<f32>,
+    /// From handing the frame to the graphics card until it is done; part of `cpu_ms`. Much more
+    /// than `gpu_ms` means that the card or its driver was busy with others.
+    pub fence_ms: Vec<f32>,
     pub filter_ms: Vec<f32>,
     pub env_ms: Vec<f32>,
     pub lasers_ms: Vec<f32>,
@@ -48,6 +51,7 @@ pub struct Snapshot {
     pub cpu_ms: Summary,
     pub gpu_ms: Summary,
     pub wait_ms: Summary,
+    pub fence_ms: Summary,
     pub gpu_filter_ms: Summary,
     pub gpu_env_ms: Summary,
     pub gpu_lasers_ms: Summary,
@@ -98,6 +102,7 @@ impl Stats {
         snap.cpu_ms = sum(&w.cpu_ms);
         snap.gpu_ms = sum(&w.gpu_ms);
         snap.wait_ms = sum(&w.wait_ms);
+        snap.fence_ms = sum(&w.fence_ms);
         snap.gpu_filter_ms = sum(&w.filter_ms);
         snap.gpu_env_ms = sum(&w.env_ms);
         snap.gpu_lasers_ms = sum(&w.lasers_ms);
@@ -109,12 +114,13 @@ impl Stats {
         snap.validation_warnings = crate::gfx::device::VALIDATION_WARNINGS.load(std::sync::atomic::Ordering::Relaxed);
         let f = |s: Summary| format!("{:.2}/{:.2}", s.avg, s.max);
         log::info!(
-            "1s: {} {:.0} fps ({} hidden) period {:.2} | cpu {} gpu {} [filter {} env {} lasers {}] wait {} ms avg/max | stream {:.1} fps, {} passes | windows {} panels {} (ui {}) layers {} | {} {}",
+            "1s: {} {:.0} fps ({} hidden) period {:.2} | cpu {} (gpu done after {}) gpu {} [filter {} env {} lasers {}] wait {} ms avg/max | stream {:.1} fps, {} passes | windows {} panels {} (ui {}) layers {} | {} {}",
             snap.mode,
             snap.fps,
             snap.hidden_frames,
             snap.period_ms,
             f(snap.cpu_ms),
+            f(snap.fence_ms),
             f(snap.gpu_ms),
             f(snap.gpu_filter_ms),
             f(snap.gpu_env_ms),

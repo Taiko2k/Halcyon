@@ -23,6 +23,7 @@ mod orb;
 mod pages;
 mod panels;
 mod patchbay;
+mod priority;
 mod runtime;
 mod screenshot;
 mod sound;

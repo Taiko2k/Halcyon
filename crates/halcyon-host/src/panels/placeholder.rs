@@ -115,6 +115,8 @@ impl PlaceholderIcons {
         let dl = Self::display_list(id);
         let extent = Renderer::scaled_target_size(dl.size, SCALE, BORDER);
         ui.renderer.set_next_raster(SCALE, BORDER);
+        // It is drawn only once.
+        ui.renderer.set_next_waits();
         let view = glass_view(Vec3::ZERO, Quat::IDENTITY, (0.1, 0.1), Vec3::Z);
         ui.render(&dl, chain.image(), chain.view(), extent, view, false)?;
         Ok(())

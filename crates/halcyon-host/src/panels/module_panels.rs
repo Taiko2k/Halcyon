@@ -116,6 +116,8 @@ pub struct Surface {
     drawn_revision: Option<u64>,
     drawn_eye: Option<Vec3>,
     drawn_over_game: bool,
+    /// Drawn while some of its icons were still loading: how many there had been by then.
+    awaits_icons: Option<u64>,
     /// The revision that failed validation (logged once).
     bad_revision: Option<u64>,
     pub pos: Vec3,
@@ -328,6 +330,7 @@ impl ModulePanels {
         now: Instant,
     ) -> Result<()> {
         let head = frames.head.map(|h| h.0);
+        let icons_loaded = ui.renderer.icons_loaded();
         self.fade_out(vkc, retained, head, ui, over_game, draw, now)?;
         self.cover_icons(retained, now);
         let covered_opacity = 1.0 - (1.0 - COVERED) * self.covered.0;
@@ -434,6 +437,7 @@ impl ModulePanels {
                         || s.opacity != opacity
                         || s.shortcut_opacity != shortcut_opacity
                         || s.scale != scale
+                        || s.awaits_icons.is_some_and(|n| n != icons_loaded)
                         || has_glass
                             && (s.drawn_over_game != over_game
                                 || match (eye, s.drawn_eye) {
@@ -513,6 +517,7 @@ impl ModulePanels {
                     drawn_revision: None,
                     drawn_eye: None,
                     drawn_over_game: over_game,
+                    awaits_icons: None,
                     bad_revision: None,
                     pos,
                     rot,
@@ -549,6 +554,7 @@ impl ModulePanels {
             }).collect();
             s.drawn_eye = eye;
             s.drawn_over_game = over_game;
+            s.awaits_icons = (stats.icons_waiting > 0).then_some(icons_loaded);
             s.bad_revision = None;
             self.drawing.push(*k);
         }

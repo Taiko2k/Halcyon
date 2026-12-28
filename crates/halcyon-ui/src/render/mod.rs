@@ -9,6 +9,7 @@
 
 mod atlas;
 mod icons;
+mod loader;
 mod pictures;
 
 use crate::display::*;
@@ -26,6 +27,8 @@ const MAX_INSTANCES: usize = 16384;
 const MAX_CLIPS: usize = 4096;
 /// Opacity of a full-colour icon drawn where a symbolic one was asked for.
 pub const COLOUR_ICON_DIM: f32 = 0.85;
+/// Stands in for an icon that is still being loaded.
+const WAITING_TILE: Rgba = Rgba::new(255, 255, 255, 20);
 const CLIP_STRIDE: usize = 3;
 const STAGING_BYTES: usize = 16 << 20;
 const ATLAS_SIZE: u32 = 2048;
@@ -61,6 +64,11 @@ pub trait ImageSource {
     /// drawn after a long time.
     fn picture(&mut self, _id: &str) -> Option<Arc<Picture>> {
         None
+    }
+
+    /// Whether this one takes long to load, so that [`Renderer::load_in_background`] applies to it.
+    fn slow(&self, _id: &str) -> bool {
+        false
     }
 }
 
@@ -136,6 +144,9 @@ pub struct RenderStats {
     pub instances: usize,
     pub glyphs_rasterized: usize,
     pub icons_rasterized: usize,
+    /// Icons that are still being loaded: a tile stands in for them. Draw again once
+    /// [`Renderer::icons_loaded`] has changed.
+    pub icons_waiting: usize,
     pub pictures_uploaded: usize,
     /// The atlas was full, and everything in it had to be drawn again.
     pub atlas_cleared: bool,
@@ -268,6 +279,9 @@ pub struct Renderer {
     font_hash: u64,
     scale_ctx: swash::scale::ScaleContext,
     source: Box<dyn ImageSource>,
+    loader: Option<loader::Loader>,
+    next_waits: bool,
+    waits: bool,
     atlas_overflow: bool,
     next_raster: Option<(f32, u32)>,
     next_opacity: f32,
@@ -482,6 +496,9 @@ impl Renderer {
                 fonts,
                 scale_ctx: swash::scale::ScaleContext::new(),
                 source,
+                loader: None,
+                next_waits: false,
+                waits: false,
                 atlas_overflow: false,
                 next_raster: None,
                 next_opacity: 1.0,
@@ -864,6 +881,9 @@ impl Renderer {
         self.glyphs.clear();
         self.icons.clear();
         self.halos.clear();
+        if let Some(l) = &mut self.loader {
+            l.forget_missing();
+        }
         self.uploads.clear();
         self.atlas_overflow = false;
         Ok(())
@@ -1118,7 +1138,26 @@ impl Renderer {
 
     /// Clear cached icons and glyphs after the host changes the image resolver or its assets.
     pub fn invalidate_images(&mut self) -> Res<()> {
+        if let Some(l) = &mut self.loader {
+            l.forget();
+        }
         self.clear_atlas()
+    }
+
+    /// From now on, what is [`ImageSource::slow`] is loaded from `source` on another thread.
+    pub fn load_in_background(&mut self, source: Box<dyn ImageSource + Send>) -> Res<()> {
+        self.loader = Some(loader::Loader::new(source).map_err(|e| format!("icon thread: {e}"))?);
+        Ok(())
+    }
+
+    /// Takes in the icons that are loaded; how many there have been. Call once a frame.
+    pub fn icons_loaded(&mut self) -> u64 {
+        self.loader.as_mut().map_or(0, |l| l.poll())
+    }
+
+    /// The next draw waits for all its icons (for a picture that is drawn only once).
+    pub fn set_next_waits(&mut self) {
+        self.next_waits = true;
     }
 
     // ---- glyph / icon atlas -------------------------------------------------------------
@@ -1190,7 +1229,29 @@ impl Renderer {
         slot
     }
 
+    /// The icon if it is there, else asks for it: then it is counted in `stats`, and the same icon
+    /// in another size stands in, if there is one.
+    fn slow_icon_slot(&mut self, id: &str, px: u32, stats: &mut RenderStats) -> Option<Slot> {
+        let key = (id.to_string(), loader::size_step(px));
+        if let Some(s) = self.icons.get(&key) {
+            return *s;
+        }
+        let slot = match self.loader.as_mut()?.get(id, key.1) {
+            loader::State::Ready(r) => self.place(r.w, r.h, r.rgba.clone()).map(|s| Slot { mono: r.mono, ..s }),
+            loader::State::Missing => None,
+            loader::State::Loading => {
+                stats.icons_waiting += 1;
+                return self.icons.iter().find_map(|((other, _), slot)| slot.filter(|_| other == id));
+            }
+        };
+        self.icons.insert(key, slot);
+        slot
+    }
+
     fn icon_slot(&mut self, id: &str, px: u32, stats: &mut RenderStats) -> Option<Slot> {
+        if self.loader.is_some() && !self.waits && self.source.slow(id) {
+            return self.slow_icon_slot(id, px, stats);
+        }
         let key = (id.to_string(), px);
         if let Some(s) = self.icons.get(&key) {
             return *s;
@@ -1296,6 +1357,7 @@ impl Renderer {
         let raster = self.next_raster.take();
         let opacity = std::mem::replace(&mut self.next_opacity, 1.0);
         let left_opacity = self.next_left_opacity.take();
+        self.waits = std::mem::take(&mut self.next_waits);
         let (scale, border) = raster.unwrap_or((dl.scale, 0));
         let (w, h) = (target.extent.width, target.extent.height);
         if dl.version != DISPLAY_LIST_VERSION {
@@ -1852,7 +1914,19 @@ impl Renderer {
                         out.push(i);
                         continue;
                     }
+                    let waiting = stats.icons_waiting;
                     let Some(slot) = self.icon_slot(&img.id, px, stats) else {
+                        if stats.icons_waiting > waiting {
+                            let inset = px as f32 * 0.08;
+                            let side = px as f32 - 2.0 * inset;
+                            let b = [img.rect.x * s + (img.rect.w * s - side) * 0.5, img.rect.y * s + (img.rect.h * s - side) * 0.5, side, side];
+                            let mut i = Inst::new(0.0);
+                            i.quad_around(b, 1.0, clip);
+                            i.set_box(b, [side * 0.22; 4]);
+                            i.set_fill(&Fill::Solid(WAITING_TILE), b);
+                            i.set_clip(clip_id);
+                            out.push(i);
+                        }
                         continue;
                     };
                     // Atlas resolution is capped independently of the size in the display list.

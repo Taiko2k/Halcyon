@@ -441,3 +441,62 @@ fn cost_of_previews() {
         }
     }
 }
+
+/// A page of icons whose loading takes long.
+#[test]
+fn slow_icons_come_in_later_draws() {
+    struct Slow;
+    impl ImageSource for Slow {
+        fn load(&mut self, id: &str) -> Option<ImageData> {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            (id != "app:none").then(|| ImageData::Svg(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#f00"/></svg>"##.to_vec()))
+        }
+        fn slow(&self, id: &str) -> bool {
+            id.starts_with("app:")
+        }
+    }
+    let gpu = match HeadlessGpu::new() {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            assert!(std::env::var_os("HALCYON_UI_REQUIRE_VULKAN").is_none(), "{error}");
+            eprintln!("Skipping Vulkan readback: {error}");
+            return;
+        }
+    };
+    let mut r = unsafe { Renderer::new(gpu.ctx.clone(), vec![], Box::new(Slow)) }.unwrap();
+    r.load_in_background(Box::new(Slow)).unwrap();
+    let env = r.neutral_environment();
+    let ids = ["app:a", "app:b", "app:none", "app:c", "app:d", "app:e", "app:f", "app:g"];
+    let list = |side: f32| {
+        let mut dl = DisplayList::new([side * ids.len() as f32, side], 1.0);
+        dl.prims = ids.iter().enumerate().map(|(i, id)| Primitive::Image(Image { id: (*id).into(), rect: Rect::new(i as f32 * side, 0.0, side, side), tint: None })).collect();
+        dl
+    };
+    let red = |r: &mut Renderer, side: u32| {
+        let mut target = r.create_target(side * ids.len() as u32, side).unwrap();
+        let start = std::time::Instant::now();
+        let stats = r.render(&list(side as f32), &mut target, env, GlassView::default()).unwrap();
+        let took = start.elapsed();
+        let data = r.read_target(&mut target).unwrap();
+        let centre = |i: usize| data[((side / 2 * side * ids.len() as u32 + side / 2) as usize + i * side as usize) * 4..][..4].to_vec();
+        ((0..ids.len()).filter(|&i| centre(i) == [255, 0, 0, 255]).count(), centre(0), stats.icons_waiting, took)
+    };
+    let (shown, tile, waiting, took) = red(&mut r, 32);
+    assert_eq!((shown, waiting), (0, 8));
+    assert!(tile[3] > 0, "a tile stands in");
+    assert!(took.as_millis() < 150, "the draw does not wait: {took:?}");
+    let start = std::time::Instant::now();
+    while r.icons_loaded() < 8 {
+        assert!(start.elapsed().as_secs() < 20);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (shown, _, waiting, _) = red(&mut r, 32);
+    assert_eq!((shown, waiting), (7, 0), "all but the one that does not exist");
+    // A larger panel: the old ones stand in.
+    let (shown, _, waiting, _) = red(&mut r, 48);
+    assert_eq!((shown, waiting), (7, 8));
+    // A picture that is drawn once has them all.
+    r.set_next_waits();
+    let (shown, _, waiting, _) = red(&mut r, 64);
+    assert_eq!((shown, waiting), (7, 0));
+}
