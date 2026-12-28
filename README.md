@@ -51,10 +51,6 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
 
 In the launcher, install the GNOME extension (then log out and back in) or the KDE bridge. Start Monado or SteamVR and press **Launch Halcyon**. The first time, your desktop asks you to approve it.
 
-The launcher can also add itself to your app menu, and have Envision or SteamVR start Halcyon for you. It stays in the tray, and finishes file moves and video conversions even if VR stops.
-
-[BUILDING.md](BUILDING.md) has the build options, optional programs, how to do all this without the launcher, and how to uninstall.
-
 ## Controls
 
 Point at a window with either controller's laser.
