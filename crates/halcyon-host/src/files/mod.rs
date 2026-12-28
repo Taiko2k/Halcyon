@@ -1769,8 +1769,8 @@ impl Files {
     /// the laser into the hand. Holding an object, a flick forward sends a file to the surface that it
     /// is aimed at; else each flick forward or back moves it by a notch. Held back for longer, it starts a drag with this hand alone, and
     /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
-    /// of a gizmo that has some, and that then has the stick. In an open folder that is held or pointed at, and has more files than it
-    /// shows, forward and back scroll. True: the stick is ours.
+    /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
+    /// shows scrolls it. True: the stick is ours.
     pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
         let axis = |v: f32, was: i8| match v {
             v if v.abs() >= FLICK[0] => v.signum() as i8,
@@ -1846,7 +1846,8 @@ impl Files {
             }
             return true;
         }
-        if let Some(o) = held.or(self.before.1[hand]).and_then(|id| self.objects.get_mut(&id))
+        // Held, a folder comes nearer and goes away like everything else.
+        if let Some(o) = self.before.1[hand].filter(|_| held.is_none()).and_then(|id| self.objects.get_mut(&id))
             && let Some(f) = o.folder.as_mut().filter(|f| o.expanded && f.scrolls())
         {
             self.back[hand] = None;
@@ -3181,15 +3182,26 @@ mod tests {
         let (mut r, dir) = open_folder("folder", 38);
         let range = |r: &Rig| r.files.objects[&1].folder.as_ref().unwrap().range();
         assert_eq!(range(&r), "1 to 15");
-        let ahead = r.files.held_ahead(1);
+        // The hand that holds it sends it away and brings it back.
+        let ahead = r.files.held_ahead(1).unwrap();
+        r.flick(1, 0.0, 1.0);
+        r.run(&[], 60);
+        assert!(r.files.held_ahead(1).unwrap() > ahead + 0.1);
         r.flick(1, 0.0, -1.0);
         r.run(&[], 60);
-        assert_eq!((range(&r).as_str(), r.files.held_ahead(1)), ("6 to 20", ahead), "it scrolls and stays where it is");
+        assert!((r.files.held_ahead(1).unwrap() - ahead).abs() < 1e-3);
+        assert_eq!(range(&r), "1 to 15", "it does not scroll");
         // The other hand scrolls it by pointing at it.
         let middle = r.files.aim_point(0, None).unwrap();
         r.point(middle);
         r.run(&[], 1);
         assert!(r.files.stick(0, (0.0, -1.0)), "nothing behind it scrolls");
+        r.run(&[], 60);
+        assert_eq!(range(&r), "6 to 20");
+        r.files.stick(0, (0.0, 0.0));
+        r.point(middle);
+        r.run(&[], 1);
+        r.files.stick(0, (0.0, -1.0));
         r.run(&[], 60);
         assert_eq!(range(&r), "11 to 25");
 
