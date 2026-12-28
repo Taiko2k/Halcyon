@@ -1,4 +1,4 @@
-# ![Halcyon XR](data/branding/halcyon-xr-banner-dark-3x1.png)
+# ![Halcyon XR](data/branding/halcyon-xr-slim.png)
 
 Welcome to Halcyon, a VR dashboard overlay.
 
