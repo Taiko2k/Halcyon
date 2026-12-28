@@ -9,8 +9,10 @@ use gtk::{glib, pango};
 use crate::app::{self, Act, Go, View};
 use crate::icon::{self, Icon};
 use crate::jobs::{Shown, State as Job};
-use crate::parts::{ALL, Look, Part, State, Want};
+use crate::parts::{self, Look, Part, State, Want};
 
+/// As high as it is in the style.
+const ROW: i32 = 72;
 const CSS: &str = include_str!("style.css");
 
 fn label(class: &str) -> gtk::Label {
@@ -87,14 +89,14 @@ impl Row {
             (State::None, _) => ("Not installed", false),
             (State::Broken, _) => ("Halcyon was moved", true),
             (State::Wait, _) => (match self.part {
-                Part::Bridge => "Log out to finish",
+                Part::Gnome | Part::Kde => "Log out to finish",
                 Part::Envision => "Quit Envision to finish",
                 Part::SteamVr => "Quit SteamVR to finish",
             }, true),
             (State::Off, _) => ("Off", false),
             (State::On, _) if look.old => ("Log out and back in to apply the update", true),
             (State::On, _) => (match self.part {
-                Part::Bridge => "On",
+                Part::Gnome | Part::Kde => "On",
                 Part::Envision => "Starts with Envision",
                 Part::SteamVr => "Starts with SteamVR",
             }, false),
@@ -105,7 +107,7 @@ impl Row {
         let there = matches!(look.state, State::On | State::Off);
         self.install.set_visible(missing);
         self.install.set_label(if look.state == State::Broken { "Repair" } else { "Install" });
-        set_class(&self.install, "main", self.part == Part::Bridge);
+        set_class(&self.install, "main", self.part == parts::bridge());
         self.bin.set_visible(there);
         self.switch.set_visible(there);
         for w in [self.install.upcast_ref::<gtk::Widget>(), self.bin.upcast_ref(), self.switch.upcast_ref()] {
@@ -221,17 +223,19 @@ impl Window {
         main.append(&line);
 
         // ---- the rest of the computer
-        let rows: Vec<Row> = ALL.iter().map(|&part| {
+        let rows: Vec<Row> = parts::all().into_iter().map(|part| {
             let w = window.clone();
             Row::new(part, move || {
                 let what = match part {
-                    Part::Bridge => format!("Uninstall the {}?", part.name()),
+                    Part::Gnome | Part::Kde => format!("Uninstall the {}?", part.name()),
                     _ => format!("Uninstall from {}?", part.name()),
                 };
                 ask(&w, &what, "Uninstall", move || app::act(Act::Set(part, Want::Removed)));
             })
         }).collect();
         rows.iter().for_each(|r| main.append(&r.all));
+        // Shown if it is there.
+        rows[1].all.set_visible(false);
         let inside = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
         inside.append(&Icon::new(&icon::RECALL));
         inside.append(&gtk::Label::new(Some("Recall windows")));
@@ -280,8 +284,14 @@ impl Window {
         self.go.set_sensitive(v.go == Go::Ready);
         self.exit.set_visible(v.running);
         self.exit.set_sensitive(v.go != Go::Busy);
-        for (r, (look, working)) in self.rows.iter().zip(&v.parts) {
-            r.show(look, *working);
+        for (r, p) in self.rows.iter().zip(&v.parts) {
+            r.show(&p.look, p.working);
+            if r.all.get_visible() != p.shown {
+                r.all.set_visible(p.shown);
+                // The window has room for the usual rows.
+                let (w, h) = self.window.default_size();
+                self.window.set_default_size(w, if p.shown { h + ROW } else { h - ROW });
+            }
         }
         self.recall.set_sensitive(v.windows > 0);
         self.tray.set_visible(v.no_tray);

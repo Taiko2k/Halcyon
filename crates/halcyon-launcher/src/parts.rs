@@ -21,12 +21,24 @@ const FAILED: [f64; 2] = [3.0, 4.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
-    Bridge,
+    /// The extension: Halcyon's bridge to GNOME.
+    Gnome,
+    /// Its bridge to KDE Plasma.
+    Kde,
     Envision,
     SteamVr,
 }
 
-pub const ALL: [Part; 3] = [Part::Bridge, Part::Envision, Part::SteamVr];
+/// As they are shown: the bridge that is needed here, then the other desktop's.
+pub fn all() -> [Part; 4] {
+    let [ours, other] = if kde() { [Part::Kde, Part::Gnome] } else { [Part::Gnome, Part::Kde] };
+    [ours, other, Part::Envision, Part::SteamVr]
+}
+
+/// The bridge to the desktop that runs.
+pub fn bridge() -> Part {
+    all()[0]
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -55,8 +67,8 @@ pub fn kde() -> bool {
 impl Part {
     pub fn name(self) -> &'static str {
         match self {
-            Part::Bridge if kde() => "KDE bridge",
-            Part::Bridge => "GNOME extension",
+            Part::Kde => "KDE bridge",
+            Part::Gnome => "GNOME extension",
             Part::Envision => "Envision",
             Part::SteamVr => "SteamVR",
         }
@@ -65,7 +77,7 @@ impl Part {
     /// The program that writes its settings back when it ends, over ours.
     fn keeper(self) -> Option<&'static str> {
         match self {
-            Part::Bridge => None,
+            Part::Gnome | Part::Kde => None,
             Part::Envision => Some("envision"),
             Part::SteamVr => Some("vrserver"),
         }
@@ -191,7 +203,7 @@ impl Parts {
 
     pub fn look(&self, part: Part) -> Look {
         let state = if self.later.contains_key(&part) { State::Wait } else { self.state(part) };
-        let old = part == Part::Bridge && !kde() && state == State::On && self.old();
+        let old = part == Part::Gnome && state == State::On && self.old();
         Look { state, old, trouble: self.trouble.get(&part).cloned() }
     }
 
@@ -199,7 +211,7 @@ impl Parts {
         let on = |yes: bool| if yes { State::On } else { State::Off };
         let p = &self.places;
         match part {
-            Part::Bridge if kde() => {
+            Part::Kde => {
                 let [app, service] = self.kde_files();
                 match entry(&app, "Exec") {
                     None => State::None,
@@ -207,7 +219,7 @@ impl Parts {
                     Some(_) => on(service.exists()),
                 }
             }
-            Part::Bridge => self.extension(),
+            Part::Gnome => self.extension(),
             Part::Envision => {
                 let Some(exec) = entry(&p.envision_entry(), "Exec") else { return State::None };
                 if !same(Path::new(&exec), &p.root.join("tools/halcyon-host-run.sh")) {
@@ -287,8 +299,8 @@ impl Parts {
             Want::On => self.turn(part, true),
             Want::Off => self.turn(part, false),
             Want::Removed => self.run("python3", &["tools/uninstall.py", "--yes", "--only", match part {
-                Part::Bridge if kde() => "kde",
-                Part::Bridge => "gnome",
+                Part::Kde => "kde",
+                Part::Gnome => "gnome",
                 Part::Envision => "envision",
                 Part::SteamVr => "steamvr",
             }]),
@@ -309,8 +321,8 @@ impl Parts {
 
     fn install(&self, part: Part) -> Result<(), String> {
         match part {
-            Part::Bridge if kde() => self.run("bash", &["tools/install-kde.sh"]),
-            Part::Bridge => {
+            Part::Kde => self.run("bash", &["tools/install-kde.sh"]),
+            Part::Gnome => {
                 self.run("bash", &["tools/install-extension.sh"])?;
                 // For after the next login; a shell that doesn't know it yet can't be asked.
                 self.turn(part, true)
@@ -329,7 +341,7 @@ impl Parts {
     fn turn(&self, part: Part, on: bool) -> Result<(), String> {
         let p = &self.places;
         match part {
-            Part::Bridge if kde() => {
+            Part::Kde => {
                 if on {
                     return self.run("bash", &["tools/install-kde.sh"]);
                 }
@@ -340,7 +352,7 @@ impl Parts {
                 }
                 Ok(())
             }
-            Part::Bridge => {
+            Part::Gnome => {
                 let done = self.shell(if on { "EnableExtension" } else { "DisableExtension" }).and_then(|m| m.body().deserialize::<bool>().ok());
                 if done == Some(true) {
                     return Ok(());
@@ -437,6 +449,22 @@ mod tests {
         let ours = json!({"version": 5});
         assert!(differs(&runs(4.0), &ours) && !differs(&runs(5.0), &ours));
         assert!(!differs(&HashMap::new(), &ours), "a shell that doesn't say is left alone");
+    }
+
+    #[test]
+    fn the_kde_bridge_is_known_on_any_desktop() {
+        let p = parts("kde");
+        assert_eq!(p.state(Part::Kde), State::None);
+        let [app, service] = p.kde_files();
+        fs::write(p.places.programs.join("halcyon-kde-bridge"), "").unwrap();
+        fs::write(&app, format!("[Desktop Entry]\nExec={}\n", p.places.programs.join("halcyon-kde-bridge").display())).unwrap();
+        assert_eq!(p.state(Part::Kde), State::Off);
+        fs::create_dir_all(service.parent().unwrap()).unwrap();
+        fs::write(&service, "").unwrap();
+        assert_eq!(p.state(Part::Kde), State::On);
+        p.turn(Part::Kde, false).unwrap();
+        assert_eq!(p.state(Part::Kde), State::Off);
+        fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
     }
 
     #[test]

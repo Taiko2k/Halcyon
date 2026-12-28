@@ -15,7 +15,7 @@ use gtk::{gio, glib};
 use halcyon_jobs::temp::Temp;
 
 use crate::jobs::{Jobs, Shown, State as Job, World, thread};
-use crate::parts::{ALL, Look, Part, Parts, Places, State, Want};
+use crate::parts::{self, Look, Part, Parts, Places, State, Want};
 use crate::server::{Host, Server};
 use crate::tray::{Item, Owner, Tray, notify};
 use crate::vr::{self, Environment};
@@ -61,14 +61,22 @@ pub enum Go {
     Busy,
 }
 
+/// Of a part.
+pub struct Row {
+    pub look: Look,
+    /// It is being changed.
+    pub working: bool,
+    /// The other desktop's bridge is only of interest if it is there.
+    pub shown: bool,
+}
+
 pub struct View {
     pub running: bool,
     /// And whether it is a warning.
     pub sub: (String, bool),
     pub go: Go,
     pub windows: usize,
-    /// And whether it is being changed.
-    pub parts: Vec<(Look, bool)>,
+    pub parts: Vec<Row>,
     pub jobs: Vec<Shown>,
     pub no_tray: bool,
 }
@@ -125,20 +133,20 @@ fn first(bridge: State) -> Option<String> {
         State::Wait => return Some("Log out to finish".into()),
         State::On => return None,
     };
-    Some(format!("{what} the {} first", Part::Bridge.name()))
+    Some(format!("{what} the {} first", parts::bridge().name()))
 }
 
 fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> View {
     let running = now.pid.is_some() || told.is_some();
-    let bridge = now.parts.get(&Part::Bridge).map_or(State::On, |l| l.state);
+    let bridge = now.parts.get(&parts::bridge()).map_or(State::On, |l| l.state);
     let sub = if let Some(b) = now.busy {
         (b.into(), false)
     } else if let Some(t) = now.trouble.clone().filter(|_| !running) {
         (t, true)
     } else if running {
         match bridge {
-            State::None => (format!("The {} is not installed", Part::Bridge.name()), true),
-            State::Off => (format!("The {} is off", Part::Bridge.name()), true),
+            State::None => (format!("The {} is not installed", parts::bridge().name()), true),
+            State::Off => (format!("The {} is off", parts::bridge().name()), true),
             _ => (told.map(|t| t.runtime.clone()).filter(|r| !r.is_empty()).or(now.runtime.map(Into::into)).unwrap_or_default(), false),
         }
     } else if let Some(f) = first(bridge) {
@@ -156,7 +164,11 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         sub,
         go,
         windows: told.map_or(0, |t| t.windows),
-        parts: ALL.iter().map(|p| (now.parts.get(p).cloned().unwrap_or_default(), now.working == Some(*p))).collect(),
+        parts: parts::all().into_iter().map(|p| {
+            let (look, working) = (now.parts.get(&p).cloned().unwrap_or_default(), now.working == Some(p));
+            let shown = p != parts::all()[1] || working || look.state != State::None || look.trouble.is_some();
+            Row { look, working, shown }
+        }).collect(),
         jobs,
         no_tray: now.tray == Some(false),
     }
@@ -223,7 +235,7 @@ impl App {
     }
 
     fn look(&self, parts: &Parts) {
-        let all = ALL.iter().map(|p| (*p, parts.look(*p))).collect();
+        let all = parts::all().into_iter().map(|p| (p, parts.look(p))).collect();
         let (pid, runtime) = (vr::running(), vr::runtime());
         self.set(|n| (n.parts, n.pid, n.runtime) = (all, pid, runtime));
     }
@@ -514,7 +526,7 @@ mod tests {
     use super::*;
 
     fn now(bridge: State, runtime: Option<&'static str>) -> Now {
-        Now { runtime, parts: [(Part::Bridge, Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
+        Now { runtime, parts: [(parts::bridge(), Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
     }
 
     #[test]
@@ -523,7 +535,7 @@ mod tests {
             let v = view(n, None, vec![]);
             (v.sub.0, v.go)
         };
-        let bridge = Part::Bridge.name();
+        let bridge = parts::bridge().name();
         assert_eq!(say(&now(State::On, Some("Monado"))), ("Monado is ready".into(), Go::Ready));
         assert_eq!(say(&now(State::On, None)), ("Start Monado or SteamVR first".into(), Go::No));
         assert_eq!(say(&now(State::None, Some("Monado"))), (format!("Install the {bridge} first"), Go::No));
@@ -532,6 +544,17 @@ mod tests {
         // It can be ended and started again, whatever is missing.
         let v = view(&Now { pid: Some(1), ..now(State::Off, None) }, None, vec![]);
         assert_eq!((v.running, v.sub.1, v.go), (true, true, Go::Ready));
+    }
+
+    #[test]
+    fn the_other_bridge_is_shown_if_it_is_there() {
+        let shown = |n: &Now| view(n, None, vec![]).parts.iter().map(|r| r.shown).collect::<Vec<_>>();
+        let mut n = now(State::None, None);
+        assert_eq!(shown(&n), [true, false, true, true]);
+        n.parts.insert(parts::all()[1], Look { state: State::Off, ..Look::default() });
+        assert_eq!(shown(&n), [true; 4]);
+        // Whether that one is on has nothing to do with starting here.
+        assert_eq!(view(&Now { runtime: Some("Monado"), ..n }, None, vec![]).go, Go::No);
     }
 
     #[test]
