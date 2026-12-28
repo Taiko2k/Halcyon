@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Undo tools/install-extension.sh, install-kde.sh, install-envision-host-plugin.sh, install-steamvr.py
-and the launcher's entry in the app menu.
+and install-launcher.sh.
 
   tools/uninstall.py             remove the GNOME extension, the KDE bridge, the Envision plugin and the SteamVR entry
   tools/uninstall.py --purge     also delete Halcyon's settings, speech models and logs (asks first)

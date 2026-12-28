@@ -24,7 +24,7 @@ Speech models are offered for download in the headset the first time you use dic
 
 ## The launcher
 
-`tools/start-launcher.sh` shows the launcher's window and adds it to the app menu. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
+`tools/start-launcher.sh` shows the launcher's window. To start it from your app menu instead, install **Desktop menu entry** there. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
 
 GNOME shows tray icons only with an extension such as AppIndicator. Without a tray, the launcher shows its window instead.
 
@@ -38,11 +38,24 @@ Moving and copying files and converting videos happens in the launcher, so this 
 | KDE bridge | `tools/install-kde.sh` |
 | Envision | `tools/install-envision-host-plugin.sh`, then enable "Halcyon" in Envision's plugin list |
 | SteamVR | Quit SteamVR, then `tools/install-steamvr.py`. To start Halcyon with SteamVR, turn it on in SteamVR's settings under **Startup / Shutdown > Choose Startup Overlay Apps** |
+| Launcher in the app menu | `tools/install-launcher.sh` |
 | Start Halcyon | `tools/halcyon-host-run.sh`, with Monado or SteamVR running |
 
 ## Uninstalling
 
-`tools/uninstall.py` removes:
+The launcher's bin buttons remove one part each. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
+
+```sh
+tools/uninstall.py
+```
+
+On GNOME, log out and back in to finish. Options:
+
+- `--dry-run` only shows what would be removed.
+- `--purge` also deletes Halcyon's settings, speech models and logs, after asking.
+- `--only gnome|kde|launcher|envision|steamvr` removes just that part.
+
+It removes:
 
 - **GNOME:** the extension.
 - **KDE Plasma:** the bridge's two files (its permission to use KWin, and how D-Bus starts it).
@@ -51,4 +64,6 @@ Moving and copying files and converting videos happens in the launcher, so this 
 - **SteamVR:** the files Halcyon wrote for it, its entry in SteamVR's app list and its autostart setting. If you changed Halcyon's bindings in SteamVR, SteamVR keeps those itself.
 - **Monado:** nothing to remove. If the playspace is still shifted, restart Monado.
 
-`--only gnome|kde|launcher|envision|steamvr` removes just one of them. Screenshots in `Pictures/Halcyon` are kept.
+Screenshots in `Pictures/Halcyon` and videos in `Videos/Halcyon` are kept. At the end it lists what is left in Halcyon's own folders.
+
+Afterwards you can delete this folder, but run the script first: the extension is a link into it. Don't use **Remove** in GNOME's Extensions app, because it deletes the extension's source files from this folder.

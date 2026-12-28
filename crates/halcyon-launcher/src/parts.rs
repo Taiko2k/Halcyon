@@ -27,12 +27,14 @@ pub enum Part {
     Kde,
     Envision,
     SteamVr,
+    /// The launcher in the desktop's app menu. It is there or not; it can't be off.
+    Menu,
 }
 
 /// As they are shown: the bridge that is needed here, then the other desktop's.
-pub fn all() -> [Part; 4] {
+pub fn all() -> [Part; 5] {
     let [ours, other] = if kde() { [Part::Kde, Part::Gnome] } else { [Part::Gnome, Part::Kde] };
-    [ours, other, Part::Envision, Part::SteamVr]
+    [ours, other, Part::Envision, Part::SteamVr, Part::Menu]
 }
 
 /// The bridge to the desktop that runs.
@@ -71,13 +73,14 @@ impl Part {
             Part::Gnome => "GNOME extension",
             Part::Envision => "Envision",
             Part::SteamVr => "SteamVR",
+            Part::Menu => "Desktop menu entry",
         }
     }
 
     /// The program that writes its settings back when it ends, over ours.
     fn keeper(self) -> Option<&'static str> {
         match self {
-            Part::Gnome | Part::Kde => None,
+            Part::Gnome | Part::Kde | Part::Menu => None,
             Part::Envision => Some("envision"),
             Part::SteamVr => Some("vrserver"),
         }
@@ -125,6 +128,10 @@ impl Places {
 
     fn envision_entry(&self) -> PathBuf {
         self.data.join("applications/halcyon.desktop")
+    }
+
+    fn menu_entry(&self) -> PathBuf {
+        self.data.join("applications/org.halcyon.Launcher.desktop")
     }
 
     fn manifest(&self) -> PathBuf {
@@ -220,6 +227,11 @@ impl Parts {
                 }
             }
             Part::Gnome => self.extension(),
+            Part::Menu => match entry(&p.menu_entry(), "Exec") {
+                None => State::None,
+                Some(exec) if !same(Path::new(&exec), &p.programs.join("halcyon-launcher")) => State::Broken,
+                Some(_) => State::On,
+            },
             Part::Envision => {
                 let Some(exec) = entry(&p.envision_entry(), "Exec") else { return State::None };
                 if !same(Path::new(&exec), &p.root.join("tools/halcyon-host-run.sh")) {
@@ -303,6 +315,7 @@ impl Parts {
                 Part::Gnome => "gnome",
                 Part::Envision => "envision",
                 Part::SteamVr => "steamvr",
+                Part::Menu => "launcher",
             }]),
         };
         if let Err(why) = done {
@@ -322,6 +335,7 @@ impl Parts {
     fn install(&self, part: Part) -> Result<(), String> {
         match part {
             Part::Kde => self.run("bash", &["tools/install-kde.sh"]),
+            Part::Menu => self.run("bash", &["tools/install-launcher.sh"]),
             Part::Gnome => {
                 self.run("bash", &["tools/install-extension.sh"])?;
                 // For after the next login; a shell that doesn't know it yet can't be asked.
@@ -341,6 +355,8 @@ impl Parts {
     fn turn(&self, part: Part, on: bool) -> Result<(), String> {
         let p = &self.places;
         match part {
+            // There is no switch for it.
+            Part::Menu => Ok(()),
             Part::Kde => {
                 if on {
                     return self.run("bash", &["tools/install-kde.sh"]);
@@ -464,6 +480,24 @@ mod tests {
         assert_eq!(p.state(Part::Kde), State::On);
         p.turn(Part::Kde, false).unwrap();
         assert_eq!(p.state(Part::Kde), State::Off);
+        fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_menu_entry_comes_and_goes() {
+        let mut p = parts("menu");
+        let bin = p.places.programs.join("halcyon-launcher");
+        assert_eq!(p.look(Part::Menu).state, State::None);
+        fs::write(p.places.menu_entry(), "[Desktop Entry]\nExec=\"/moved/halcyon-launcher\"\n").unwrap();
+        assert_eq!(p.look(Part::Menu).state, State::Broken);
+        fs::write(&bin, "").unwrap();
+        fs::write(p.places.menu_entry(), format!("[Desktop Entry]\nExec=\"{}\"\n", bin.display())).unwrap();
+        assert_eq!(p.look(Part::Menu).state, State::On);
+        // Not built, it says why.
+        fs::remove_file(p.places.menu_entry()).unwrap();
+        fs::remove_file(&bin).unwrap();
+        p.set(Part::Menu, Want::Installed);
+        assert!(p.look(Part::Menu).trouble.is_some_and(|t| t.contains("not built")));
         fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
     }
 

@@ -89,7 +89,7 @@ impl Row {
             (State::None, _) => ("Not installed", false),
             (State::Broken, _) => ("Halcyon was moved", true),
             (State::Wait, _) => (match self.part {
-                Part::Gnome | Part::Kde => "Log out to finish",
+                Part::Gnome | Part::Kde | Part::Menu => "Log out to finish",
                 Part::Envision => "Quit Envision to finish",
                 Part::SteamVr => "Quit SteamVR to finish",
             }, true),
@@ -99,6 +99,7 @@ impl Row {
                 Part::Gnome | Part::Kde => "On",
                 Part::Envision => "Starts with Envision",
                 Part::SteamVr => "Starts with SteamVR",
+                Part::Menu => "Installed",
             }, false),
         };
         self.sub.set_text(text);
@@ -109,7 +110,7 @@ impl Row {
         self.install.set_label(if look.state == State::Broken { "Repair" } else { "Install" });
         set_class(&self.install, "main", self.part == parts::bridge());
         self.bin.set_visible(there);
-        self.switch.set_visible(there);
+        self.switch.set_visible(there && self.part != Part::Menu);
         for w in [self.install.upcast_ref::<gtk::Widget>(), self.bin.upcast_ref(), self.switch.upcast_ref()] {
             w.set_sensitive(!working);
         }
@@ -179,7 +180,7 @@ impl Window {
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
         }
-        let window = gtk::Window::builder().title("Halcyon").default_width(480).default_height(590).build();
+        let window = gtk::Window::builder().title("Halcyon").default_width(480).default_height(590 + ROW).build();
         window.add_css_class("launcher");
 
         // ---- the top: mark, jobs, close
@@ -228,6 +229,7 @@ impl Window {
             Row::new(part, move || {
                 let what = match part {
                     Part::Gnome | Part::Kde => format!("Uninstall the {}?", part.name()),
+                    Part::Menu => "Uninstall the desktop menu entry?".into(),
                     _ => format!("Uninstall from {}?", part.name()),
                 };
                 ask(&w, &what, "Uninstall", move || app::act(Act::Set(part, Want::Removed)));

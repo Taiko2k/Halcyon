@@ -550,9 +550,9 @@ mod tests {
     fn the_other_bridge_is_shown_if_it_is_there() {
         let shown = |n: &Now| view(n, None, vec![]).parts.iter().map(|r| r.shown).collect::<Vec<_>>();
         let mut n = now(State::None, None);
-        assert_eq!(shown(&n), [true, false, true, true]);
+        assert_eq!(shown(&n), [true, false, true, true, true]);
         n.parts.insert(parts::all()[1], Look { state: State::Off, ..Look::default() });
-        assert_eq!(shown(&n), [true; 4]);
+        assert_eq!(shown(&n), [true; 5]);
         // Whether that one is on has nothing to do with starting here.
         assert_eq!(view(&Now { runtime: Some("Monado"), ..n }, None, vec![]).go, Go::No);
     }
