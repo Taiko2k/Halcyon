@@ -4,6 +4,7 @@ mod agent;
 mod app;
 mod bridge;
 mod capture;
+mod clock;
 mod config;
 mod context;
 mod dev;

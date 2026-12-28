@@ -77,6 +77,8 @@ status-date =
         [11] Nov
        *[12] Dec
     }
+status-am = { $time } AM
+status-pm = { $time } PM
 status-thu = Thu
 status-fri = Fri
 status-sat = Sat

@@ -1021,6 +1021,7 @@ impl Module for Dashboard {
                         self.windows_dirty = true;
                     }
                 }
+                Event::BusSignal { name, body } if name == "ClockFormat" => self.status.set_format(body),
                 Event::BusSignal { name, body } if name == "Keymap" => self.kb.set_keymap(body),
                 Event::BusSignal { name, body } if name == games::SIGNAL => {
                     if let Err(e) = self.games.set_games(body) {

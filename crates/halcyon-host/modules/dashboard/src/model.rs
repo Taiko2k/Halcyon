@@ -2,6 +2,7 @@
 //! and the window placement computed from the extension's layout (halcyon-layout). No UI here,
 //! so it is tested natively.
 
+use halcyon_l10n::{FluentArgs, Language};
 use serde::{Deserialize, Serialize};
 use halcyon_layout::{Anchor, ExtLayout, Instance, LayoutSettings, PinState, Placement as LayoutPlacement, place};
 use halcyon_proto::windows::{WindowInstance, WindowLayout, WindowPanel};
@@ -142,9 +143,15 @@ pub fn halcyon_tooltip(items: &[Item]) -> &'static str {
 }
 
 /// Local "HH:MM" (24-hour; the 12-hour setting comes with the settings page).
-pub fn clock_text(unix_s: i64, utc_offset_s: i32) -> String {
+pub fn clock_text(language: Language, twelve: bool, unix_s: i64, utc_offset_s: i32) -> String {
     let t = (unix_s + utc_offset_s as i64).rem_euclid(86_400);
-    format!("{:02}:{:02}", t / 3600, (t / 60) % 60)
+    let (hour, minute) = (t / 3600, (t / 60) % 60);
+    if !twelve {
+        return format!("{hour:02}:{minute:02}");
+    }
+    let mut args = FluentArgs::new();
+    args.set("time", format!("{}:{minute:02}", (hour + 11) % 12 + 1));
+    language.message(if hour < 12 { "status-am" } else { "status-pm" }, Some(&args)).into_owned()
 }
 
 // ---------------------------------------------------------------- window placement
@@ -302,9 +309,13 @@ mod tests {
 
     #[test]
     fn clock() {
-        assert_eq!(clock_text(0, 0), "00:00");
-        assert_eq!(clock_text(13 * 3600 + 7 * 60 + 59, 3600), "14:07");
-        assert_eq!(clock_text(-60, 0), "23:59");
+        let at = |s, offset| [false, true].map(|twelve| clock_text(Language::En, twelve, s, offset));
+        assert_eq!(at(0, 0), ["00:00", "12:00 AM"]);
+        assert_eq!(at(9 * 3600 + 5 * 60, 0), ["09:05", "9:05 AM"]);
+        assert_eq!(at(12 * 3600, 0), ["12:00", "12:00 PM"]);
+        assert_eq!(at(13 * 3600 + 7 * 60 + 59, 3600), ["14:07", "2:07 PM"]);
+        assert_eq!(at(-60, 0), ["23:59", "11:59 PM"]);
+        assert_eq!(clock_text(Language::Ja, true, 13 * 3600, 0), "午後1:00");
     }
 
     #[test]

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -154,13 +154,31 @@ fn quoted(text: &str) -> Vec<String> {
     text.split('\'').skip(1).step_by(2).map(str::to_string).collect()
 }
 
-/// Asking GNOME starts a program each time, so the watcher sleeps while nobody sees the keyboard.
+/// A thread that looks at a setting of the desktop every so often, but not while nobody sees what
+/// it is for.
 pub struct Watch {
     awake: Arc<AtomicBool>,
     thread: Option<std::thread::Thread>,
 }
 
 impl Watch {
+    /// `look` sends what is new, and returns false to end.
+    pub fn start(name: &'static str, every: Duration, mut look: impl FnMut(&Sender<String>) -> bool + Send + 'static) -> (Receiver<String>, Watch) {
+        let (tx, rx) = mpsc::channel();
+        let awake = Arc::new(AtomicBool::new(true));
+        let on = awake.clone();
+        let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+            while look(&tx) {
+                std::thread::sleep(every);
+                while !on.load(Ordering::SeqCst) {
+                    std::thread::park();
+                }
+            }
+        });
+        let thread = spawned.map_err(|e| log::error!("[{name}] watcher thread: {e}")).ok().map(|t| t.thread().clone());
+        (rx, Watch { awake, thread })
+    }
+
     pub fn awake(&self, on: bool) {
         self.awake.store(on, Ordering::SeqCst);
         if let Some(t) = self.thread.as_ref().filter(|_| on) {
@@ -172,34 +190,25 @@ impl Watch {
 /// Watches the desktop's input source on a thread; yields the `Keymap` JSON at start and
 /// whenever the layout changes, while it is awake.
 pub fn watch() -> (Receiver<String>, Watch) {
-    let (tx, rx) = mpsc::channel();
-    let awake = Arc::new(AtomicBool::new(true));
-    let on = awake.clone();
-    let spawned = std::thread::Builder::new().name("keymap".into()).spawn(move || {
-        let mut last: Option<(String, String, String)> = None;
-        loop {
-            let now = current_source();
-            if now.is_some() && now != last {
-                let (layout, variant, options) = now.clone().unwrap();
-                match build(&layout, &variant, &options).or_else(|| build("us", "", "")) {
-                    Some(k) => {
-                        log::info!("[keymap] {} ({}), {} keys", k.source, k.name, k.keys.len());
-                        if tx.send(serde_json::to_string(&k).unwrap_or_default()).is_err() {
-                            return;
-                        }
-                    }
-                    None => log::warn!("[keymap] could not compile {layout}+{variant}: the VR keyboard keeps its legends"),
-                }
-                last = now;
+    let mut last: Option<(String, String, String)> = None;
+    Watch::start("keymap", Duration::from_secs(2), move |tx| {
+        let now = current_source();
+        if now.is_none() || now == last {
+            return true;
+        }
+        let (layout, variant, options) = now.clone().unwrap();
+        last = now;
+        match build(&layout, &variant, &options).or_else(|| build("us", "", "")) {
+            Some(k) => {
+                log::info!("[keymap] {} ({}), {} keys", k.source, k.name, k.keys.len());
+                tx.send(serde_json::to_string(&k).unwrap_or_default()).is_ok()
             }
-            std::thread::sleep(Duration::from_secs(2));
-            while !on.load(Ordering::SeqCst) {
-                std::thread::park();
+            None => {
+                log::warn!("[keymap] could not compile {layout}+{variant}: the VR keyboard keeps its legends");
+                true
             }
         }
-    });
-    let thread = spawned.map_err(|e| log::error!("[keymap] watcher thread: {e}")).ok().map(|t| t.thread().clone());
-    (rx, Watch { awake, thread })
+    })
 }
 
 #[cfg(test)]

@@ -261,6 +261,7 @@ found, with GNOME Files. In the headset:
 - [ ] Let go of several objects in one place and take the hands away: after a second they part slowly, up, down and to the sides, and stop. Is the speed right, and the space between them? One under the laser, or with its menu open, stays where it is.
 - [ ] Bring a file to a gizmo that lies among others: nothing slips away from the file, and once joined the two move together and stay connected.
 - [ ] Scrolling, text selection and moving windows work as before.
+- [ ] The clock has AM and PM when the desktop's has, and changes with it: in GNOME under Date & Time, in KDE in the panel's clock or the region settings.
 - [ ] With **Disable grip drag** on, a grip on the main window or a floating one does nothing, and their bars still move them. Windows in the side slots and on the wrist have no bar and still move with the grip.
 
 ### Links

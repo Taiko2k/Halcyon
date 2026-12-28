@@ -62,6 +62,8 @@ apps-loading = 読み込み中…
 apps-empty = 一致するアプリがありません
 
 status-date = { $month }月{ $day }日（{ $weekday }）
+status-am = 午前{ $time }
+status-pm = 午後{ $time }
 status-thu = 木
 status-fri = 金
 status-sat = 土

@@ -114,6 +114,8 @@ pub struct Status {
     date: Option<Id>,
     batteries: Vec<Battery>,
     time: (i64, i32),
+    /// With AM and PM.
+    twelve: bool,
     language: Language,
     rebuild: bool,
     sent: Option<(Pose, [f32; 2])>,
@@ -132,6 +134,7 @@ impl Status {
             date: None,
             batteries: Vec::new(),
             time: (0, 0),
+            twelve: false,
             language: Language::En,
             rebuild: true,
             sent: None,
@@ -157,10 +160,16 @@ impl Status {
         self.set_time(self.time.0, self.time.1);
     }
 
+    /// The desktop's clock format, "12h" or "24h".
+    pub fn set_format(&mut self, format: &str) {
+        self.twelve = format == "12h";
+        self.set_time(self.time.0, self.time.1);
+    }
+
     pub fn set_time(&mut self, unix_s: i64, utc_offset_s: i32) {
         self.time = (unix_s, utc_offset_s);
         if let Some(c) = self.clock {
-            self.ui.set_text(c, &crate::model::clock_text(unix_s, utc_offset_s));
+            self.ui.set_text(c, &crate::model::clock_text(self.language, self.twelve, unix_s, utc_offset_s));
         }
         if let Some(d) = self.date {
             self.ui.set_text(d, &date_text(self.language, unix_s, utc_offset_s));
@@ -238,7 +247,7 @@ impl Status {
             time = time.shadow(h).radius(ui.dim("radius.lg"));
         }
         let time = ui.add(row, time);
-        self.clock = Some(ui.label(time, &crate::model::clock_text(self.time.0, self.time.1), "status_clock"));
+        self.clock = Some(ui.label(time, &crate::model::clock_text(self.language, self.twelve, self.time.0, self.time.1), "status_clock"));
         // Boxes line up by their bottom edge, so the big clock's letters sit higher than the small texts'.
         // Padding (not margin, which a bottom-aligned box ignores) raises the others by the difference.
         let date = ui.add(time, Div::new().pad_ltrb(0.0, 0.0, 0.0, BASELINE_LIFT));

@@ -524,7 +524,9 @@ fn run_inner(
     let mut last_voice_json = String::new();
     // The desktop keymap for the VR keyboard, re-sent when the layout changes.
     let (keymap_rx, keymap_watch) = crate::keymap::watch();
-    let mut keymap_awake = true;
+    let (clock_rx, clock_watch) = crate::clock::watch();
+    let mut watches_awake = true;
+    let mut last_clock_format = String::new();
     let mut last_keymap_json = String::new();
     let mut last_agent_rev = (u64::MAX, 0);
     let mut last_orb_sent: Vec<(Backend, Vec3)> = Vec::new();
@@ -2846,8 +2848,13 @@ fn run_inner(
             }
             a.touches.extend(made);
         }
-        if visible != std::mem::replace(&mut keymap_awake, visible) {
+        if visible != std::mem::replace(&mut watches_awake, visible) {
             keymap_watch.awake(visible);
+            clock_watch.awake(visible);
+        }
+        if let Some(f) = clock_rx.try_iter().last() {
+            last_clock_format = f.clone();
+            modules.broadcast(Topic::Bridge, Event::BusSignal { name: crate::clock::SIGNAL.into(), body: f });
         }
         if let Some(j) = keymap_rx.try_iter().last() {
             name_keys.set_keymap(&j);
@@ -2992,7 +2999,7 @@ fn run_inner(
                         if let Some(g) = &games {
                             modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: "Games".into(), body: g.last_json().to_string() });
                         }
-                        for (name, body) in [("Voice", &last_voice_json), ("Agent", &last_agent_json), ("OrbPose", &last_orb_json), ("OrbHeld", &last_held_json), ("Keymap", &last_keymap_json), ("Gizmos", &last_drawer)] {
+                        for (name, body) in [("Voice", &last_voice_json), ("Agent", &last_agent_json), ("OrbPose", &last_orb_json), ("OrbHeld", &last_held_json), ("Keymap", &last_keymap_json), (crate::clock::SIGNAL, &last_clock_format), ("Gizmos", &last_drawer)] {
                             if !body.is_empty() {
                                 modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: name.into(), body: body.clone() });
                             }
