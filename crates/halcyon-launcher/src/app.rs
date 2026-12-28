@@ -26,6 +26,9 @@ const LOOKS: Duration = Duration::from_secs(2);
 /// It has started when it is there by then.
 const STARTS: Duration = Duration::from_secs(10);
 
+/// The window waits no longer than this for the first look.
+const FIRST: Duration = Duration::from_millis(700);
+
 const SHOW: i32 = 1;
 const GO: i32 = 2;
 const EXIT: i32 = 3;
@@ -91,6 +94,7 @@ pub struct App {
     bus: Option<zbus::blocking::Connection>,
     root: PathBuf,
     data: PathBuf,
+    begun: Instant,
     host: Host,
     jobs: OnceLock<Jobs>,
     tray: OnceLock<Tray>,
@@ -362,6 +366,11 @@ pub fn closing() -> bool {
 /// Shows the window. `token`: with which it may come to the front.
 fn show(token: Option<String>) {
     let Some(app) = APP.get() else { return };
+    // At the start, it waits a moment for how things stand, rather than show it wrong first.
+    if app.begun.elapsed() < FIRST && app.now.lock().unwrap().parts.is_empty() {
+        glib::timeout_add_local_once(Duration::from_millis(10), || show(token));
+        return;
+    }
     app.away.store(false, Ordering::SeqCst);
     WINDOW.with_borrow_mut(|w| {
         if w.is_none() {
@@ -439,11 +448,12 @@ impl Owner for App {
 pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option<String>) -> Result<(), String> {
     let bus = zbus::blocking::Connection::session().inspect_err(|e| log::warn!("no session bus: {e}")).ok();
     let (asks, asked) = mpsc::channel();
-    let icons = places.root.join("data/icons").display().to_string();
+    let icons = places.root.join("data/icons/tray").display().to_string();
     let app = Arc::new(App {
         bus: bus.clone(),
         root: places.root.clone(),
         data: places.own_data(),
+        begun: Instant::now(),
         host: Host::default(),
         jobs: OnceLock::new(),
         tray: OnceLock::new(),

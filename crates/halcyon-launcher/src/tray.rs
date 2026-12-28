@@ -12,6 +12,8 @@ use zbus::zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value};
 use crate::jobs::thread;
 
 const ITEM: &str = "/StatusNotifierItem";
+/// Directly in the folder we name: GNOME's tray doesn't look into those below it.
+const ICON: &str = "halcyon-vr-symbolic";
 const MENU: &str = "/MenuBar";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 /// A shell that starts its extensions anew has no tray for a moment.
@@ -204,7 +206,8 @@ impl Notifier {
     }
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        "halcyon-vr"
+        // The panel gives it its own colour, for the name's sake.
+        ICON
     }
     #[zbus(property)]
     fn icon_theme_path(&self) -> &str {
@@ -305,6 +308,14 @@ pub fn notify(bus: &Connection, title: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_is_where_we_say() {
+        let icon = format!("{}/../../data/icons/tray/{ICON}.svg", env!("CARGO_MANIFEST_DIR"));
+        let svg = std::fs::read_to_string(icon).unwrap();
+        // A tray only colours what is filled.
+        assert!(svg.contains("currentColor") && !svg.contains("stroke"));
+    }
 
     #[test]
     fn a_menu_is_told_as_deep_as_asked() {
