@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -153,10 +154,27 @@ fn quoted(text: &str) -> Vec<String> {
     text.split('\'').skip(1).step_by(2).map(str::to_string).collect()
 }
 
+/// Asking GNOME starts a program each time, so the watcher sleeps while nobody sees the keyboard.
+pub struct Watch {
+    awake: Arc<AtomicBool>,
+    thread: Option<std::thread::Thread>,
+}
+
+impl Watch {
+    pub fn awake(&self, on: bool) {
+        self.awake.store(on, Ordering::SeqCst);
+        if let Some(t) = self.thread.as_ref().filter(|_| on) {
+            t.unpark();
+        }
+    }
+}
+
 /// Watches the desktop's input source on a thread; yields the `Keymap` JSON at start and
-/// whenever the layout changes.
-pub fn watch() -> Receiver<String> {
+/// whenever the layout changes, while it is awake.
+pub fn watch() -> (Receiver<String>, Watch) {
     let (tx, rx) = mpsc::channel();
+    let awake = Arc::new(AtomicBool::new(true));
+    let on = awake.clone();
     let spawned = std::thread::Builder::new().name("keymap".into()).spawn(move || {
         let mut last: Option<(String, String, String)> = None;
         loop {
@@ -175,12 +193,13 @@ pub fn watch() -> Receiver<String> {
                 last = now;
             }
             std::thread::sleep(Duration::from_secs(2));
+            while !on.load(Ordering::SeqCst) {
+                std::thread::park();
+            }
         }
     });
-    if let Err(e) = spawned {
-        log::error!("[keymap] watcher thread: {e}");
-    }
-    rx
+    let thread = spawned.map_err(|e| log::error!("[keymap] watcher thread: {e}")).ok().map(|t| t.thread().clone());
+    (rx, Watch { awake, thread })
 }
 
 #[cfg(test)]

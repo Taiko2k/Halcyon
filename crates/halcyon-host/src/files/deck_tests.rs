@@ -137,7 +137,7 @@ impl Camera {
             });
             self.lasers.finish_objects(cmd, &objects);
             let layer = CompositeLayer::Projection { image: rig.laser_color.image(), view: rig.laser_color.view(), opaque: false };
-            rig.compositor.record(cmd, [vp; 2], &[layer]).unwrap();
+            rig.compositor.record(&self.gpu, cmd, [vp; 2], &[layer]).unwrap();
             d.end_command_buffer(cmd).unwrap();
             let cmds = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
             d.queue_submit2(self.gpu.queue, &[vk::SubmitInfo2::default().command_buffer_infos(&cmds)], vk::Fence::null()).unwrap();

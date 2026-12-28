@@ -227,9 +227,11 @@ impl Games {
 impl Drop for Games {
     fn drop(&mut self) {
         // Not joined: a libmonado call blocked on a hung Monado must not hold up Halcyon's exit.
-        // The thread sees the flag within 100 ms and destroys its connection.
+        // The thread wakes, sees the flag and destroys its connection.
         self.stop.store(true, Ordering::SeqCst);
-        self.thread.take();
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+        }
     }
 }
 
@@ -327,10 +329,8 @@ fn poll_loop(shared: &Mutex<Snapshot>, stop: &AtomicBool, mut source: Box<dyn Se
             }
             last = list;
         }
-        let until = Instant::now() + POLL;
-        while Instant::now() < until && !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        // Woken when it is to stop.
+        std::thread::park_timeout(POLL);
     }
 }
 

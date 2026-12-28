@@ -11,6 +11,8 @@ const KEEP: u64 = 96 << 20;
 pub(super) const MOST: usize = 256;
 /// One is taken a little sharper than the mip levels would have it.
 const SHARPER: f32 = 0.4;
+/// After this many display lists without a new picture, the memory they arrive in is given back.
+const STAGING_LISTS: u64 = 300;
 
 /// A decoded picture. RGBA8; the colours are premultiplied in linear light and encoded as sRGB, as
 /// the renderer's images hold them.
@@ -158,6 +160,16 @@ impl Renderer {
             }
         };
         let held = Held { img, set, size: p.size, bytes: p.rgba.len() as u64 * 4 / 3, used: self.lists };
+        if self.picture_staging.ptr.is_null() {
+            match self.host_buffer(PICTURE_STAGING as u64, vk::BufferUsageFlags::TRANSFER_SRC) {
+                Ok(b) => self.picture_staging = b,
+                Err(e) => {
+                    unsafe { self.free_image(&held.img) };
+                    return Err(e);
+                }
+            }
+        }
+        self.last_picture = self.lists;
         if self.picture_bytes + p.rgba.len() > PICTURE_STAGING {
             self.flush_pictures()?;
         }
@@ -177,6 +189,15 @@ impl Renderer {
     pub(super) fn pictures_sent(&mut self) {
         self.picture_uploads.clear();
         self.picture_bytes = 0;
+        if !self.picture_staging.ptr.is_null() && self.lists.saturating_sub(self.last_picture) > STAGING_LISTS {
+            let b = std::mem::replace(&mut self.picture_staging, Buf::none());
+            let d = &self.ctx.device;
+            unsafe {
+                d.unmap_memory(b.memory);
+                d.destroy_buffer(b.buffer, None);
+                d.free_memory(b.memory, None);
+            }
+        }
     }
 
     /// Copies the new ones, and makes each level from the one before.

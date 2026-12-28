@@ -10,6 +10,6 @@ pub mod ui;
 #[cfg(feature = "render")]
 pub mod render;
 
-pub use text::Fonts;
+pub use text::{FontBlob, Fonts};
 pub use theme::{TextStyle, Theme};
 pub use ui::{AlignItemsReexport, Div, Event, Id, PanelSize, Ui, gap_size, shorten};

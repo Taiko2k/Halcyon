@@ -2,7 +2,7 @@
 //! instantiate, and the typed calls of the module ABI (`halcyon_proto::abi`). Nothing here knows
 //! about threads; `worker.rs` owns a [`Loaded`] and drives it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use halcyon_proto::{ABI_VERSION, Init, ModuleInfo, Output, StateEnvelope, Update, abi};
@@ -17,7 +17,38 @@ pub const EPOCH_TICK: Duration = Duration::from_millis(1);
 /// Linear memory limit per module instance.
 pub const MEMORY_LIMIT: usize = 256 << 20;
 
-/// Engine with epoch interruption and a background ticker thread (1 ms).
+/// How many module calls run now. The tickers sleep while there are none.
+static RUNNING: Mutex<u32> = Mutex::new(0);
+static STARTED: Condvar = Condvar::new();
+
+/// Held for as long as a module's code may run, so that its deadline is counted.
+struct Running;
+
+impl Running {
+    fn start() -> Self {
+        let mut n = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        *n += 1;
+        if *n == 1 {
+            STARTED.notify_all();
+        }
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+    }
+}
+
+/// Waits for a module call, or a second, after which the ticker looks whether its engine is gone.
+fn a_call_runs() -> bool {
+    let n = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let wait = STARTED.wait_timeout_while(n, Duration::from_secs(1), |n| *n == 0);
+    *wait.unwrap_or_else(PoisonError::into_inner).0 > 0
+}
+
+/// Engine with epoch interruption and a background thread that ticks (1 ms) while a module runs.
 pub fn make_engine() -> Result<Engine> {
     let mut cfg = Config::new();
     cfg.epoch_interruption(true);
@@ -29,10 +60,15 @@ pub fn make_engine() -> Result<Engine> {
     let engine = Engine::new(&cfg)?;
     let weak = engine.weak();
     std::thread::Builder::new().name("wasm-epoch".into()).spawn(move || {
-        while let Some(e) = weak.upgrade() {
-            e.increment_epoch();
-            drop(e);
-            std::thread::sleep(EPOCH_TICK);
+        loop {
+            let running = a_call_runs();
+            if running {
+                std::thread::sleep(EPOCH_TICK);
+            }
+            let Some(e) = weak.upgrade() else { return };
+            if running {
+                e.increment_epoch();
+            }
         }
     })?;
     Ok(engine)
@@ -95,6 +131,7 @@ pub fn is_epoch_interrupt(e: &wasmtime::Error) -> bool {
 /// Instantiate, check the interface version, call `init`. Does not touch saved state.
 pub fn instantiate(engine: &Engine, c: &Compiled, init: &Init, deadline_ms: u64) -> Result<(Loaded, Duration)> {
     let t = Instant::now();
+    let _running = Running::start();
     let mut linker: Linker<Ctx> = Linker::new(engine);
     linker.func_wrap(abi::IMPORT_MODULE, abi::IMPORT_LOG, |mut caller: Caller<'_, Ctx>, level: u32, ptr: u32, len: u32| {
         let Some(mem) = caller.get_export(abi::EXPORT_MEMORY).and_then(|e| e.into_memory()) else { return };
@@ -179,6 +216,7 @@ impl Loaded {
     /// One update; `None` = the module reported no change.
     pub fn update(&mut self, input: &Update) -> Result<(Option<Output>, CallTimes)> {
         let t0 = Instant::now();
+        let _running = Running::start();
         let bytes = halcyon_proto::encode(input)?;
         self.put(&bytes)?;
         let t1 = Instant::now();
@@ -191,6 +229,7 @@ impl Loaded {
     }
 
     pub fn save_state(&mut self) -> Result<Vec<u8>> {
+        let _running = Running::start();
         self.arm();
         let packed = self.f_save.call(&mut self.store, ())?;
         let bytes = self.take(packed)?;
@@ -200,6 +239,7 @@ impl Loaded {
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<()> {
+        let _running = Running::start();
         self.put(bytes)?;
         self.arm();
         match self.f_restore.call(&mut self.store, bytes.len() as u32)? {

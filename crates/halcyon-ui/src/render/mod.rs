@@ -13,6 +13,7 @@ mod loader;
 mod pictures;
 
 use crate::display::*;
+use crate::text::FontBlob;
 use ash::vk;
 use atlas::Atlas;
 use std::collections::HashMap;
@@ -160,6 +161,12 @@ struct Buf {
     ptr: *mut u8,
 }
 
+impl Buf {
+    fn none() -> Self {
+        Buf { buffer: vk::Buffer::null(), memory: vk::DeviceMemory::null(), ptr: std::ptr::null_mut() }
+    }
+}
+
 struct Img {
     image: vk::Image,
     memory: vk::DeviceMemory,
@@ -268,14 +275,17 @@ pub struct Renderer {
     picture_sampler: vk::Sampler,
     /// Bound where there is no picture.
     no_picture: vk::DescriptorSet,
+    /// Only there while pictures come in.
     picture_staging: Buf,
+    /// The display list with the last new one.
+    last_picture: u64,
     picture_bytes: usize,
     picture_uploads: Vec<pictures::Fresh>,
     /// The instances that need a picture, in order.
     shows: Vec<(usize, vk::DescriptorSet)>,
     /// Uploaded radiance maps; slot 0 is the neutral map. Freed slots are `None` and reused.
     envs: Vec<EnvSlot>,
-    fonts: Vec<Arc<Vec<u8>>>,
+    fonts: Vec<FontBlob>,
     font_hash: u64,
     scale_ctx: swash::scale::ScaleContext,
     source: Box<dyn ImageSource>,
@@ -298,7 +308,7 @@ impl Renderer {
     /// access. Destroy the renderer before the device.
     pub unsafe fn new(
         ctx: GpuCtx,
-        fonts: Vec<Arc<Vec<u8>>>,
+        fonts: Vec<FontBlob>,
         source: Box<dyn ImageSource>,
     ) -> Res<Renderer> {
         unsafe {
@@ -487,12 +497,13 @@ impl Renderer {
                 picture_pool,
                 picture_sampler,
                 no_picture: vk::DescriptorSet::null(),
-                picture_staging: Buf { buffer: vk::Buffer::null(), memory: vk::DeviceMemory::null(), ptr: std::ptr::null_mut() },
+                picture_staging: Buf::none(),
+                last_picture: 0,
                 picture_bytes: 0,
                 picture_uploads: vec![],
                 shows: vec![],
                 envs: vec![],
-                font_hash: font_table_hash(fonts.iter().map(|b| b.as_slice())),
+                font_hash: font_table_hash(fonts.iter().map(|b| (**b).as_ref())),
                 fonts,
                 scale_ctx: swash::scale::ScaleContext::new(),
                 source,
@@ -509,7 +520,6 @@ impl Renderer {
                 vk::BufferUsageFlags::STORAGE_BUFFER,
             )?;
             r.staging = r.host_buffer(STAGING_BYTES as u64, vk::BufferUsageFlags::TRANSFER_SRC)?;
-            r.picture_staging = r.host_buffer(PICTURE_STAGING as u64, vk::BufferUsageFlags::TRANSFER_SRC)?;
             r.atlas_img = r.make_image(
                 vk::Format::R8G8B8A8_SRGB,
                 ATLAS_SIZE,
@@ -1199,7 +1209,7 @@ impl Renderer {
         }
         stats.glyphs_rasterized += 1;
         let data = self.fonts.get(font as usize)?.clone();
-        let fref = swash::FontRef::from_index(&data, 0)?;
+        let fref = swash::FontRef::from_index((*data).as_ref(), 0)?;
         let mut scaler = self
             .scale_ctx
             .builder(fref)
@@ -1274,7 +1284,7 @@ impl Renderer {
     /// The mask of a glyph, with its place from the pen: left, and up from the baseline.
     fn glyph_mask(&mut self, font: u32, glyph: u16, px: f32, weight: u16) -> Option<(Vec<u8>, u32, u32, f32, f32)> {
         let data = self.fonts.get(font as usize)?.clone();
-        let fref = swash::FontRef::from_index(&data, 0)?;
+        let fref = swash::FontRef::from_index((*data).as_ref(), 0)?;
         let mut scaler = self.scale_ctx.builder(fref).size(px).hint(false).variations(&[("wght", weight as f32)]).build();
         let img = swash::scale::Render::new(&[swash::scale::Source::Outline]).format(swash::zeno::Format::Alpha).render(&mut scaler, glyph)?;
         let p = img.placement;

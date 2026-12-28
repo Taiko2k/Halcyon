@@ -172,11 +172,11 @@ impl Status {
     }
 
     /// Asks the host for what is due, one thing at a time; `id` is the command id to use.
-    pub fn poll(&mut self, now_ns: u64, id: CommandId, out: &mut Output) -> bool {
+    pub fn poll(&mut self, now_ns: u64, id: CommandId, visible: bool, out: &mut Output) -> bool {
         if self.poll_batteries(now_ns, id, out) {
             return true;
         }
-        if now_ns < self.next_memory || self.pending_memory.is_some() {
+        if !visible || now_ns < self.next_memory || self.pending_memory.is_some() {
             return false;
         }
         self.next_memory = now_ns + MEMORY_POLL_NS;
@@ -359,15 +359,15 @@ mod tests {
         assert_eq!(v[1].side(), Some("R"));
         let mut s = Status::new();
         let mut out = Output::default();
-        assert!(s.poll(0, CommandId(7), &mut out));
-        assert!(s.poll(1, CommandId(8), &mut out), "the graphics memory");
-        assert!(!s.poll(2, CommandId(9), &mut out), "each only once at a time");
+        assert!(s.poll(0, CommandId(7), true, &mut out));
+        assert!(s.poll(1, CommandId(8), true, &mut out), "the graphics memory");
+        assert!(!s.poll(2, CommandId(9), true, &mut out), "each only once at a time");
         assert!(s.result(CommandId(7), Some(r#"[{"role":"left","percent":90}]"#)));
         assert_eq!(s.batteries().len(), 1);
-        assert!(!s.poll(1_000, CommandId(9), &mut out), "next poll in 20 s");
+        assert!(!s.poll(1_000, CommandId(9), true, &mut out), "next poll in 20 s");
         assert!(s.result(CommandId(8), Some(r#"{"busy":3,"vram_used":21474836480,"vram_total":25753026560}"#)));
         assert_eq!(s.memory, Some(Memory { percent: 83, used_gb: 20, total_gb: 24 }));
-        assert!(!s.poll(MEMORY_POLL_NS, CommandId(9), &mut out) && s.poll(MEMORY_POLL_NS + 1, CommandId(9), &mut out));
+        assert!(!s.poll(MEMORY_POLL_NS, CommandId(9), true, &mut out) && s.poll(MEMORY_POLL_NS + 1, CommandId(9), true, &mut out));
         assert!(s.result(CommandId(9), Some("null")) && s.memory.is_none(), "no figures, no bar");
         let frame = crate::model::MainFrame::default();
         s.output(&frame, true, &mut out);

@@ -45,9 +45,44 @@ pub struct EyeCompositor {
     pipe_layer: vk::Pipeline,
     pool: vk::DescriptorPool,
     sampler: vk::Sampler,
-    pub target: GpuImage,
+    extent: vk::Extent2D,
+    /// Made for the first picture: hardly anyone takes one, and it is large.
+    output: Option<Output>,
+}
+
+struct Output {
+    target: GpuImage,
     eye_views: [vk::ImageView; 2],
-    pub readback: HostBuffer,
+    readback: HostBuffer,
+}
+
+impl Output {
+    fn new(vkc: &VkContext, extent: vk::Extent2D) -> Result<Self> {
+        let target = GpuImage::with_layers(vkc, FORMAT, extent, 2, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)?;
+        let mk_view = |l: u32| unsafe {
+            vkc.device.create_image_view(
+                &vk::ImageViewCreateInfo::default()
+                    .image(target.image)
+                    .view_type(vk::ImageViewType::TYPE_2D)
+                    .format(FORMAT)
+                    .subresource_range(vk::ImageSubresourceRange { base_array_layer: l, ..range(vk::ImageAspectFlags::COLOR, 1) }),
+                None,
+            )
+        };
+        let eye_views = [mk_view(0)?, mk_view(1)?];
+        let readback = HostBuffer::new(vkc, extent.width as u64 * extent.height as u64 * 8, vk::BufferUsageFlags::TRANSFER_DST)?;
+        Ok(Self { target, eye_views, readback })
+    }
+
+    unsafe fn destroy(&mut self, d: &ash::Device) {
+        unsafe {
+            for v in self.eye_views {
+                d.destroy_image_view(v, None);
+            }
+            self.target.destroy(d);
+            self.readback.destroy(d);
+        }
+    }
 }
 
 impl EyeCompositor {
@@ -87,20 +122,7 @@ impl EyeCompositor {
                 None,
             )?;
             let (pipe_quad, pipe_layer) = Self::build(d, layout_quad, layout_layer, shaders)?;
-            let target = GpuImage::with_layers(vkc, FORMAT, extent, 2, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)?;
-            let mk_view = |l: u32| {
-                d.create_image_view(
-                    &vk::ImageViewCreateInfo::default()
-                        .image(target.image)
-                        .view_type(vk::ImageViewType::TYPE_2D)
-                        .format(FORMAT)
-                        .subresource_range(vk::ImageSubresourceRange { base_array_layer: l, ..range(vk::ImageAspectFlags::COLOR, 1) }),
-                    None,
-                )
-            };
-            let eye_views = [mk_view(0)?, mk_view(1)?];
-            let readback = HostBuffer::new(vkc, extent.width as u64 * extent.height as u64 * 8, vk::BufferUsageFlags::TRANSFER_DST)?;
-            Ok(Self { device: d.clone(), set_layout, set_layout_array, layout_quad, layout_layer, pipe_quad, pipe_layer, pool, sampler, target, eye_views, readback })
+            Ok(Self { device: d.clone(), set_layout, set_layout_array, layout_quad, layout_layer, pipe_quad, pipe_layer, pool, sampler, extent, output: None })
         }
     }
 
@@ -164,11 +186,15 @@ impl EyeCompositor {
         Ok(())
     }
 
-    /// Records the composite of both eyes and the readback into `self.readback` (left eye, then
-    /// right eye, each `w * h * 4` sRGB RGBA bytes). `view_proj[eye]`: stage -> clip.
-    pub fn record(&mut self, cmd: vk::CommandBuffer, view_proj: [Mat4; 2], layers: &[CompositeLayer]) -> Result<()> {
+    /// Records the composite of both eyes and the copy for `take` (left eye, then right eye, each
+    /// `w * h * 4` sRGB RGBA bytes). `view_proj[eye]`: stage -> clip.
+    pub fn record(&mut self, vkc: &VkContext, cmd: vk::CommandBuffer, view_proj: [Mat4; 2], layers: &[CompositeLayer]) -> Result<()> {
+        if self.output.is_none() {
+            self.output = Some(Output::new(vkc, self.extent)?);
+        }
+        let out = self.output.as_ref().unwrap();
         let d = &self.device;
-        let ext = self.target.extent;
+        let ext = self.extent;
         unsafe {
             d.reset_descriptor_pool(self.pool, vk::DescriptorPoolResetFlags::empty())?;
             // Sources -> shader read.
@@ -178,7 +204,7 @@ impl EyeCompositor {
                     CompositeLayer::Projection { image, .. } => transition(*image, 2, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
                     CompositeLayer::Quad { image, .. } => transition(*image, 1, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
                 })
-                .chain(std::iter::once(transition(self.target.image, 2, vk::ImageLayout::UNDEFINED, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)))
+                .chain(std::iter::once(transition(out.target.image, 2, vk::ImageLayout::UNDEFINED, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)))
                 .collect();
             barriers(d, cmd, &to_read);
             // One descriptor set per layer.
@@ -199,7 +225,7 @@ impl EyeCompositor {
             for eye in 0..2 {
                 let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: ext };
                 let att = [vk::RenderingAttachmentInfo::default()
-                    .image_view(self.eye_views[eye])
+                    .image_view(out.eye_views[eye])
                     .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                     .load_op(vk::AttachmentLoadOp::CLEAR)
                     .store_op(vk::AttachmentStoreOp::STORE)
@@ -239,9 +265,17 @@ impl EyeCompositor {
                 })
                 .collect();
             barriers(d, cmd, &back);
-            record_readback(d, cmd, self.target.image, 2, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, ext, self.readback.buffer);
+            record_readback(d, cmd, out.target.image, 2, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, ext, out.readback.buffer);
         }
         Ok(())
+    }
+
+    /// The first `bytes` of the picture, once the commands of `record` are done. Gives its memory back.
+    pub fn take(&mut self, bytes: usize) -> Vec<u8> {
+        let Some(mut o) = self.output.take() else { return Vec::new() };
+        let data = o.readback.bytes()[..bytes].to_vec();
+        unsafe { o.destroy(&self.device) };
+        data
     }
 }
 
@@ -249,11 +283,9 @@ impl Drop for EyeCompositor {
     fn drop(&mut self) {
         let d = &self.device;
         unsafe {
-            for v in self.eye_views {
-                d.destroy_image_view(v, None);
+            if let Some(mut o) = self.output.take() {
+                o.destroy(d);
             }
-            self.target.destroy(d);
-            self.readback.destroy(d);
             d.destroy_pipeline(self.pipe_quad, None);
             d.destroy_pipeline(self.pipe_layer, None);
             d.destroy_pipeline_layout(self.layout_quad, None);

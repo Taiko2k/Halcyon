@@ -317,8 +317,8 @@ impl Rig {
     }
 
     /// The left-eye (= only) image as RGBA8, after the commands have finished.
-    pub fn pixels(&self) -> Vec<u8> {
-        self.compositor.readback.bytes()[..(WIDTH * HEIGHT * 4) as usize].to_vec()
+    pub fn pixels(&mut self) -> Vec<u8> {
+        self.compositor.take((WIDTH * HEIGHT * 4) as usize)
     }
 
     pub fn destroy(self, d: &ash::Device) {

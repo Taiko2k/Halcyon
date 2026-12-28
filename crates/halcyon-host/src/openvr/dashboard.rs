@@ -82,7 +82,7 @@ fn thumbnail() -> Result<Vec<u8>> {
 
 fn message() -> Result<Vec<u8>> {
     let fonts = halcyon_ui::Fonts::embedded();
-    let face = FontRef::try_from_slice(&fonts.blobs()[0])?;
+    let face = FontRef::try_from_slice((*fonts.blobs()[0]).as_ref())?;
     let font = face.as_scaled(48.);
     let text = "Halcyon is open in your space";
     let width: f32 = text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum();

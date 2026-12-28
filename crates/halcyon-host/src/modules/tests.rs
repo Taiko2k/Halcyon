@@ -138,6 +138,20 @@ fn epoch_limit_interrupts_a_runaway_update() {
 }
 
 #[test]
+fn a_deadline_counts_again_after_a_quiet_time() {
+    let engine = runtime::make_engine().unwrap();
+    let c = runtime::compile(&engine, &synthetic_module(true)).unwrap();
+    let (mut m, _) = runtime::instantiate(&engine, &c, &init("spin"), 50).unwrap();
+    // Longer than the ticker's own look at its engine.
+    std::thread::sleep(Duration::from_millis(1200));
+    let t = Instant::now();
+    let err = m.update(&Update::default()).expect_err("an endless loop must not return");
+    assert!(runtime::is_epoch_interrupt(&err), "{err:#}");
+    let took = t.elapsed();
+    assert!(took >= Duration::from_millis(45) && took < Duration::from_millis(500), "{took:?}");
+}
+
+#[test]
 fn well_behaved_synthetic_module_is_not_interrupted() {
     let engine = runtime::make_engine().unwrap();
     let c = runtime::compile(&engine, &synthetic_module(false)).unwrap();
@@ -184,7 +198,7 @@ fn a_module_that_spins_at_startup_never_goes_live() {
     // The host (this thread) was never blocked: sending updates returns at once.
     let t = Instant::now();
     for f in 0..100 {
-        host.send_updates(f, 0, Default::default());
+        host.send_updates(f, 0, Default::default(), false);
     }
     assert!(t.elapsed() < Duration::from_millis(20));
     let _ = std::fs::remove_dir_all(dir);
@@ -211,7 +225,7 @@ fn click(host: &mut ModuleHost, x: f32) {
             kind: PointerKind::Down(halcyon_proto::Button::Primary),
         },
     );
-    host.send_updates(0, 0, Default::default());
+    host.send_updates(0, 0, Default::default(), false);
 }
 
 /// Colour of the hello panel in an output, if it sets the panel.

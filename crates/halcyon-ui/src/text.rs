@@ -18,24 +18,27 @@ use std::sync::LazyLock;
 pub static EMBEDDED_ADWAITA_SANS: &[u8] = include_bytes!("../fonts/AdwaitaSans-Regular.ttf");
 
 #[cfg(feature = "embed-font")]
-static EMBEDDED: LazyLock<FontTable> = LazyLock::new(|| {
-    FontTable::new(vec![
-        EMBEDDED_ADWAITA_SANS.to_vec(),
-        include_bytes!("../fonts/NotoSansCJKjp-Regular.otf").to_vec(),
-    ])
-});
+static EMBEDDED_CJK: &[u8] = include_bytes!("../fonts/NotoSansCJKjp-Regular.otf");
+
+// Used where they are in the program: a copy of the Japanese font alone would take 16 MB, in the
+// host and in every module.
+#[cfg(feature = "embed-font")]
+static EMBEDDED: LazyLock<FontTable> =
+    LazyLock::new(|| FontTable::new(vec![Arc::new(EMBEDDED_ADWAITA_SANS), Arc::new(EMBEDDED_CJK)]));
+
+/// The bytes of a font file: read from somewhere, or part of the program.
+pub type FontBlob = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 /// Immutable font data and face IDs, shared by every UI in a host or Wasm instance.
 struct FontTable {
     db: fontdb::Database,
     ids: Vec<Option<fontdb::ID>>,
-    blobs: Vec<Arc<Vec<u8>>>,
+    blobs: Vec<FontBlob>,
     info: FontTableInfo,
 }
 
 impl FontTable {
-    fn new(blobs: Vec<Vec<u8>>) -> Self {
-        let blobs: Vec<_> = blobs.into_iter().map(Arc::new).collect();
+    fn new(blobs: Vec<FontBlob>) -> Self {
         let mut db = fontdb::Database::new();
         let mut ids = Vec::new();
         for b in &blobs {
@@ -55,7 +58,7 @@ impl FontTable {
         db.set_sans_serif_family(family.clone());
         let info = FontTableInfo {
             family,
-            hash: font_table_hash(blobs.iter().map(|b| b.as_slice())),
+            hash: font_table_hash(blobs.iter().map(|b| (**b).as_ref())),
         };
         Self { db, ids, blobs, info }
     }
@@ -65,14 +68,14 @@ pub struct Fonts {
     pub(crate) sys: FontSystem,
     /// Fontdb ID of each entry, indexed by the display list's FontId.
     ids: Vec<Option<fontdb::ID>>,
-    blobs: Vec<Arc<Vec<u8>>>,
+    blobs: Vec<FontBlob>,
     table: FontTableInfo,
 }
 
 impl Fonts {
     /// First face of each blob, in fallback order. Index zero is the default UI font.
     pub fn new(blobs: Vec<Vec<u8>>) -> Self {
-        Self::from_table(&FontTable::new(blobs))
+        Self::from_table(&FontTable::new(blobs.into_iter().map(|b| Arc::new(b) as FontBlob).collect()))
     }
 
     fn from_table(table: &FontTable) -> Self {
@@ -89,7 +92,7 @@ impl Fonts {
         Self::from_table(&EMBEDDED)
     }
 
-    pub fn blobs(&self) -> &[Arc<Vec<u8>>] {
+    pub fn blobs(&self) -> &[FontBlob] {
         &self.blobs
     }
 

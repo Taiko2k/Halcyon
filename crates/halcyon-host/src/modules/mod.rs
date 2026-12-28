@@ -29,6 +29,9 @@ use wasmtime::Engine;
 use status::{ModuleState, ModuleStatus};
 use worker::{Candidate, Msg, ToHost, Worker};
 
+/// How often modules get an update while nobody sees them.
+const QUIET_UPDATES: Duration = Duration::from_millis(250);
+
 /// One module to run.
 #[derive(Clone, Debug)]
 pub struct ModuleSpec {
@@ -142,14 +145,16 @@ impl ModuleHost {
     }
 
     /// Once per frame, never blocks. Modules get an update when they have events, or every frame
-    /// with `Topic::Frames`; poses only with `Topic::Poses`.
-    pub fn send_updates(&mut self, frame: u64, time_ns: u64, poses: halcyon_proto::Poses) {
+    /// with `Topic::Frames`; poses only with `Topic::Poses`. While `quiet` nobody sees them, and
+    /// without events they get only a few updates a second, for their timers.
+    pub fn send_updates(&mut self, frame: u64, time_ns: u64, poses: halcyon_proto::Poses, quiet: bool) {
         let now = Instant::now();
         for i in 0..self.slots.len() {
             let every_frame = self.subscribed(&self.slots[i], &Topic::Frames);
             let wants_poses = self.subscribed(&self.slots[i], &Topic::Poses);
             let s = &mut self.slots[i];
-            if s.events.is_empty() && !every_frame {
+            let soon = quiet && s.last_update.is_some_and(|t| now - t < QUIET_UPDATES);
+            if s.events.is_empty() && (!every_frame || soon) {
                 continue;
             }
             let dt_ms = s.last_update.map(|t| (now - t).as_secs_f32() * 1e3).unwrap_or(0.0);
@@ -302,5 +307,16 @@ fn loader_thread(
                 fail(format!("{what}: {e:#}"), req.reply);
             }
         }
+        drop(bytes);
+        give_back_memory();
+    }
+}
+
+/// Compiling a module takes some 80 MB for a moment, which malloc would keep.
+fn give_back_memory() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: only gives free memory back to the system; any thread may call it.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }

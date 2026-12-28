@@ -269,10 +269,11 @@ fn run_inner(
         None => (vk::Format::R8G8B8A8_SRGB, vk::Format::D32_SFLOAT, HEADLESS_EYE),
     };
     log::info!("eye {}x{}, color {color_format:?}, depth {depth_format:?}", eye_extent.width, eye_extent.height);
-    let mut env_color = Chain::new(&fact(&rt), &vkc, color_format, eye_extent, 2, true)?;
-    let mut env_depth = Chain::new(&fact(&rt), &vkc, depth_format, eye_extent, 2, false)?;
+    // For the sky and the floor: only there at Home.
+    let mut env_chains: Option<(Chain, Chain)> = None;
     let mut laser_color = Chain::new(&fact(&rt), &vkc, color_format, eye_extent, 2, true)?;
-    let mut laser_depth = Chain::new(&fact(&rt), &vkc, depth_format, eye_extent, 2, false)?;
+    // The runtime never sees this one, so one image of our own does.
+    let mut laser_depth = Chain::new(&Factory::Local, &vkc, depth_format, eye_extent, 2, false)?;
 
     // ------------------------------------------------------------ pipelines (runtime GLSL)
     let (shader_set, err) = shaders::compile_startup(args.shader_dir.as_deref());
@@ -522,7 +523,8 @@ fn run_inner(
     let mut press_info: [(Option<String>, String, u64); 2] = [(None, String::new(), 0), (None, String::new(), 0)];
     let mut last_voice_json = String::new();
     // The desktop keymap for the VR keyboard, re-sent when the layout changes.
-    let keymap_rx = crate::keymap::watch();
+    let (keymap_rx, keymap_watch) = crate::keymap::watch();
+    let mut keymap_awake = true;
     let mut last_keymap_json = String::new();
     let mut last_agent_rev = (u64::MAX, 0);
     let mut last_orb_sent: Vec<(Backend, Vec3)> = Vec::new();
@@ -1129,8 +1131,12 @@ fn run_inner(
             if ui.follow_sky(&vkc, &env) {
                 mpanels.mark_all_dirty();
             }
-        } else if over_game && !visible && now_i.duration_since(*game_since.get_or_insert(now_i)) >= skies_after && !env.is_bare() {
+        } else if over_game && now_i.duration_since(*game_since.get_or_insert(now_i)) >= skies_after && (!env.is_bare() || env_chains.is_some()) {
             env.free_skies(frame_no - 1);
+            if let Some((color, depth)) = env_chains.take() {
+                color.destroy(&device);
+                depth.destroy(&device);
+            }
             log::info!("[env] over a game: the sky leaves the graphics card");
         }
         // Every frame is waited for.
@@ -1336,7 +1342,8 @@ fn run_inner(
         windows.icon_slots.clear();
         windows.icon_time = now;
         if windows_shown {
-            let items = link.as_ref().map(|l| l.state().items.lock().unwrap().clone()).unwrap_or_default();
+            // The whole list of apps: only copied when it is needed.
+            let items = link.as_ref().filter(|_| !stage_out.placeholders.is_empty()).map(|l| l.state().items.lock().unwrap().clone()).unwrap_or_default();
             for (key, window) in &stage_out.placeholders {
                 let Some(p) = win_panels.iter().find(|p| &p.key == key) else { continue };
                 let app = items.iter().find(|i| i["id"].as_str() == Some(window)).and_then(|i| i["app_id"].as_str()).map(|a| format!("app:{a}"));
@@ -2837,6 +2844,9 @@ fn run_inner(
             }
             a.touches.extend(made);
         }
+        if visible != std::mem::replace(&mut keymap_awake, visible) {
+            keymap_watch.awake(visible);
+        }
         if let Some(j) = keymap_rx.try_iter().last() {
             name_keys.set_keymap(&j);
             last_keymap_json = j.clone();
@@ -2849,7 +2859,8 @@ fn run_inner(
             log::info!("[games] a game has begun: models that aren't in use leave the graphics card");
             crate::vram::shared().make_way();
         }
-        let drawer = files.drawer();
+        // Making the list takes a while; a few times a second is soon enough.
+        let drawer = if last_drawer.is_empty() || frame_no.is_multiple_of(16) { files.drawer() } else { last_drawer.clone() };
         if drawer != last_drawer {
             last_drawer = drawer;
             modules.broadcast(Topic::Bridge, Event::BusSignal { name: "Gizmos".into(), body: last_drawer.clone() });
@@ -2951,7 +2962,8 @@ fn run_inner(
                 modules.push_event(d.module, Event::CommandResult { id: d.id, result });
             }
         }
-        modules.send_updates(frame_no, time.as_nanos().max(0) as u64, poses);
+        let quiet = !visible && over_game && voice.as_ref().is_none_or(|v| v.phase_name() == "hidden");
+        modules.send_updates(frame_no, time.as_nanos().max(0) as u64, poses, quiet);
         for msg in modules.drain() {
             match msg {
                 ToHost::Output { module, generation, fresh, out } => {
@@ -3120,7 +3132,7 @@ fn run_inner(
                                 } else {
                                     host_call(name, args_json, &mut team)
                                 };
-                                if name != "audio.graph" && name != "files.view" {
+                                if !matches!(name.as_str(), "audio.graph" | "files.view" | "system.gpu" | "system.batteries") {
                                     log::info!("[modules] {}: {name}({args_json}) -> {r:?}", modules.name(module));
                                 }
                                 if c.id.0 == 0 {
@@ -3377,8 +3389,14 @@ fn run_inner(
             }
             device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 1);
             if render {
-                env_color.acquire()?;
-                env_depth.acquire()?;
+                if !over_game && env_chains.is_none() {
+                    let (color, depth) = (Chain::new(&fact(&rt), &vkc, color_format, eye_extent, 2, true)?, Chain::new(&fact(&rt), &vkc, depth_format, eye_extent, 2, false)?);
+                    env_chains = Some((color, depth));
+                }
+                if let (false, Some((color, depth))) = (over_game, &mut env_chains) {
+                    color.acquire()?;
+                    depth.acquire()?;
+                }
                 laser_color.acquire()?;
                 laser_depth.acquire()?;
                 let vps = [view_proj(&views[0]), view_proj(&views[1])];
@@ -3402,7 +3420,10 @@ fn run_inner(
                         vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
                     )
                 };
-                let b = [color_barrier(env_color.image()), depth_barrier(env_depth.image()), color_barrier(laser_color.image()), depth_barrier(laser_depth.image())];
+                let mut b = vec![color_barrier(laser_color.image()), depth_barrier(laser_depth.image())];
+                if let (false, Some((color, depth))) = (over_game, &env_chains) {
+                    b.extend([color_barrier(color.image()), depth_barrier(depth.image())]);
+                }
                 device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&b));
                 let use_depth = rt.as_ref().is_some_and(|x| x.caps().depth);
                 let pass = |color: &Chain, depth: &Chain, store_depth: bool, f: &dyn Fn()| {
@@ -3428,17 +3449,17 @@ fn run_inner(
                     f();
                     device.cmd_end_rendering(cmd);
                 };
-                // Projection layer 1: sky + floor (Home only; still cleared otherwise).
-                pass(&env_color, &env_depth, use_depth, &|| {
-                    if !over_game {
+                // Projection layer 1: sky + floor (Home only).
+                if let (false, Some((color, depth))) = (over_game, &env_chains) {
+                    pass(color, depth, use_depth, &|| {
                         let ev: Vec<halcyon_env::View> =
                             views.iter().zip(vps).map(|(v, vp)| halcyon_env::View { view_proj: vp, eye: to_vec3(v.pose.position) }).collect();
                         env.record_draw(cmd, eye_extent, &ev);
                         if let Some(model) = backdrop_model {
                             lasers.record_backdrop(cmd, eye_extent, model, backdrop * BACKDROP_OPACITY);
                         }
-                    }
-                });
+                    });
+                }
                 device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 2);
                 // Projection layer 2: lasers + rings, depth-tested against window rects.
                 let mut u = FrameUniforms::default();
@@ -3479,8 +3500,8 @@ fn run_inner(
                 lasers.finish_objects(cmd, &objects);
                 device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 3);
                 if eyes_now {
-                    let ls = build_layers(over_game, &env_color, rt.as_ref().filter(|x| x.caps().depth).map(|_| &env_depth), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
-                    compositor.record(cmd, vps, &layers::for_composite(&ls))?;
+                    let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, rt.as_ref().filter(|x| x.caps().depth).map(|_| d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
+                    compositor.record(&vkc, cmd, vps, &layers::for_composite(&ls))?;
                 }
             } else {
                 device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 2);
@@ -3559,8 +3580,8 @@ fn run_inner(
                             },
                         );
                         lasers.finish_objects(cmd, &objects);
-                        let ls = build_layers(over_game, &rig.env_color, rt.as_ref().filter(|x| x.caps().depth).map(|_| &rig.env_depth), &rig.laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, pos);
-                        rig.compositor.record(cmd, [vp, vp], &layers::for_composite(&ls))?;
+                        let ls = build_layers(over_game, Some((&rig.env_color, rt.as_ref().filter(|x| x.caps().depth).map(|_| &rig.env_depth))), &rig.laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, pos);
+                        rig.compositor.record(&vkc, cmd, [vp, vp], &layers::for_composite(&ls))?;
                         device.end_command_buffer(cmd)?;
                         let cmds = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
                         device.queue_submit2(vkc.queue, &[vk::SubmitInfo2::default().command_buffer_infos(&cmds)], fence)?;
@@ -3625,8 +3646,10 @@ fn run_inner(
             log::info!("[fake-bridge] test texture in place of the stream");
         }
         if render {
-            env_color.release()?;
-            env_depth.release()?;
+            if let (false, Some((color, depth))) = (over_game, &mut env_chains) {
+                color.release()?;
+                depth.release()?;
+            }
             laser_color.release()?;
             laser_depth.release()?;
             orb_faces.release()?;
@@ -3635,7 +3658,7 @@ fn run_inner(
         // ---- eye capture: PNGs off the frame thread
         if eyes_now {
             let (dir, reply) = capture_req.take().unwrap();
-            let data = compositor.readback.bytes()[..(eye_extent.width * eye_extent.height * 8) as usize].to_vec();
+            let data = compositor.take((eye_extent.width * eye_extent.height * 8) as usize);
             let (w, h) = (eye_extent.width, eye_extent.height);
             std::thread::spawn(move || {
                 let half = data.len() / 2;
@@ -3658,7 +3681,7 @@ fn run_inner(
         // ---- layers
         if let Some(x) = &mut rt {
             if render {
-                let ls = build_layers(over_game, &env_color, x.caps().depth.then_some(&env_depth), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
+                let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, x.caps().depth.then_some(d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
                 last_layers = ls.len();
                 x.submit(&vkc, &frame, &views, &ls, &pointers, &scene.borders)?;
                 let q = layers::quad_count(&ls);
@@ -3672,7 +3695,7 @@ fn run_inner(
             }
         } else {
             last_layers = if render {
-                build_layers(over_game, &env_color, None, &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views)).len()
+                build_layers(over_game, env_chains.as_ref().map(|(c, _)| (c, None)), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views)).len()
             } else {
                 stats.w.hidden += 1;
                 0
@@ -3840,7 +3863,7 @@ fn run_inner(
         windows.destroy(&device);
         mpanels.destroy(&device);
         films.close();
-        for c in [env_color, env_depth, laser_color, laser_depth] {
+        for c in env_chains.into_iter().flat_map(|(c, d)| [c, d]).chain([laser_color, laser_depth]) {
             c.destroy(&device);
         }
         device.destroy_query_pool(query_pool, None);
@@ -3900,8 +3923,7 @@ fn finish_shot_failed(job: crate::screenshot::Job, reason: &str, notices: &mut c
 #[allow(clippy::too_many_arguments)]
 fn build_layers<'a>(
     over_game: bool,
-    env_color: &'a Chain,
-    env_depth: Option<&'a Chain>,
+    env: Option<(&'a Chain, Option<&'a Chain>)>,
     laser_color: &'a Chain,
     windows: &'a Windows,
     win_panels: &'a [WinPanel],
@@ -3911,8 +3933,8 @@ fn build_layers<'a>(
     head: Vec3,
 ) -> Vec<Layer<'a>> {
     let mut ls = Vec::new();
-    if !over_game {
-        ls.push(Layer::Projection { color: env_color, depth: env_depth, blend: false });
+    if let (false, Some((color, depth))) = (over_game, env) {
+        ls.push(Layer::Projection { color, depth, blend: false });
     }
     if visible {
         mpanels.shadow_layers(&mut ls);
