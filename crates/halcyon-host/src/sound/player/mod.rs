@@ -72,6 +72,8 @@ enum Order {
 #[derive(Default)]
 struct Status {
     file: u64,
+    /// The last seek that was asked for; `seeks` is the last one done.
+    asked: u64,
     seeks: u64,
     length: Option<Length>,
     trouble: Option<Trouble>,
@@ -198,6 +200,7 @@ impl Player {
             let to = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
             self.seeks += 1;
             self.seek = Some(to);
+            lock(&e.status).asked = self.seeks;
             let _ = e.orders.send(Order::Seek(self.seeks, to));
         }
     }
@@ -299,13 +302,19 @@ impl Worker {
                 Some(o)
             };
             // Only the last file counts, and the last seek in it.
-            let (mut file, mut seek) = (None, None);
+            let (mut file, mut seek, mut dropped) = (None, None, None);
             for o in first.into_iter().chain(orders.try_iter()) {
                 match o {
-                    Order::Open(..) | Order::Close => (file, seek) = (Some(o), None),
+                    Order::Open(..) | Order::Close => {
+                        dropped = seek.take().map(|(n, _)| n).or(dropped);
+                        file = Some(o);
+                    }
                     Order::Seek(n, to) => seek = Some((n, to)),
                     Order::Go => {}
                 }
+            }
+            if let Some(n) = dropped {
+                lock(&self.status).seeks = n;
             }
             match file {
                 Some(Order::Open(n, path, film)) => self.open(n, path, film),
@@ -353,7 +362,11 @@ impl Worker {
                 self.track = Some(Track { path, ticket, source, resampler, raw: Vec::new(), ready: Vec::new(), given: 0, over: false, count: 0, from: 0.0 });
             }
         }
-        *lock(&self.status) = status;
+        {
+            let mut s = lock(&self.status);
+            status.asked = s.asked;
+            *s = status;
+        }
         self.ring.loaded.store(n, SeqCst);
         self.ring.speak();
     }
@@ -463,7 +476,8 @@ impl Worker {
             && self.ring.playing.load(SeqCst)
         {
             let mut s = lock(&self.status);
-            if !s.finished {
+            // Not the end if a seek is on its way: whoever asked for it may have pressed play since.
+            if !s.finished && s.asked == s.seeks {
                 s.finished = true;
                 self.ring.playing.store(false, SeqCst);
             }
