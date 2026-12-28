@@ -14,7 +14,8 @@
 //!   near the other hand's wrist it docks there (`SetPin(id, "left" | "right")`); anywhere else
 //!   it stays where it is.
 //! * Hold the trigger on the bar under a detached window (`panels/window_controls.rs`): the
-//!   same carry, held by the bar.
+//!   same carry, held by the bar. The window in the main slot has such a bar too, right of the
+//!   dashboard's (the module draws it); it comes out after [`BAR_PULL`] in any direction.
 //! * Grip a wrist-docked copy: it undocks into a detached window under the laser.
 //!
 //! The module places detached windows relative to the anchor at a default spot; the host keeps
@@ -46,6 +47,9 @@ pub enum Action {
     /// A firmer pulse: the window detached / was dropped somewhere.
     Click(usize),
 }
+
+/// How far a docked window's bar moves before the window comes out: a mere click leaves it there.
+const BAR_PULL: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
@@ -375,12 +379,33 @@ impl WindowGrab {
         if !self.begin(hand, panel, (x + w * 0.5, y + h), world, origin).0 {
             return false;
         }
+        self.hold_by_bar(hand, panel, local);
+        true
+    }
+
+    /// Trigger down on the bar of `panel`, the window in the main slot. The bar is below the
+    /// window, on its surface carried on.
+    pub fn begin_docked_bar(&mut self, hand: usize, panel: &WinPanel, origin: Vec3, dir: Vec3) -> bool {
+        if panel.instance != WindowInstance::Tile || self.grabs.get(hand).is_none_or(Option::is_some) {
+            return false;
+        }
+        let to_panel = panel.rot.inverse();
+        let Some((t, x, y)) = surface::ray_hit(to_panel * (origin - panel.pos), to_panel * dir, panel.curve_radius) else { return false };
+        let [sx, sy, w, h] = panel.source;
+        if !self.begin(hand, panel, (sx + w * 0.5, sy + h), origin + dir * t, origin).0 {
+            return false;
+        }
+        self.hold_by_bar(hand, panel, Vec2::new(x, y));
+        true
+    }
+
+    /// `local`: the held point, metres from the window's centre.
+    fn hold_by_bar(&mut self, hand: usize, panel: &WinPanel, local: Vec2) {
         if let Some(g) = self.grabs[hand].as_mut() {
             g.frac = Vec2::new(0.0, -0.5);
             g.offset = local + Vec2::new(0.0, panel.size.1 * 0.5);
             g.button = Source::Trigger;
         }
-        true
     }
 
     /// The window `hand` holds by its bar, and how far along the laser.
@@ -410,7 +435,12 @@ impl WindowGrab {
             let Some((origin, dir)) = f.rays[hand] else { continue };
             let point = grab::laser_point(origin, dir, g.reach);
             if let Phase::Pulling { start, normal } = g.phase {
-                if !grab::pulled_out(start, point, normal) && !grab::slid_out(start, point, normal) {
+                let out_of_row = if g.button == Source::Trigger {
+                    start.distance(point) >= BAR_PULL
+                } else {
+                    grab::pulled_out(start, point, normal) || grab::slid_out(start, point, normal)
+                };
+                if !out_of_row {
                     continue;
                 }
                 log::info!("[window-grab] {} pulled or slid out of the row: detach", g.window);
@@ -676,6 +706,46 @@ pub(crate) mod tests {
         assert!(g.update(frame(&mut panels, 1, o2, before - origin, [None, None])).is_empty());
         assert_eq!(panels[0].pos, before, "nothing visible before the threshold");
         assert!(g.release(1).is_empty());
+    }
+
+    #[test]
+    fn the_docked_windows_bar_pulls_it_out_with_the_trigger() {
+        for radius in [0.0, 3.0] {
+            let mut panels = vec![panel("b", WindowInstance::Tile, Vec3::new(0.0, 1.68, -1.55))];
+            panels[0].curve_radius = radius;
+            let before = panels[0].pos;
+            let origin = Vec3::new(0.2, 1.3, -0.4);
+            let bar = before + Vec3::new(0.08, -0.225 - 0.034, 0.0);
+            let mut g = WindowGrab::default();
+            assert!(g.begin_docked_bar(1, &panels[0], origin, (bar - origin).normalize()));
+            assert!(g.bar_held(1).is_some());
+            // A click, or a shaky hand: it stays in its slot.
+            let shaky = bar + Vec3::new(0.02, 0.0, 0.0);
+            assert!(g.update(frame(&mut panels, 1, origin, shaky - origin, [None, None])).is_empty());
+            assert_eq!(panels[0].pos, before);
+            // Any direction will do, also down.
+            let down = bar - Vec3::Y * 0.1;
+            let acts = g.update(frame(&mut panels, 1, origin, down - origin, [None, None]));
+            assert_eq!(acts[0], Action::SetPin { window: "b".into(), mode: "detached" });
+            assert!(g.moving(1) && panels[0].pos.distance(before) < 0.25, "{}", panels[0].pos);
+            assert!(g.release_button(1, Source::Grip).is_empty() && g.holding(1), "the trigger holds it");
+            g.release_button(1, Source::Trigger);
+            assert!(!g.holding(1));
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_docked_windows_bar_does_nothing() {
+        let mut panels = vec![panel("b", WindowInstance::Tile, Vec3::new(0.0, 1.68, -1.55))];
+        let origin = Vec3::new(0.2, 1.3, -0.4);
+        let dir = panels[0].pos - Vec3::Y * 0.26 - origin;
+        let mut g = WindowGrab::default();
+        assert!(g.begin_docked_bar(0, &panels[0], origin, dir.normalize()));
+        assert!(!g.begin_docked_bar(1, &panels[0], origin, dir.normalize()), "the other hand has it");
+        g.update(frame(&mut panels, 0, origin, dir, [None, None]));
+        assert!(g.release_button(0, Source::Trigger).is_empty());
+        panels[0].instance = WindowInstance::Detached;
+        assert!(!g.begin_docked_bar(0, &panels[0], origin, dir.normalize()), "not docked");
     }
 
     #[test]

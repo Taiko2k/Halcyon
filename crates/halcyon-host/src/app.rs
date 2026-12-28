@@ -1902,7 +1902,10 @@ fn run_inner(
                 if !pressed {
                     window_grab_actions(win_grab.release_button(hand, Source::Trigger), cmd_tx.as_ref(), &mut haptics, &mut stage, now);
                 }
-                continue;
+                // The press on a docked window's bar was the dashboard module's: it hears the release too.
+                if pressed || mod_pressed[hand].is_none() {
+                    continue;
+                }
             }
             if window_controls.dragging_hand() == Some(hand) {
                 if src == Some(Source::Trigger) && !pressed {
@@ -3058,6 +3061,17 @@ fn run_inner(
                                             Ok(String::new())
                                         }
                                         _ => Err("no head, aim or anchor".to_string()),
+                                    }
+                                } else if name == "anchor.grab_window" {
+                                    // The short bar under the window in the main slot.
+                                    let hand = if args_json.contains("left") { 0 } else { 1 };
+                                    let panel = stage.main_window().and_then(|main| {
+                                        win_panels.iter().find(|p| p.instance == halcyon_proto::windows::WindowInstance::Tile && p.popup_of.is_none() && p.window == main)
+                                    });
+                                    // The trigger may be up again by the time this arrives.
+                                    match (panel, frames.hands[hand]) {
+                                        (Some(p), Some((at, r))) if mod_pressed[hand].is_some() && win_grab.begin_docked_bar(hand, p, at, r * Vec3::NEG_Z) => Ok(String::new()),
+                                        _ => Err("no window to grab".to_string()),
                                     }
                                 } else if name == "anchor.release" {
                                     swing = None;

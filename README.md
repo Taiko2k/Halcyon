@@ -86,6 +86,8 @@ Point at a window with either controller's laser.
 | Tap and hold left `B` | Move the playspace (Monado only) |
 | Hold right `B` | Dictate to target |
 | Grip | Drag target |
+| Trigger on the long bar | Move the whole dashboard |
+| Trigger on the short bar beside it | Pull the docked window out and drag it |
 | Tap and hold right `B` | Dictate to the chosen agent |
 | Double-tap right `B` on an orb | Choose that agent |
 

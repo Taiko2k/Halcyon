@@ -68,7 +68,8 @@ impl Scale {
 
 /// The window controls under the main window the grab bar (the mover:
 /// hold the trigger on it to swing the whole dashboard around the head) and, right of
-/// centre, the window size slider. They float with no backing panel.
+/// centre, the window size slider. While a window is docked in the main slot, the right end of the
+/// grab bar is a short bar of its own, which pulls that window out. They float with no backing panel.
 pub const PANEL: PanelId = PanelId(5);
 const MM: f32 = 0.001;
 /// Gap between the main window's bottom and the controls, metres.
@@ -85,6 +86,8 @@ pub enum CtlEvent {
     /// Trigger down on the grab bar / up again.
     Grab(Hand),
     Release(Hand),
+    /// Trigger down on the docked window's own bar. The host carries the window from there.
+    GrabWindow(Hand),
     /// The pointer moved onto a control (hover feedback).
     Hover(Hand),
 }
@@ -93,10 +96,16 @@ pub struct WindowControls {
     pub ui: Ui,
     slider: Option<Id>,
     bar: Option<(Id, Id)>,
+    /// The docked window's own bar.
+    window_bar: Option<(Id, Id)>,
+    /// A window is in the main slot (and no page covers it).
+    docked: bool,
     /// The window's width in panel px (0 until known): the strip spans it.
     width_px: f32,
     hand: Option<Hand>,
     grabbing: Option<Hand>,
+    /// The hand that pressed the window's bar, until it lets go.
+    pulling: Option<Hand>,
     rebuild: bool,
     sent: Option<(Pose, [f32; 2])>,
 }
@@ -107,9 +116,12 @@ impl WindowControls {
             ui: Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit),
             slider: None,
             bar: None,
+            window_bar: None,
+            docked: false,
             width_px: 0.0,
             hand: None,
             grabbing: None,
+            pulling: None,
             rebuild: true,
             sent: None,
         }
@@ -120,8 +132,14 @@ impl WindowControls {
         if r.unwrap_or(false) {
             self.slider = None;
             self.bar = None;
+            self.window_bar = None;
             self.rebuild = true;
         }
+    }
+
+    pub fn set_docked(&mut self, docked: bool) {
+        self.rebuild |= docked != self.docked;
+        self.docked = docked;
     }
 
     pub fn grabbing(&self) -> Option<Hand> {
@@ -144,13 +162,13 @@ impl WindowControls {
 
     fn build(&mut self, scale: &Scale) {
         self.rebuild = false;
-        let lit = self.grabbing.is_some();
         let ui = &mut self.ui;
         ui.clear();
         let halo = ui.theme().shadow("float");
         let root = ui.root();
         let h = ui.dim("controls.h");
         let hit_w = ui.dim("controls.grab_hit_w");
+        let (short, split) = (ui.dim("controls.window_grab_w"), ui.dim("controls.grab_split"));
         let gap = ui.dim("controls.gap");
         let track = ui.dim("window_scale.track_w");
         let small_square = 10.0;
@@ -168,14 +186,27 @@ impl WindowControls {
         }
         let row = ui.add(column, strip);
         ui.add(row, Div::new().w(0.0).grow(1.0).h(h));
-        let hit = ui.add(row, Div::new().size(hit_w, h).center().interactive());
-        let bar_fill = if lit { ui.fill("accent") } else { ui.fill("sheet.window_bar") };
-        let mut bar = Div::new().size(ui.dim("controls.grab_w"), ui.dim("controls.grab_h")).radius(ui.dim("controls.grab_h") * 0.5).fill(bar_fill);
-        if let Some(h) = halo {
-            bar = bar.shadow(h);
+        let (full, thick) = (ui.dim("controls.grab_w"), ui.dim("controls.grab_h"));
+        let margin = (hit_w - full) * 0.5;
+        // A bar in a hit area that is `hit_w` wide, `left` from its left edge.
+        let mut add_bar = |hit_w: f32, left: f32, w: f32| {
+            let hit = ui.add(row, Div::new().size(hit_w, h).interactive());
+            let mut bar = Div::new().size(w, thick).radius(thick * 0.5).fill(ui.fill("sheet.window_bar"))
+                .abs(Some(left), Some((h - thick) * 0.5), None, None);
+            if let Some(halo) = halo.clone() {
+                bar = bar.shadow(halo);
+            }
+            (hit, ui.add(hit, bar))
+        };
+        if self.docked {
+            // Both together are as long as the single bar, and take the same room.
+            let long = full - short - split;
+            self.bar = Some(add_bar(margin + long + split * 0.5, margin, long));
+            self.window_bar = Some(add_bar(split * 0.5 + short + margin, split * 0.5, short));
+        } else {
+            self.bar = Some(add_bar(hit_w, margin, full));
+            self.window_bar = None;
         }
-        let bar = ui.add(hit, bar);
-        self.bar = Some((hit, bar));
         let cluster = ui.add(row, Div::new().row().items(Align::CENTER).w(0.0).grow(1.0).h(h));
         ui.add(cluster, Div::new().grow(1.0).h(h));
         let left_icon = ui.add(cluster, Div::new().size(gap, h));
@@ -188,22 +219,26 @@ impl WindowControls {
         ui.add(right_icon, Div::new().size(large_square, large_square).radius(4.0).border(1.7, icon_color)
             .abs(Some(icon_gap), Some((h - large_square) * 0.5), None, None));
         self.slider = Some(slider);
+        self.paint_bar();
     }
 
-    fn ui_hovered_bar(&self) -> bool {
-        self.bar.is_some_and(|(hit, _)| self.ui.hovered() == Some(hit))
+    fn hovers(&self, bar: Option<(Id, Id)>) -> bool {
+        bar.is_some_and(|(hit, _)| self.ui.hovered() == Some(hit))
     }
 
     fn paint_bar(&mut self) {
-        let lit = self.grabbing.is_some() || self.ui_hovered_bar();
-        if let Some((_, bar)) = self.bar {
-            let f = if lit { self.ui.fill("accent") } else { self.ui.fill("sheet.window_bar") };
-            self.ui.set_fill(bar, Some(f));
+        for (bar, held) in [(self.bar, self.grabbing.is_some()), (self.window_bar, self.pulling.is_some())] {
+            // While one bar is held the other does not light up.
+            let hovered = self.grabbing.is_none() && self.pulling.is_none() && self.hovers(bar);
+            if let Some((_, id)) = bar {
+                let f = if held || hovered { self.ui.fill("accent") } else { self.ui.fill("sheet.window_bar") };
+                self.ui.set_fill(id, Some(f));
+            }
         }
     }
 
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind) -> Vec<CtlEvent> {
-        if (self.ui.dragging_slider() || self.grabbing.is_some()) && self.hand != Some(hand) {
+        if (self.ui.dragging_slider() || self.grabbing.is_some() || self.pulling.is_some()) && self.hand != Some(hand) {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -214,7 +249,7 @@ impl WindowControls {
                 events = self.ui.pointer_move(x, y);
             }
             PointerKind::Leave => {
-                if !self.ui.dragging_slider() && self.grabbing.is_none() {
+                if !self.ui.dragging_slider() && self.grabbing.is_none() && self.pulling.is_none() {
                     self.hand = None;
                     events = self.ui.pointer_leave();
                 }
@@ -222,9 +257,12 @@ impl WindowControls {
             PointerKind::Down(Button::Primary) => {
                 self.hand = Some(hand);
                 events = self.ui.pointer_move(x, y);
-                if self.ui_hovered_bar() {
+                if self.hovers(self.bar) {
                     self.grabbing = Some(hand);
                     out.push(CtlEvent::Grab(hand));
+                } else if self.hovers(self.window_bar) {
+                    self.pulling = Some(hand);
+                    out.push(CtlEvent::GrabWindow(hand));
                 } else {
                     events.extend(self.ui.pointer_down());
                 }
@@ -233,6 +271,7 @@ impl WindowControls {
                 if let Some(h) = self.grabbing.take() {
                     out.push(CtlEvent::Release(h));
                 }
+                self.pulling = None;
                 let released = self.ui.dragging_slider();
                 events = if x >= 0.0 { self.ui.pointer_move(x, y) } else { self.ui.pointer_leave() };
                 events.extend(self.ui.pointer_up());
@@ -256,6 +295,7 @@ impl WindowControls {
     /// Lets go of a grab (the overlay hid or the hand went away).
     pub fn cancel(&mut self) -> Option<Hand> {
         let h = self.grabbing.take();
+        self.pulling = None;
         self.paint_bar();
         h
     }
@@ -326,6 +366,14 @@ impl WindowControls {
     }
 
     #[cfg(test)]
+    pub fn window_bar_centre(&mut self) -> Option<(f32, f32)> {
+        let (_, bar) = self.window_bar?;
+        self.ui.layout();
+        let r = self.ui.rect(bar);
+        Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
+    }
+
+    #[cfg(test)]
     pub fn slider_rect(&mut self) -> Option<[f32; 4]> {
         let s = self.slider?;
         self.ui.layout();
@@ -366,5 +414,37 @@ mod tests {
         assert!(e.iter().any(|e| matches!(e, CtlEvent::Scale(v) if *v > 1.0)), "{e:?}");
         let e = c.pointer(Hand::Right, sx + sw - 2.0, cy, PointerKind::Up(Button::Primary));
         assert!(e.contains(&CtlEvent::ScaleReleased));
+    }
+
+    #[test]
+    fn a_docked_window_has_its_own_short_bar_right_of_the_dashboards() {
+        let mut c = WindowControls::new();
+        let (scale, frame) = (Scale::default(), crate::model::MainFrame::default());
+        let show = |c: &mut WindowControls, docked| {
+            c.set_docked(docked);
+            c.output(&frame, &scale, true, &mut Output::default());
+            c.ui.layout();
+        };
+        show(&mut c, false);
+        assert!(c.window_bar.is_none());
+        let single = c.ui.rect(c.bar.unwrap().1);
+        let slider = c.slider_rect();
+        show(&mut c, true);
+        let (long, short) = (c.ui.rect(c.bar.unwrap().1), c.ui.rect(c.window_bar.unwrap().1));
+        assert!((long.x - single.x).abs() < 0.5 && (short.x + short.w - single.x - single.w).abs() < 0.5, "the same extent");
+        assert!(long.x + long.w < short.x && short.w * 3.0 < long.w);
+        assert!((long.y - single.y).abs() < 0.5 && (short.y - single.y).abs() < 0.5);
+        assert_eq!(c.slider_rect(), slider, "nothing else moves");
+
+        let (x, y) = c.window_bar_centre().unwrap();
+        assert_eq!(c.pointer(Hand::Left, x, y, PointerKind::Down(Button::Primary)).first(), Some(&CtlEvent::GrabWindow(Hand::Left)));
+        assert!(c.grabbing().is_none(), "the dashboard stays");
+        // The window leaves the slot while it is held; the hand still has it.
+        c.pointer(Hand::Left, -1.0, -1.0, PointerKind::Leave);
+        show(&mut c, false);
+        assert!(c.pointer(Hand::Right, x, y, PointerKind::Down(Button::Primary)).is_empty(), "other hand ignored");
+        assert!(c.pointer(Hand::Left, -1.0, -1.0, PointerKind::Up(Button::Primary)).is_empty());
+        let (x, y) = c.bar_centre().unwrap();
+        assert!(c.pointer(Hand::Right, x, y, PointerKind::Down(Button::Primary)).contains(&CtlEvent::Grab(Hand::Right)));
     }
 }

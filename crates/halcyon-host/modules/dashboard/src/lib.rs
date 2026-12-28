@@ -194,6 +194,8 @@ pub struct Dashboard {
     media: media::MediaBars,
     /// The main window's frame the panels hang off.
     frame: MainFrame,
+    /// A window is in the main slot.
+    docked: bool,
     dock_pose: Option<Pose>,
     /// Power was pressed once, at this time: the next press within the window quits.
     power_armed: Option<u64>,
@@ -253,6 +255,7 @@ impl Dashboard {
             status: status::Status::new(),
             media: media::MediaBars::default(),
             frame: MainFrame::default(),
+            docked: false,
             dock_pose: None,
             power_armed: None,
             rail_state: (false, false, false, None),
@@ -767,6 +770,7 @@ impl Dashboard {
                 CtlEvent::ScaleReleased => self.scale.release(self.now_ns),
                 CtlEvent::Grab(h) => self.anchor_call("anchor.grab", h, out),
                 CtlEvent::Release(h) => self.anchor_call("anchor.release", h, out),
+                CtlEvent::GrabWindow(h) => self.anchor_call("anchor.grab_window", h, out),
                 CtlEvent::Hover(h) => {
                     if settings::hover_haptics() {
                         Self::haptic(out, h, 0.15, 15);
@@ -874,12 +878,14 @@ impl Dashboard {
         let wl = model::window_layout(&layout, &settings, halcyon_layout::spec::ANCHOR_DISTANCE_DEFAULT, self.st.visible);
         const MIN_CHROME_FRACTION: f32 = 0.8;
         let mut size = settings.main_slot_size(layout.gap());
+        self.docked = false;
         if let Some(primary) = halcyon_layout::predict::main_window(&layout)
             && let Some(tile) = wl.panels.iter().find(|p| {
                 p.window == primary && p.instance == WindowInstance::Tile && p.popup_of.is_none()
             })
         {
             size = (size * MIN_CHROME_FRACTION).max(glam::Vec2::from_array(tile.size_m));
+            self.docked = true;
         } else {
             // No main window: follow the default rectangle at the slider's scale, as a window would.
             let scaled = size * settings.window_scale.clamp(halcyon_layout::spec::WINDOW_SCALE_MIN, halcyon_layout::spec::WINDOW_SCALE_MAX);
@@ -1204,6 +1210,8 @@ impl Module for Dashboard {
                 self.scale.release(self.now_ns);
             }
         }
+        let covered = self.extra.page.is_open() || self.pages.current().is_some();
+        self.ctl.set_docked(self.docked && !covered);
         self.controls_bottom = self.ctl.output(&frame, &self.scale, !patchbay_open, &mut out)
             .or_else(|| patchbay_open.then(|| self.ctl.bottom(&frame)));
         self.rail.output(&frame, self.extra.page.values.ui_language, self.power_armed.is_some(), self.full, &mut out);
