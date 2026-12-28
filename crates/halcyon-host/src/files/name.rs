@@ -20,13 +20,7 @@ pub fn check(name: &str) -> Result<String, &'static str> {
     }
 }
 
-/// Where the extension begins, dot included: at the end, if there is none.
-pub fn extension(name: &str, folder: bool) -> usize {
-    let end = name.len();
-    let Some(dot) = name.rfind('.').filter(|d| *d > 0 && *d + 1 < end && !folder) else { return end };
-    // "backup.tar.gz"
-    name[..dot].strip_suffix(".tar").filter(|s| !s.is_empty()).map_or(dot, str::len)
-}
+pub use halcyon_jobs::extension;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Typed {

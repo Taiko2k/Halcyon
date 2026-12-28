@@ -1,0 +1,54 @@
+# Building and installing Halcyon
+
+The [README](README.md) has the short version. This is the rest.
+
+## Build options
+
+`tools/build-host.sh` builds everything into `target/host` and says what to install if something is missing.
+
+- **Speech:** it uses ROCm if that is installed, else Vulkan. Choose with `HALCYON_VOICE_BACKEND=hip`, `vulkan` or `cpu`. With `cpu` you need neither ROCm nor the Vulkan packages (`shaderc`/`glslc` and the headers), but dictation is slower.
+- **Older processors:** Halcyon needs an x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015). For an older one, build on it with `GGML_NATIVE=ON tools/build-host.sh`.
+- **Without SteamVR:** `tools/build-host.sh --no-openvr`.
+- **Rust from your distribution:** instead of `rustup target add`, install its WASM package (Arch: `rust-wasm`, Fedora: `rust-std-static-wasm32-unknown-unknown`).
+
+Halcyon loads files from this folder. If you move it, build again and press **Repair** in the launcher.
+
+## Optional programs
+
+- `pactl`, `pw-dump` and `pw-link` (PulseAudio and PipeWire command line tools): audio devices and the patchbay
+- `ffmpeg`: video, video conversion and some audio formats
+- ImageMagick (`magick`) and Python 3: image conversion. JPEG XL also needs `cjxl` and `djxl`
+- Ollama and a GPU with lots of VRAM: the local LLM
+
+Speech models are offered for download in the headset the first time you use dictation.
+
+## The launcher
+
+`tools/start-launcher.sh` shows the launcher's window and adds it to the app menu. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
+
+GNOME shows tray icons only with an extension such as AppIndicator. Without a tray, the launcher shows its window instead.
+
+Moving and copying files and converting videos happens in the launcher, so this goes on if Halcyon stops. Videos that finish while Halcyon is gone are put in `Videos/Halcyon`.
+
+## Without the launcher
+
+| | |
+|---|---|
+| GNOME extension | `tools/install-extension.sh`, then log out and back in |
+| KDE bridge | `tools/install-kde.sh` |
+| Envision | `tools/install-envision-host-plugin.sh`, then enable "Halcyon" in Envision's plugin list |
+| SteamVR | Quit SteamVR, then `tools/install-steamvr.py`. To start Halcyon with SteamVR, turn it on in SteamVR's settings under **Startup / Shutdown > Choose Startup Overlay Apps** |
+| Start Halcyon | `tools/halcyon-host-run.sh`, with Monado or SteamVR running |
+
+## Uninstalling
+
+`tools/uninstall.py` removes:
+
+- **GNOME:** the extension.
+- **KDE Plasma:** the bridge's two files (its permission to use KWin, and how D-Bus starts it).
+- **Launcher:** its entry in the app menu.
+- **Envision:** the Halcyon plugin and its entry in the plugin list.
+- **SteamVR:** the files Halcyon wrote for it, its entry in SteamVR's app list and its autostart setting. If you changed Halcyon's bindings in SteamVR, SteamVR keeps those itself.
+- **Monado:** nothing to remove. If the playspace is still shifted, restart Monado.
+
+`--only gnome|kde|launcher|envision|steamvr` removes just one of them. Screenshots in `Pictures/Halcyon` are kept.

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Undo tools/install-extension.sh, install-kde.sh, install-envision-host-plugin.sh and install-steamvr.py.
+"""Undo tools/install-extension.sh, install-kde.sh, install-envision-host-plugin.sh, install-steamvr.py
+and the launcher's entry in the app menu.
 
   tools/uninstall.py             remove the GNOME extension, the KDE bridge, the Envision plugin and the SteamVR entry
   tools/uninstall.py --purge     also delete Halcyon's settings, speech models and logs (asks first)
+  tools/uninstall.py --only PART remove one of them: gnome, kde, envision, steamvr or launcher
   tools/uninstall.py --dry-run   only show what would be removed
 
 Only removes files Halcyon is known to create; anything else in its folders is left and listed.
@@ -30,6 +32,8 @@ STEAMVR = [
     "halcyon.vrmanifest", "actions.json", "bindings_knuckles.json", "bindings_oculus_touch.json",
     "bindings_vive_controller.json", "bindings_holographic_controller.json", "bindings_generic.json",
 ]
+LAUNCHER = "org.halcyon.Launcher.desktop"
+ICON = "icons/hicolor/scalable/apps/halcyon-vr.svg"
 STEAMVR_KEY = "org.halcyon.host"
 AUDIO_RECOVERY = ("audio-session.json", "patchbay-recovery.json")
 
@@ -165,10 +169,20 @@ def envision():
 
     for p in ours:
         remove(p)
-    if len(ours) == len(PLUGINS):
-        remove(DATA / "icons/hicolor/scalable/apps/halcyon-vr.svg")
+    if len(ours) == len(PLUGINS) and not there(apps / LAUNCHER):
+        remove(DATA / ICON)
     if not dry and shutil.which("update-desktop-database") and apps.is_dir():
         subprocess.run(["update-desktop-database", str(apps)], stderr=subprocess.DEVNULL)
+
+
+def launcher():
+    """Its entry in the app menu. The program itself is part of the build."""
+    entry = DATA / "applications" / LAUNCHER
+    if not there(entry):
+        return
+    remove(entry)
+    if not there(DATA / "applications" / PLUGINS[0]):
+        remove(DATA / ICON)
 
 
 def steamvr():
@@ -249,13 +263,21 @@ def main():
     ap.add_argument("--purge", action="store_true", help="also delete settings, speech models and logs")
     ap.add_argument("--dry-run", action="store_true", help="only show what would be removed")
     ap.add_argument("--yes", action="store_true", help="do not ask before --purge deletes")
+    ap.add_argument("--only", choices=["gnome", "kde", "envision", "steamvr", "launcher"], metavar="PART", help="remove only this")
     args = ap.parse_args()
+    if args.only and args.purge:
+        ap.error("--only and --purge do not go together")
     dry = args.dry_run
+    if args.only in ("envision", "steamvr", "launcher"):
+        return {"envision": envision, "steamvr": steamvr, "launcher": launcher}[args.only]()
     if running("halcyon-host") and not dry:
         sys.exit("Halcyon is running. Quit it first, then run this again.")
+    if args.only:
+        return {"gnome": extension, "kde": kde}[args.only]()
     had_extension = there(DATA / "gnome-shell/extensions" / UUID)
     extension()
     kde()
+    launcher()
     envision()
     steamvr()
     if args.purge:

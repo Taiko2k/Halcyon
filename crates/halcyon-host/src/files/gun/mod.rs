@@ -26,7 +26,10 @@ use super::gizmo::{self, Design, InputDesign, Takes, Value};
 use super::look::{GunFace, Kind, Look};
 use super::object::{self, Body, EM, NODE_DROP_EM, Node};
 use super::preview::{Entry, Found};
-use super::{Feel, Files, Object, PANELS, Pose, REPEAT, Stuff, make};
+use halcyon_jobs::link::Launcher;
+use halcyon_jobs::wire::Files as Batch;
+
+use super::{Feel, Files, Object, PANELS, Pose, REPEAT, Stuff};
 use crate::gfx::icons::Icons;
 use crate::gfx::mesh;
 pub use latch::Latch;
@@ -239,20 +242,15 @@ pub(super) fn hold(b: &mut Body, hand: usize, at: Pose) {
 }
 
 /// Not for a frame loop. A file goes nowhere if it is there already, by whatever way.
-fn deliver(folder: &Path, file: &Path, moved: bool) -> Did {
+fn deliver(launcher: &Launcher, folder: &Path, file: &Path, moved: bool) -> Did {
     use std::os::unix::fs::MetadataExt;
     let place = |p: &Path| p.metadata().ok().map(|m| (m.dev(), m.ino()));
     if place(folder).is_some() && file.parent().and_then(place) == place(folder) {
         return Did::Placed(Vec::new(), Some("It comes from there".into()));
     }
-    if !moved {
-        let (done, problem) = make::put(folder, &[file.into()], false);
-        return Did::Placed(done, problem);
-    }
-    match make::send(folder, file) {
-        Ok(to) => Did::Placed(vec![(file.into(), to)], None),
-        Err(why) => Did::Placed(Vec::new(), Some(why)),
-    }
+    let (folder, files) = (folder.to_path_buf(), vec![file.to_path_buf()]);
+    let (done, problem) = launcher.files(if moved { Batch::Place { folder, files, moved } } else { Batch::Put { folder, files, moved } });
+    Did::Placed(done, problem)
 }
 
 fn short(p: &Path) -> String {
@@ -544,7 +542,8 @@ impl Files {
             }
             for Order { path, moved, folder } in gun.shots.ready() {
                 let work = Work::Send { object: id, path: path.clone(), to: folder.clone(), moved };
-                self.desk.run(After::Gun(work), move || deliver(&folder, &path, moved));
+                let launcher = self.launcher.clone();
+                self.desk.run(After::Gun(work), move || deliver(&launcher, &folder, &path, moved));
             }
             gun.says = gun.says.take().filter(|s| now < s.2);
             gun.bolts.retain(|b| now - b.since < BOLT);

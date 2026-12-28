@@ -15,6 +15,8 @@ halcyon-host [options]
   --no-stream            XR without a dashboard stream (no extension, no Mutter): env, lasers, module panels
   --runtime auto|openxr|openvr  VR backend (default auto, overrides HALCYON_RUNTIME)
   --headless             no VR runtime: standalone Vulkan, fixed head, no stream (dev control + modules only)
+  --launcher | --no-launcher  start the launcher if it does not run (default: not with --headless);
+                         one that runs already is used all the same
   --show APP_ID          ask the extension to show an app once the stream runs
   --size WxH  --scale S  --stream-fps N
   --distance M           anchor distance in front of the head (1.2)
@@ -73,6 +75,8 @@ pub struct Args {
     pub headless: bool,
     pub headless_bridge: bool,
     pub no_stream: bool,
+    /// Whether to start the launcher, if that was said.
+    pub launcher: Option<bool>,
     pub show: Option<String>,
     pub size: (u32, u32),
     pub scale: f64,
@@ -169,6 +173,7 @@ pub fn parse() -> Result<Args> {
         headless: false,
         headless_bridge: false,
         no_stream: false,
+        launcher: None,
         show: None,
         // The GNOME scale is applied to this physical stream size.
         size: if direct { (1920, 1080) } else { (3840, 2160) },
@@ -236,6 +241,8 @@ pub fn parse() -> Result<Args> {
                 a.headless_bridge = true;
             }
             "--no-stream" => a.no_stream = true,
+            "--launcher" => a.launcher = Some(true),
+            "--no-launcher" => a.launcher = Some(false),
             "--show" => a.show = Some(val("APP_ID")?),
             "--size" => {
                 let s = val("WxH")?;

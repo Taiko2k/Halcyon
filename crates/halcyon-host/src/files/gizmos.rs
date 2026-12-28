@@ -1,6 +1,7 @@
 //! What gizmos do among the objects: they come out of the drawer, get what they need by wire, by a
 //! click or by being brought together with something, work, and send out their results.
 
+use halcyon_jobs::wire::Files as Batch;
 use std::path::{Path, PathBuf};
 
 use glam::Vec3;
@@ -191,8 +192,9 @@ impl Files {
         let ours = files.iter().all(|f| self.temp.holds(f));
         o.busy = moved;
         o.tell(if moved { "Moving" } else { "Copying" }, false, self.now, f64::INFINITY);
+        let launcher = self.launcher.clone();
         self.desk.run(After::Put { object: item, moved, dismiss }, move || {
-            let (done, problem) = if moved && ours { make::give(&folder, &files) } else { make::put(&folder, &files, moved) };
+            let (done, problem) = launcher.files(if moved && ours { Batch::Give { folder, files } } else { Batch::Put { folder, files, moved } });
             Did::Placed(done, problem)
         });
     }
@@ -770,8 +772,9 @@ impl Files {
             let (files, folder) = (o.files.clone(), folder.clone());
             o.busy = new;
             let after = if new { After::Result { object: *r, gizmo: id } } else { After::Copies { gizmo: id } };
+            let launcher = self.launcher.clone();
             self.desk.run(after, move || {
-                let (done, problem) = if new { make::give(&folder, &files) } else { make::put(&folder, &files, false) };
+                let (done, problem) = launcher.files(if new { Batch::Give { folder, files } } else { Batch::Put { folder, files, moved: false } });
                 Did::Placed(done, problem)
             });
         }

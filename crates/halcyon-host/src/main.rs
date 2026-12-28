@@ -15,6 +15,7 @@ mod gfx;
 mod haptics;
 mod input;
 mod keymap;
+mod launcher;
 mod logging;
 mod media;
 mod modules;

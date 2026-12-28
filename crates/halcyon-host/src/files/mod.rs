@@ -53,7 +53,6 @@ pub mod gun;
 mod handoff;
 mod link;
 pub mod look;
-mod make;
 mod menu;
 pub mod name;
 pub mod object;
@@ -68,7 +67,6 @@ mod target;
 // Not in use yet. Remove the attribute with the first use.
 #[cfg_attr(not(test), expect(dead_code))]
 pub mod text;
-mod temp;
 #[cfg(test)]
 mod together;
 mod wire;
@@ -101,6 +99,8 @@ pub use printer::meshes;
 pub use object::Node;
 use object::{Body, DOTS_RADIUS_EM, EM, GAP_EM, Round, State};
 use preview::{About, Entry, Found, Listing, Loader, What};
+use halcyon_jobs::link::Launcher;
+use halcyon_jobs::{make, temp};
 use temp::Temp;
 
 /// Next after the window controls' id.
@@ -697,6 +697,8 @@ pub struct Files {
     feel: Vec<Feel>,
     /// The runtime shows no models, only panels: the gun is a picture.
     pub flat_guns: bool,
+    /// It copies and moves files, so that this goes on without us.
+    launcher: Launcher,
 }
 
 impl Files {
@@ -706,7 +708,8 @@ impl Files {
         let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(home).unwrap_or_else(std::env::temp_dir).join("halcyon");
         let mut files = Self::with_cache(icons, desktop, cache);
         files.add_maker(Box::new(crop::Cropper::new(files.temp.clone(), crate::panels::dashboard_settings::folder().ok())));
-        files.add_maker(Box::new(convert::Converter::new(files.temp.clone(), convert::config())));
+        files.launcher = Launcher::at(halcyon_jobs::wire::socket());
+        files.add_maker(Box::new(convert::Converter::new(files.temp.clone(), convert::config(), files.launcher.clone())));
         files.add_maker(Box::new(gun::Maker));
         if let Some(s) = scaffolds::Scaffolds::new(files.icons.clone(), files.cache.join("temporary")) {
             files.add_maker(Box::new(s));
@@ -782,6 +785,7 @@ impl Files {
             cache,
             tidied: f64::NEG_INFINITY,
             makers: Vec::new(),
+            launcher: Launcher::none(),
             experimental: false,
             crops: Default::default(),
             jobs: 0,
@@ -4400,7 +4404,7 @@ mod tests {
             dir.join(name)
         };
         let (long, short) = (clip("long.mp4", 90), clip("short.mp4", 1));
-        r.files.add_maker(Box::new(convert::Converter::new(r.files.temp.clone(), dir.join("config/settings.json"))));
+        r.files.add_maker(Box::new(convert::Converter::new(r.files.temp.clone(), dir.join("config/settings.json"), Launcher::none())));
         let id = r.taken(convert::VIDEO, Vec3::new(0.0, 1.2, -1.0));
         fn of(f: &Files, id: u32) -> &Gizmo {
             let Stuff::Gizmo(g) = &f.objects[&id].stuff else { panic!() };

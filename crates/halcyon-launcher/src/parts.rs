@@ -1,0 +1,437 @@
+//! What connects Halcyon with the rest of the computer: the desktop's bridge, Envision and SteamVR.
+//! Whether each is there and on, and changing that. The scripts in tools/ install and remove.
+//! None of it is for the thread of the window.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use gtk::gio;
+use gtk::gio::prelude::*;
+use serde_json::{Value, json};
+use zbus::zvariant::OwnedValue;
+
+const UUID: &str = "halcyon@halcyon.local";
+const STEAMVR_KEY: &str = "org.halcyon.host";
+/// Of the shell's states of an extension.
+const ACTIVE: f64 = 1.0;
+const FAILED: [f64; 2] = [3.0, 4.0];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    Bridge,
+    Envision,
+    SteamVr,
+}
+
+pub const ALL: [Part; 3] = [Part::Bridge, Part::Envision, Part::SteamVr];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    None,
+    Off,
+    On,
+    /// Something is to be done elsewhere first.
+    Wait,
+    /// It leads to where Halcyon is not, or no longer.
+    Broken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Installed,
+    On,
+    Off,
+    Removed,
+}
+
+pub fn kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|x| x == "KDE"))
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Bridge if kde() => "KDE bridge",
+            Part::Bridge => "GNOME extension",
+            Part::Envision => "Envision",
+            Part::SteamVr => "SteamVR",
+        }
+    }
+
+    /// The program that writes its settings back when it ends, over ours.
+    fn keeper(self) -> Option<&'static str> {
+        match self {
+            Part::Bridge => None,
+            Part::Envision => Some("envision"),
+            Part::SteamVr => Some("vrserver"),
+        }
+    }
+}
+
+/// The user's processes with this name.
+pub fn processes(name: &str) -> Vec<i32> {
+    let uid = unsafe { libc::getuid() };
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+    all.filter_map(|e| {
+        let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+        let ours = e.metadata().ok()?.uid() == uid && fs::read_to_string(e.path().join("comm")).ok()?.trim_end() == name;
+        ours.then_some(pid)
+    }).collect()
+}
+
+pub struct Places {
+    /// The folder Halcyon was built in.
+    pub root: PathBuf,
+    /// With its programs.
+    pub programs: PathBuf,
+    data: PathBuf,
+    config: PathBuf,
+}
+
+fn base(var: &str, otherwise: &str) -> PathBuf {
+    let set = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
+    set.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(otherwise))
+}
+
+impl Places {
+    pub fn find() -> Option<Self> {
+        let programs = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        // Or it was built into a folder elsewhere.
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+        let root = programs.ancestors().chain(built).find(|a| a.join("tools/halcyon-host-run.sh").is_file())?.to_path_buf();
+        Some(Self { root, programs, data: base("XDG_DATA_HOME", ".local/share"), config: base("XDG_CONFIG_HOME", ".config") })
+    }
+
+    fn envision_entry(&self) -> PathBuf {
+        self.data.join("applications/halcyon.desktop")
+    }
+
+    fn manifest(&self) -> PathBuf {
+        self.data.join("halcyon/openvr/halcyon.vrmanifest")
+    }
+
+    /// SteamVR's folder for settings.
+    fn steamvr(&self) -> Option<PathBuf> {
+        let list = read(&self.config.join("openvr/openvrpaths.vrpath"))?;
+        list["config"].as_array()?.iter().filter_map(Value::as_str).map(PathBuf::from).find(|p| p.is_dir())
+    }
+
+    fn autostart(&self) -> Option<PathBuf> {
+        Some(self.steamvr()?.join(format!("vrappconfig/{STEAMVR_KEY}.vrappconfig")))
+    }
+}
+
+fn read(file: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+
+/// Through a link, and never half of it.
+fn write(file: &Path, value: &Value) -> Result<(), String> {
+    let why = |e: std::io::Error| format!("{} can't be written: {e}", file.file_name().unwrap_or_default().to_string_lossy());
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if let Some(p) = real.parent() {
+        fs::create_dir_all(p).map_err(why)?;
+    }
+    let new = real.with_file_name(format!(".{}.halcyon-{}", real.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let made = fs::write(&new, serde_json::to_vec_pretty(value).unwrap_or_default()).and_then(|()| {
+        if let Ok(m) = real.metadata() {
+            fs::set_permissions(&new, m.permissions())?;
+        }
+        fs::rename(&new, &real)
+    });
+    made.inspect_err(|_| drop(fs::remove_file(&new))).map_err(why)
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+}
+
+/// The value of a line of a desktop file, without quotes.
+fn entry(file: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(file).ok()?;
+    text.lines().find_map(|l| Some(l.strip_prefix(key)?.strip_prefix('=')?.trim().trim_matches('"').to_owned()))
+}
+
+pub struct Parts {
+    places: Places,
+    bus: Option<zbus::blocking::Connection>,
+    /// To be done when the program that is in the way has ended.
+    later: BTreeMap<Part, Want>,
+    /// What went wrong last.
+    trouble: BTreeMap<Part, String>,
+}
+
+/// One part as it is shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub state: State,
+    pub trouble: Option<String>,
+}
+
+impl Parts {
+    pub fn new(places: Places, bus: Option<zbus::blocking::Connection>) -> Self {
+        Self { places, bus, later: BTreeMap::new(), trouble: BTreeMap::new() }
+    }
+
+    /// Something waits for another program to end.
+    pub fn waits(&self) -> bool {
+        !self.later.is_empty()
+    }
+
+    pub fn look(&self, part: Part) -> Look {
+        let state = if self.later.contains_key(&part) { State::Wait } else { self.state(part) };
+        Look { state, trouble: self.trouble.get(&part).cloned() }
+    }
+
+    fn state(&self, part: Part) -> State {
+        let on = |yes: bool| if yes { State::On } else { State::Off };
+        let p = &self.places;
+        match part {
+            Part::Bridge if kde() => {
+                let [app, service] = self.kde_files();
+                match entry(&app, "Exec") {
+                    None => State::None,
+                    Some(exec) if !same(Path::new(&exec), &p.programs.join("halcyon-kde-bridge")) => State::Broken,
+                    Some(_) => on(service.exists()),
+                }
+            }
+            Part::Bridge => self.extension(),
+            Part::Envision => {
+                let Some(exec) = entry(&p.envision_entry(), "Exec") else { return State::None };
+                if !same(Path::new(&exec), &p.root.join("tools/halcyon-host-run.sh")) {
+                    return State::Broken;
+                }
+                let list = read(&p.config.join("envision/envision.json"));
+                on(list.is_some_and(|l| l["xr_plugins"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|s| Path::new(s) == p.envision_entry())))))
+            }
+            Part::SteamVr => {
+                let Some(folder) = p.steamvr() else { return State::None };
+                let manifest = p.manifest();
+                let listed = read(&folder.join("appconfig.json")).is_some_and(|l| l["manifest_paths"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|s| Path::new(s) == manifest))));
+                let Some(about) = read(&manifest).filter(|_| listed) else { return State::None };
+                let program = about["applications"][0]["binary_path_linux"].as_str().unwrap_or_default();
+                if !same(Path::new(program), &p.programs.join("halcyon-host")) {
+                    return State::Broken;
+                }
+                on(p.autostart().and_then(|f| read(&f)).is_some_and(|v| v["autolaunch"] == true))
+            }
+        }
+    }
+
+    fn kde_files(&self) -> [PathBuf; 2] {
+        [self.places.data.join("applications/org.halcyon.kde-bridge.desktop"), self.places.data.join("dbus-1/services/org.halcyon.Bridge.service")]
+    }
+
+    fn extension(&self) -> State {
+        let link = self.places.data.join("gnome-shell/extensions").join(UUID);
+        let Ok(meta) = link.symlink_metadata() else { return State::None };
+        // A copy of it is somebody's own business.
+        if meta.is_symlink() && !same(&link, &self.places.root.join("gnome-extension").join(UUID)) {
+            return State::Broken;
+        }
+        let Some(info) = self.shell("GetExtensionInfo").and_then(|m| m.body().deserialize::<std::collections::HashMap<String, OwnedValue>>().ok()) else {
+            return if self.listed() { State::On } else { State::Off };
+        };
+        let number = |k: &str| info.get(k).and_then(|v| f64::try_from(v).ok());
+        match number("state") {
+            // The shell looks for new ones only when it starts.
+            None => State::Wait,
+            Some(s) if s == ACTIVE => State::On,
+            Some(s) if FAILED.contains(&s) => State::Wait,
+            Some(_) => State::Off,
+        }
+    }
+
+    fn shell(&self, method: &str) -> Option<zbus::Message> {
+        let to = "org.gnome.Shell.Extensions";
+        self.bus.as_ref()?.call_method(Some(to), "/org/gnome/Shell/Extensions", Some(to), method, &(UUID,)).ok()
+    }
+
+    fn listed(&self) -> bool {
+        gnome().is_some_and(|s| s.strv("enabled-extensions").iter().any(|e| e == UUID))
+    }
+
+    /// Does it, or notes it for when it can be done. Takes a while.
+    pub fn set(&mut self, part: Part, want: Want) {
+        self.trouble.remove(&part);
+        self.later.remove(&part);
+        if part.keeper().is_some_and(|k| !processes(k).is_empty()) {
+            self.later.insert(part, want);
+            return;
+        }
+        let done = match want {
+            Want::Installed => self.install(part),
+            Want::On => self.turn(part, true),
+            Want::Off => self.turn(part, false),
+            Want::Removed => self.run("python3", &["tools/uninstall.py", "--yes", "--only", match part {
+                Part::Bridge if kde() => "kde",
+                Part::Bridge => "gnome",
+                Part::Envision => "envision",
+                Part::SteamVr => "steamvr",
+            }]),
+        };
+        if let Err(why) = done {
+            log::warn!("{}: {why}", part.name());
+            self.trouble.insert(part, why);
+        }
+    }
+
+    /// Does what has waited, where nothing is in the way any more.
+    pub fn catch_up(&mut self) {
+        let ready: Vec<_> = self.later.iter().filter(|(p, _)| p.keeper().is_none_or(|k| processes(k).is_empty())).map(|(p, w)| (*p, *w)).collect();
+        for (part, want) in ready {
+            self.set(part, want);
+        }
+    }
+
+    fn install(&self, part: Part) -> Result<(), String> {
+        match part {
+            Part::Bridge if kde() => self.run("bash", &["tools/install-kde.sh"]),
+            Part::Bridge => {
+                self.run("bash", &["tools/install-extension.sh"])?;
+                // For after the next login; a shell that doesn't know it yet can't be asked.
+                self.turn(part, true)
+            }
+            Part::Envision => {
+                self.run("bash", &["tools/install-envision-host-plugin.sh"])?;
+                self.turn(part, true)
+            }
+            Part::SteamVr => {
+                self.run("python3", &["tools/install-steamvr.py"])?;
+                self.turn(part, true)
+            }
+        }
+    }
+
+    fn turn(&self, part: Part, on: bool) -> Result<(), String> {
+        let p = &self.places;
+        match part {
+            Part::Bridge if kde() => {
+                if on {
+                    return self.run("bash", &["tools/install-kde.sh"]);
+                }
+                // Without this, nothing starts it; it still may use KWin.
+                fs::remove_file(&self.kde_files()[1]).map_err(|e| format!("It can't be turned off: {e}"))?;
+                if let Some(bus) = &self.bus {
+                    let _ = bus.call_method(Some("org.freedesktop.DBus"), "/", Some("org.freedesktop.DBus"), "ReloadConfig", &());
+                }
+                Ok(())
+            }
+            Part::Bridge => {
+                let done = self.shell(if on { "EnableExtension" } else { "DisableExtension" }).and_then(|m| m.body().deserialize::<bool>().ok());
+                if done == Some(true) {
+                    return Ok(());
+                }
+                let s = gnome().ok_or("GNOME's settings were not found")?;
+                let set = |key: &str, has: bool| {
+                    let mut all: Vec<String> = s.strv(key).iter().map(ToString::to_string).filter(|e| e != UUID).collect();
+                    if has {
+                        all.push(UUID.into());
+                    }
+                    s.set_strv(key, all.iter().map(String::as_str).collect::<Vec<_>>())
+                };
+                set("enabled-extensions", on).and_then(|()| set("disabled-extensions", false)).map_err(|e| e.to_string())?;
+                gio::Settings::sync();
+                Ok(())
+            }
+            Part::Envision => {
+                let file = p.config.join("envision/envision.json");
+                let mut conf = read(&file).filter(Value::is_object).ok_or("Start Envision once first")?;
+                let own = p.envision_entry();
+                let mut list: Vec<Value> = conf["xr_plugins"].as_array().cloned().unwrap_or_default();
+                list.retain(|x| x.as_str().is_none_or(|s| Path::new(s) != own));
+                if on {
+                    list.push(json!(own));
+                }
+                conf["xr_plugins"] = list.into();
+                write(&file, &conf)
+            }
+            Part::SteamVr => {
+                let file = p.autostart().ok_or("Start SteamVR once first")?;
+                let mut conf = read(&file).filter(Value::is_object).unwrap_or_else(|| json!({"last_launch_time": "0"}));
+                conf["autolaunch"] = on.into();
+                write(&file, &conf)
+            }
+        }
+    }
+
+    /// Its last line says what went wrong.
+    fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
+        // The scripts look for the programs in <target>/release.
+        let target = self.places.programs.parent().unwrap_or(&self.places.programs);
+        let out = Command::new(program).args(args).current_dir(&self.places.root).env("CARGO_TARGET_DIR", target).stdin(Stdio::null()).output().map_err(|e| format!("{program} can't be started: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        Err(said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("That didn't work").trim().to_owned())
+    }
+}
+
+fn gnome() -> Option<gio::Settings> {
+    // Making one without its schema would end the program.
+    gio::SettingsSchemaSource::default()?.lookup("org.gnome.shell", true)?;
+    Some(gio::Settings::new("org.gnome.shell"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(name: &str) -> Parts {
+        let dir = std::env::temp_dir().join(format!("halcyon-parts-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let places = Places { root, programs: dir.join("release"), data: dir.join("data"), config: dir.join("config") };
+        for d in [&places.programs, &places.data.join("applications"), &places.config.join("envision"), &places.config.join("openvr")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(places.programs.join("halcyon-host"), "").unwrap();
+        Parts::new(places, None)
+    }
+
+    #[test]
+    fn envision_keeps_its_other_plugins() {
+        let p = parts("envision");
+        assert_eq!(p.state(Part::Envision), State::None);
+        let entry = p.places.envision_entry();
+        fs::write(&entry, "[Desktop Entry]\nExec=\"/moved/tools/halcyon-host-run.sh\"\n").unwrap();
+        assert_eq!(p.state(Part::Envision), State::Broken);
+        fs::write(&entry, format!("[Desktop Entry]\nExec=\"{}/tools/halcyon-host-run.sh\"\n", p.places.root.display())).unwrap();
+        assert_eq!(p.state(Part::Envision), State::Off);
+        assert!(p.turn(Part::Envision, true).is_err(), "Envision has no settings yet");
+        let file = p.places.config.join("envision/envision.json");
+        fs::write(&file, r#"{"z":1,"xr_plugins":["/other.desktop"],"a":{"y":2,"b":3}}"#).unwrap();
+        p.turn(Part::Envision, true).unwrap();
+        assert_eq!(p.state(Part::Envision), State::On);
+        p.turn(Part::Envision, false).unwrap();
+        assert_eq!(p.state(Part::Envision), State::Off);
+        let left: String = fs::read_to_string(&file).unwrap().split_whitespace().collect();
+        assert_eq!(left, r#"{"z":1,"xr_plugins":["/other.desktop"],"a":{"y":2,"b":3}}"#);
+        fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn steamvr_starts_it_only_when_that_is_on() {
+        let p = parts("steamvr");
+        assert_eq!(p.state(Part::SteamVr), State::None);
+        let steam = p.places.config.join("steam");
+        fs::create_dir_all(&steam).unwrap();
+        write(&p.places.config.join("openvr/openvrpaths.vrpath"), &json!({"config": [steam]})).unwrap();
+        write(&steam.join("appconfig.json"), &json!({"manifest_paths": [p.places.manifest()]})).unwrap();
+        let about = |exe: &Path| write(&p.places.manifest(), &json!({"applications": [{"binary_path_linux": exe}]})).unwrap();
+        about(Path::new("/moved/halcyon-host"));
+        assert_eq!(p.state(Part::SteamVr), State::Broken);
+        about(&p.places.programs.join("halcyon-host"));
+        assert_eq!(p.state(Part::SteamVr), State::Off);
+        for (on, state) in [(true, State::On), (false, State::Off)] {
+            p.turn(Part::SteamVr, on).unwrap();
+            assert_eq!(p.state(Part::SteamVr), state);
+        }
+        fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
+    }
+}

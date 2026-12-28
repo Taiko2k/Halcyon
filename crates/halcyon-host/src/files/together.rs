@@ -287,7 +287,7 @@ fn other_inputs_go_to_files_of_the_page_and_in_an_open_folder() {
     let dir = b.r.dir.clone();
     let temp = b.r.files.temp.clone();
     b.r.files.add_maker(Box::new(crop::Cropper::new(temp.clone(), None)));
-    b.r.files.add_maker(Box::new(convert::Converter::new(temp, dir.join("cache"))));
+    b.r.files.add_maker(Box::new(convert::Converter::new(temp, dir.join("cache"), halcyon_jobs::link::Launcher::none())));
     for f in ["a.png", "b.mp4"] {
         std::fs::write(dir.join(f), "not a real one").unwrap();
     }

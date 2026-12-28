@@ -7,7 +7,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::temp::Temp;
+use crate::temp::Temp;
 use super::facts::Facts;
 use super::plan::{self, CONTAINERS, INPUT, PARTIAL};
 use super::program::{Run, Stop, Trouble};

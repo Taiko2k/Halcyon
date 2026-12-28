@@ -192,6 +192,12 @@ pub fn run(args: Args) -> Result<()> {
 
     let kind = if args.headless { None } else { Some(select::detect(args.runtime)?) };
     log::info!("runtime selection: {kind:?}");
+    let runtime = match kind {
+        Some(RuntimeKind::OpenXr) => "Monado",
+        Some(RuntimeKind::OpenVr) => "SteamVR",
+        None => "",
+    };
+    let launcher = crate::launcher::Launcher::connect(runtime, args.launcher.unwrap_or(!args.headless));
 
     // ------------------------------------------------------------ dev control + modules
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
@@ -218,7 +224,7 @@ pub fn run(args: Args) -> Result<()> {
         _ => None,
     };
     let connectors_before = conn.as_ref().map(|c| mutter::current_connectors(c).unwrap_or_default()).unwrap_or_default();
-    let result = run_inner(&args, kind, conn.as_ref(), link, connector, icons, &mut modules, dev_rx, snapshot, ctx);
+    let result = run_inner(&args, kind, conn.as_ref(), link, connector, icons, &mut modules, dev_rx, snapshot, ctx, &launcher);
     if let Some(c) = &conn {
         std::thread::sleep(Duration::from_millis(500));
         let after = mutter::current_connectors(c).unwrap_or_default();
@@ -245,6 +251,7 @@ fn run_inner(
     dev_rx: mpsc::Receiver<Request>,
     snapshot: Arc<Mutex<Snapshot>>,
     ctx: Recorder,
+    launcher: &crate::launcher::Launcher,
 ) -> Result<()> {
     let mut bridge: Option<Bridge> = match &link {
         Some(Link::Real(b)) => Some(b.clone()),
@@ -651,6 +658,12 @@ fn run_inner(
                 Some(x) if running => x.request_exit()?,
                 _ => break 'main,
             }
+        }
+
+        // ---- the launcher shows how many windows are here, and can send them back
+        launcher.windows(link.as_ref().map_or(0, |l| l.state().windows.load(Ordering::Relaxed).max(0) as usize));
+        if launcher.recalled() {
+            send_bridge(cmd_tx.as_ref(), &mut stage, start.elapsed().as_secs_f64(), "HideAll", "[]");
         }
 
         // ---- GNOME extension: notice while it is not connected, then the normal startup steps

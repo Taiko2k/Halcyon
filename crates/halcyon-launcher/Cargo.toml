@@ -1,0 +1,16 @@
+[package]
+name = "halcyon-launcher"
+description = "Halcyon's launcher: a small window and a tray icon that start Halcyon, set it up, and do its longer work"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+halcyon-jobs = { path = "../halcyon-jobs" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+log = { workspace = true }
+env_logger = { workspace = true }
+# Other programs' settings are written back in the order they were in.
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"

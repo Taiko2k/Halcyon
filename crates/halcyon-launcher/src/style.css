@@ -1,0 +1,52 @@
+window.launcher, window.ask { background: #121215; color: #EFEDF4; font-family: "Adwaita Sans", Inter, Cantarell, "Noto Sans", sans-serif; font-size: 15px; border-radius: 14px; }
+window.launcher { border: 1px solid #2B2B33; }
+window.launcher button, window.ask button { background: none; border: 0; box-shadow: none; text-shadow: none; color: inherit; font-weight: normal; min-height: 0; min-width: 0; padding: 0; outline: 2px solid transparent; outline-offset: 3px; transition: background-color 120ms; }
+window.launcher button:focus-visible, window.ask button:focus-visible, window.launcher switch:focus-visible { outline: 2px solid #CFC4F5; outline-offset: 3px; }
+
+.top { min-height: 68px; padding: 0 20px 0 36px; }
+.mark { color: #CFC4F5; }
+window.launcher button.icon, window.launcher .jobs > button { min-width: 38px; min-height: 38px; border-radius: 19px; color: #A5A2AF; }
+window.launcher button.icon:hover, window.launcher .jobs > button:hover, window.launcher .jobs > button:checked { background: #24242B; color: #EFEDF4; }
+.badge { min-width: 8px; min-height: 18px; margin-top: 1px; padding: 0 5px; border-radius: 9px; background: #CFC4F5; color: #1B1726; font-size: 11px; font-weight: 700; }
+.badge.bad { background: #F0B37E; }
+
+.main-part { padding: 18px 36px 32px; }
+.title { font-size: 28px; font-weight: 500; letter-spacing: -0.4px; }
+.sub { color: #A5A2AF; }
+.sub.warn { color: #F0B37E; }
+.title + .sub { margin-top: 4px; }
+.go { margin: 24px 0 30px; }
+window.launcher button.big { min-height: 40px; padding: 10px 24px; border-radius: 12px; font-size: 17px; font-weight: 500; background: #1B1B20; }
+window.launcher button.big:hover { background: #24242B; }
+window.launcher button.big.main { background: #CFC4F5; color: #1B1726; font-weight: 600; }
+window.launcher button.big.main:hover { background: #DDD5F9; }
+window.launcher button.big:disabled { background: none; box-shadow: inset 0 0 0 1px #2B2B33; color: #A5A2AF; font-weight: 500; opacity: 1; filter: none; }
+
+.row { min-height: 71px; border-top: 1px solid #2B2B33; }
+.row .name { font-size: 17px; font-weight: 500; }
+.row .sub { font-size: 14px; }
+window.launcher button.btn, window.ask button.btn { min-height: 22px; padding: 6px 18px; border: 1px solid #777482; border-radius: 18px; }
+window.launcher button.btn:hover, window.ask button.btn:hover { background: #24242B; }
+window.launcher button.btn.main, window.ask button.btn.main { background: #CFC4F5; border-color: #CFC4F5; color: #1B1726; font-weight: 600; }
+window.launcher button.btn.main:hover, window.ask button.btn.main:hover { background: #DDD5F9; }
+window.launcher button.btn:disabled, window.launcher switch:disabled { opacity: 0.5; filter: none; }
+
+window.launcher switch { min-width: 36px; min-height: 16px; padding: 4px; border: 1px solid #777482; border-radius: 13px; background: none; box-shadow: none; outline: 2px solid transparent; }
+window.launcher switch > slider { min-width: 16px; min-height: 16px; margin: 0; border: 0; border-radius: 8px; background: #A5A2AF; box-shadow: none; }
+window.launcher switch > image { opacity: 0; -gtk-icon-size: 1px; margin: 0; padding: 0; }
+window.launcher switch:checked { background: #CFC4F5; border-color: #CFC4F5; }
+window.launcher switch:checked > slider { background: #1B1726; }
+.main-part.trayless { padding-bottom: 12px; }
+.no-tray { margin-top: 8px; color: #A5A2AF; font-size: 13px; }
+
+window.launcher popover > contents { padding: 4px 10px 4px 18px; background: #222228; color: #EFEDF4; border: 1px solid #3F3E46; border-radius: 14px; }
+.job { min-height: 61px; border-top: 1px solid #3A3A42; }
+.job:first-child { border-top: 0; }
+.job .sub { font-size: 14px; }
+.none { padding: 18px 0; color: #A5A2AF; }
+.job progressbar { margin-top: 9px; margin-right: 8px; }
+.job progressbar > trough { min-height: 3px; min-width: 40px; border: 0; border-radius: 2px; background: #3A3A42; box-shadow: none; }
+.job progressbar > trough > progress { min-height: 3px; border: 0; border-radius: 2px; background: #CFC4F5; box-shadow: none; }
+
+window.ask { background: #1B1B20; border: 1px solid #3F3E46; padding: 26px; }
+.question { font-size: 19px; font-weight: 500; }

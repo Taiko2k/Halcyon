@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build halcyon-host, halcyonctl, the KDE bridge and both WASM modules into target/host (run from anywhere).
+# Build halcyon-host, halcyonctl, the launcher, the KDE bridge and both WASM modules into target/host (run from anywhere).
 # Speech backend: ROCm/HIP when ROCm is installed, else Vulkan. Override with
 # HALCYON_VOICE_BACKEND=hip|vulkan|cpu. SteamVR (OpenVR) support is built in; --no-openvr leaves it
 # out (Monado only). Extra arguments go to the host `cargo build`.
@@ -25,6 +25,7 @@ need clang "clang and libclang (Arch: clang, Debian/Ubuntu: clang libclang-dev, 
 if command -v pkg-config >/dev/null 2>&1; then
   pkg-config --exists libpipewire-0.3 || missing+=("PipeWire headers (Arch: pipewire, Debian/Ubuntu: libpipewire-0.3-dev, Fedora: pipewire-devel)")
   pkg-config --exists xkbcommon || missing+=("xkbcommon headers (Arch: libxkbcommon, Debian/Ubuntu: libxkbcommon-dev, Fedora: libxkbcommon-devel)")
+  pkg-config --exists "gtk4 >= 4.14" || missing+=("GTK 4.14 or newer, with headers (Arch: gtk4, Debian/Ubuntu: libgtk-4-dev, Fedora: gtk4-devel)")
 else
   missing+=("pkg-config (Arch: pkgconf, Debian/Ubuntu: pkg-config, Fedora: pkgconf-pkg-config)")
 fi
@@ -84,6 +85,7 @@ fi
 echo "build-host: speech backend = $backend, OpenVR $([ "$openvr" = 1 ] && echo on || echo off)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/host}"
 cargo build --release -p halcyon-host "${flags[@]}" "${extra[@]}"
+cargo build --release -p halcyon-launcher
 cargo build --release -p halcyon-kde --bin halcyon-kde-bridge
 for m in dashboard agent; do
   cargo build --release --target wasm32-unknown-unknown \

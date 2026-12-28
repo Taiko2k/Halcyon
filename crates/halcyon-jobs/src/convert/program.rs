@@ -1,9 +1,9 @@
 //! Runs ffmpeg and ffprobe: with an open file as their input, far behind everything else in line for
-//! the processor and the disk, and never longer than Halcyon itself.
+//! the processor and the disk, and never longer than who started them.
 //!
 //! Each shares a process group with a guard, a shell that waits for the end of its input. Only
-//! Halcyon holds the other end, so when it goes away in whatever manner, the kernel closes that and
-//! the guard ends the group. (A signal at the parent's death would need a real fork of the host,
+//! we hold the other end, so when it goes away in whatever manner, the kernel closes that and
+//! the guard ends the group. (A signal at the parent's death would need a real fork of the process,
 //! which can hold up a frame.)
 
 use std::fs::File;
@@ -81,6 +81,13 @@ fn last_in_line(pid: u32) {
     }
 }
 
+/// It learns nothing of the user's environment, and its messages are not translated.
+fn command(program: &str) -> Command {
+    let mut c = Command::new(program);
+    c.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).env("LC_ALL", "C");
+    c
+}
+
 fn start(program: &str, args: &[String], input: Option<&File>, folder: &Path) -> Result<Group, Trouble> {
     let guard = Command::new("/bin/sh").args(["-c", GUARD]).env_clear().current_dir("/").process_group(0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| Trouble::say("Nothing can be started"))?;
     let id = guard.id() as i32;
@@ -89,7 +96,7 @@ fn start(program: &str, args: &[String], input: Option<&File>, folder: &Path) ->
         Some(f) => Stdio::from(f.try_clone().map_err(|_| Trouble::say("The video can't be read"))?),
         None => Stdio::null(),
     };
-    let child = crate::sound::player::ffmpeg::command(program)
+    let child = command(program)
         // It is talkative otherwise.
         .env("SVT_LOG", "1")
         .args(args)

@@ -28,6 +28,8 @@ pub const INPUT: &str = "halcyon.input";
 /// The last row of a list of settings: the ordinary menu.
 pub const MORE: &str = "halcyon.more";
 
+pub use halcyon_jobs::choice::{Choice, Picks, Setting};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Halcyon,
@@ -80,48 +82,6 @@ pub enum Panel {
     Shows { title: String, text: String, edits: bool, clears: bool },
 }
 
-/// How things stand with some choices, by their ids.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Picks {
-    pub chosen: Option<String>,
-    /// They can't be chosen now.
-    pub dim: Vec<String>,
-    /// Small text at the right of some.
-    pub hints: Vec<(String, String)>,
-}
-
-/// Something to set on a gizmo: a row in its list, with what can be chosen beside that.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Setting {
-    pub id: String,
-    pub label: String,
-    pub choices: Vec<Choice>,
-    pub picks: Picks,
-    /// It can't be set now, and this stands in place of what is chosen.
-    pub fixed: Option<String>,
-    /// A line below it sets it apart from the others.
-    pub apart: bool,
-}
-
-impl Setting {
-    /// What it is set to.
-    pub fn value(&self) -> &str {
-        let chosen = || self.choices.iter().find(|c| Some(&c.id) == self.picks.chosen.as_ref());
-        self.fixed.as_deref().or_else(|| Some(chosen()?.label.as_str())).unwrap_or_default()
-    }
-
-    fn item(&self) -> Item {
-        let panel = Panel::Choices { title: self.label.clone(), choices: self.choices.clone(), picks: self.picks.clone() };
-        Item { id: self.id.clone(), label: self.label.clone(), icon: String::new(), source: Source::Halcyon, applies: Applies::default(), panel: self.fixed.is_none().then_some(panel) }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    pub id: String,
-    pub label: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub id: String,
@@ -131,6 +91,12 @@ pub struct Item {
     pub source: Source,
     pub applies: Applies,
     pub panel: Option<Panel>,
+}
+
+/// Its row.
+fn row(s: &Setting) -> Item {
+    let panel = Panel::Choices { title: s.label.clone(), choices: s.choices.clone(), picks: s.picks.clone() };
+    Item { id: s.id.clone(), label: s.label.clone(), icon: String::new(), source: Source::Halcyon, applies: Applies::default(), panel: s.fixed.is_none().then_some(panel) }
 }
 
 /// Halcyon's own, described like any other. Trash is the last one.
@@ -313,7 +279,7 @@ impl Menu {
     }
 
     fn list(&mut self, settings: Vec<Setting>) {
-        self.items = settings.iter().map(Setting::item).chain(self.after.iter().cloned()).collect();
+        self.items = settings.iter().map(row).chain(self.after.iter().cloned()).collect();
         self.settings = Some(settings);
     }
 

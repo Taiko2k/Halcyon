@@ -2,6 +2,7 @@
 //! be there first: handles to files that are to be moved, a file with the text, or the empty folder
 //! that finds out where a drop goes. Threads see to that, and only then the button goes down.
 
+use halcyon_jobs::wire::Files as Batch;
 use std::path::PathBuf;
 
 use halcyon_dnd::Action;
@@ -511,14 +512,15 @@ impl Files {
         if self.writing == Some(id) {
             self.writing = None;
         }
-        if let (true, make::Content::Folder(files)) = (becomes, &content) {
+        if let make::Content::Folder(files) = &content {
             // The Move node moves the originals into it.
-            let files = files.clone();
+            let (files, launcher) = (files.clone(), self.launcher.clone());
             return self.desk.run(After::Write { object: id, becomes }, move || match make::write(&folder, &name, &make::Content::Folder(Vec::new())) {
                 Ok((made, _)) => {
-                    let (done, _) = make::place(&made, &files, true);
+                    let to = made.clone();
+                    let (done, _) = launcher.files(if becomes { Batch::Place { folder: to, files: files.clone(), moved: true } } else { Batch::Put { folder: to, files: files.clone(), moved: false } });
                     let missing = files.iter().filter(|f| !done.iter().any(|d| d.0 == **f)).map(|f| make::shown(f)).collect();
-                    Did::Filled(made, done, missing)
+                    if becomes { Did::Filled(made, done, missing) } else { Did::Wrote(Ok((made, missing))) }
                 }
                 Err(e) => Did::Wrote(Err(e)),
             });
@@ -558,6 +560,7 @@ impl Files {
         });
         o.busy = true;
         o.tell(if moved { "Moving" } else { "Copying" }, false, now, f64::INFINITY);
+        let launcher = self.launcher.clone();
         self.desk.run(After::Contents { object: id, moved, back: false }, move || {
             // What is in it now, not when it was last looked at.
             let files = match &from {
@@ -567,7 +570,7 @@ impl Files {
             };
             match files {
                 Ok(files) => {
-                    let (done, problem) = make::place(&folder, &files, moved);
+                    let (done, problem) = launcher.files(Batch::Place { folder, files, moved });
                     Did::Placed(done, problem)
                 }
                 Err(e) => Did::Placed(Vec::new(), Some(e)),
@@ -582,8 +585,9 @@ impl Files {
         let moved = o.moved.clone();
         o.busy = true;
         o.tell("Moving back", false, now, f64::INFINITY);
+        let launcher = self.launcher.clone();
         self.desk.run(After::Contents { object: id, moved: true, back: true }, move || {
-            let (done, problem) = make::back(&moved);
+            let (done, problem) = launcher.files(Batch::Back { moved });
             Did::Placed(done, problem)
         });
     }

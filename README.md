@@ -21,59 +21,39 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
 
 Note: This is an experimental vibe-code project.
 
-## Requirements
+## Build and run
 
-- GNOME Shell 49–51, or KDE Plasma 6.8 or newer
-- [Monado](https://monado.freedesktop.org/) (for example through Envision) or SteamVR
-- An x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015). For an older one, build on it with `GGML_NATIVE=ON tools/build-host.sh`
-- Rust 1.97 or newer with the WASM target: `rustup target add wasm32-unknown-unknown`, or your distribution's package if Rust comes from there (Arch: `rust-wasm`, Fedora: `rust-std-static-wasm32-unknown-unknown`)
-- To build: a C++ compiler, `cmake`, `clang`, `pkg-config`, Python 3, and the development files of PipeWire and xkbcommon
-- To build dictation for the GPU: ROCm on AMD, or otherwise `glslc` and the Vulkan headers and loader. Without either, `HALCYON_VOICE_BACKEND=cpu tools/build-host.sh` gives slower dictation on the CPU
+You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freedesktop.org/) (for example through Envision) or SteamVR, and Rust 1.97 or newer.
 
-Packages for the Vulkan build:
+1. Install what the build needs:
 
-| | |
-|---|---|
-| Arch | `base-devel cmake clang python pipewire libxkbcommon shaderc vulkan-headers vulkan-icd-loader` |
-| Debian, Ubuntu | `build-essential cmake clang libclang-dev pkg-config python3 libpipewire-0.3-dev libxkbcommon-dev libshaderc-dev glslc libvulkan-dev` |
-| Fedora | `gcc-c++ cmake clang-devel pkgconf-pkg-config python3 pipewire-devel libxkbcommon-devel libshaderc-devel glslc vulkan-headers vulkan-loader-devel` |
+   | | |
+   |---|---|
+   | Arch | `base-devel cmake clang python gtk4 pipewire libxkbcommon shaderc vulkan-headers vulkan-icd-loader` |
+   | Debian, Ubuntu | `build-essential cmake clang libclang-dev pkg-config python3 libgtk-4-dev libpipewire-0.3-dev libxkbcommon-dev libshaderc-dev glslc libvulkan-dev` |
+   | Fedora | `gcc-c++ cmake clang-devel pkgconf-pkg-config python3 gtk4-devel pipewire-devel libxkbcommon-devel libshaderc-devel glslc vulkan-headers vulkan-loader-devel` |
 
-Optional, for single features:
-
-- `pactl`, `pw-dump` and `pw-link` (PulseAudio and PipeWire command line tools): audio devices and the patchbay
-- `ffmpeg`: video, video conversion and some audio formats
-- ImageMagick (`magick`) and Python 3: image conversion. JPEG XL also needs `cjxl` and `djxl`
-- Ollama and a GPU with lots of VRAM: the local LLM
-
-## Build
-
-```sh
-tools/build-host.sh
-```
-
-It picks the voice backend for you (ROCm if installed, else Vulkan) and tells you what to install if anything is missing. Keep the folder where it is afterwards: Halcyon loads files from it. If you move it, build again and repeat the install step below.
-
-## Install and run
-
-1. Connect Halcyon to your desktop.
-   On GNOME, install the extension, then log out and back in:
    ```sh
-   tools/install-extension.sh
+   rustup target add wasm32-unknown-unknown
    ```
-   On KDE Plasma, install the bridge (no need to log out):
-   ```sh
-   tools/install-kde.sh
-   ```
-2. Start Monado, then run Halcyon from a terminal:
-   ```sh
-   tools/halcyon-host-run.sh
-   ```
-   The first time, approve Halcyon on your desktop: in the dialog on GNOME, in the notification on KDE.
-3. Optional: add Halcyon to Envision with `tools/install-envision-host-plugin.sh`, then enable "Halcyon" in Envision's plugin list.
 
-4. Optional, for SteamVR: quit SteamVR and run `tools/install-steamvr.py` to add Halcyon to SteamVR's app list. To start it with SteamVR, switch it on in SteamVR's settings, under **Startup / Shutdown > Choose Startup Overlay Apps**. After moving this folder, run the script again.
+2. Build. Keep the folder afterwards, as Halcyon runs from it:
 
-Speech models are offered for download in the headset the first time you use dictation.
+   ```sh
+   tools/build-host.sh
+   ```
+
+3. Start the launcher:
+
+   ```sh
+   tools/start-launcher.sh
+   ```
+
+In the launcher, install the GNOME extension (then log out and back in) or the KDE bridge. Start Monado or SteamVR and press **Launch Halcyon**. The first time, your desktop asks you to approve it.
+
+The launcher can also have Envision or SteamVR start Halcyon for you. It stays in the tray, and finishes file moves and video conversions even if VR stops.
+
+[BUILDING.md](BUILDING.md) has the build options, optional programs, and how to do all this without the launcher.
 
 ## Controls
 
@@ -105,20 +85,12 @@ Point at a window with either controller's laser.
 
 ## Uninstall
 
-Quit Halcyon, Envision and SteamVR, then run:
+Quit Halcyon and its launcher, Envision and SteamVR, then run:
 
 ```sh
 tools/uninstall.py
 ```
 
-On GNOME, log out and back in to finish. This removes:
-
-- **GNOME:** the extension.
-- **KDE Plasma:** the bridge's two files (its permission to use KWin, and how D-Bus starts it).
-- **Envision:** the Halcyon plugin and its entry in the plugin list.
-- **SteamVR:** the files Halcyon wrote for it, its entry in SteamVR's app list and its autostart setting. If you changed Halcyon's bindings in SteamVR, SteamVR keeps those itself.
-- **Monado:** nothing to remove. If the playspace is still shifted, restart Monado.
-
-To also delete Halcyon's settings, speech models and logs, add `--purge`. Use `--dry-run` to see what would be removed first. Screenshots in `Pictures/Halcyon` are kept.
+On GNOME, log out and back in to finish. Add `--purge` to also delete Halcyon's settings, speech models and logs, or `--dry-run` to only see what would be removed.
 
 Afterwards you can delete this folder. Run the script first: the extension is a link into it. Don't use **Remove** in GNOME's Extensions app, because it deletes the extension's source files from this folder.

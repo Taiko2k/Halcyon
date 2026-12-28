@@ -80,7 +80,7 @@ fn converter_gizmo_pictures() {
     let (out, video) = (from("HALCYON_GIZMO_OUT"), from("HALCYON_GIZMO_VIDEO"));
     let mut r = Rig::new();
     let config = r.files.cache.join("settings.json");
-    r.files.add_maker(Box::new(convert::Converter::new(r.files.temp.clone(), config)));
+    r.files.add_maker(Box::new(convert::Converter::new(r.files.temp.clone(), config, halcyon_jobs::link::Launcher::none())));
     let id = r.taken(convert::VIDEO, Vec3::new(0.0, 1.2, -1.0));
     let gizmo = |f: &Files| if let Stuff::Gizmo(g) = &f.objects[&id].stuff { (g.board.clone().unwrap_or_default(), g.picture.is_some()) } else { panic!() };
     r.until(|f| gizmo(f).0.settings.first().is_some_and(|s| !s.choices.is_empty()));

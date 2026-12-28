@@ -5,7 +5,7 @@ use serde_json::Value;
 /// A frame rate, or another number that is a fraction.
 pub type Ratio = (u32, u32);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Picture {
     /// Its number in the file.
     pub stream: u32,
@@ -30,13 +30,13 @@ impl Picture {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub stream: u32,
     pub channels: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Facts {
     pub picture: Option<Picture>,
     /// The main one first.

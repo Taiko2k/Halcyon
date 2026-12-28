@@ -32,7 +32,7 @@ impl Bench {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        let mut it = Converter::with_reserve(Temp::spawn(dir.join("temporary")), dir.join("config/video-converter.json"), reserve);
+        let mut it = Converter::with_reserve(Temp::spawn(dir.join("temporary")), dir.join("config/video-converter.json"), reserve, Launcher::none());
         it.ask(Ask::Taken { object: 1, gizmo: VIDEO.into(), tag: None });
         let mut b = Self { dir, it: Some(it), bars: Vec::new(), board: Board::default(), picture: false, results: Vec::new(), failed: Vec::new(), over: Vec::new() };
         b.until("its settings", |b| !b.board.settings.is_empty() && !b.board.settings[0].choices.is_empty());

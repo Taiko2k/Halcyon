@@ -4,14 +4,10 @@
 //!
 //! The frame loop only passes messages. One thread keeps the settings and the queue, and starts
 //! others for whatever takes its time ([`work`]). All converters share the queue: a headset needs
-//! the processor, so there is never more than one conversion.
+//! the processor, so there is never more than one conversion. The launcher does them, and goes on
+//! with them when Halcyon ends; without one they are done here.
 
-mod facts;
-mod plan;
-mod program;
 mod queue;
-mod settings;
-mod work;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -25,11 +21,13 @@ use super::gizmo::{Ask, Bar, Board, Design, InputDesign, Maker, STOP, Say, Takes
 use super::look::Kind;
 use super::preview::human;
 use super::temp::Temp;
-use facts::Facts;
-use program::{Stop, Trouble};
+use halcyon_jobs::convert::facts::Facts;
+use halcyon_jobs::convert::program::{Stop, Trouble};
+use halcyon_jobs::convert::settings::{Can, Settings};
+use halcyon_jobs::convert::work::{Going, RESERVE, Shop};
+use halcyon_jobs::convert::{facts, plan, settings, work};
+use halcyon_jobs::link::{Conversion, Launcher};
 use queue::Queue;
-use settings::{Can, Settings};
-use work::{Going, RESERVE, Shop};
 
 pub const VIDEO: &str = "halcyon.video-converter";
 const INPUT: &str = "video";
@@ -54,16 +52,16 @@ pub struct Converter {
 
 impl Converter {
     /// `config`: where the last settings are kept.
-    pub fn new(temp: Temp, config: PathBuf) -> Self {
-        Self::with_reserve(temp, config, RESERVE)
+    pub fn new(temp: Temp, config: PathBuf, launcher: Launcher) -> Self {
+        Self::with_reserve(temp, config, RESERVE, launcher)
     }
 
-    fn with_reserve(temp: Temp, config: PathBuf, reserve: u64) -> Self {
+    fn with_reserve(temp: Temp, config: PathBuf, reserve: u64, launcher: Launcher) -> Self {
         let ((tx, events), (say, rx), (done, clean)) = (mpsc::channel(), mpsc::channel(), mpsc::channel());
         let keeper = tx.clone();
         let keep = move || {
             let shop = Shop { can: Can::default(), temp, threads: work::threads(), reserve };
-            Keeper { shop, config, say, tx: keeper, ffmpeg: None, asked: false, last: None, begun: Instant::now(), looks: 0, gadgets: BTreeMap::new(), queue: Queue::new(), shown: BTreeMap::new(), running: None }.run(&events);
+            Keeper { shop, launcher, config, say, tx: keeper, ffmpeg: None, asked: false, last: None, begun: Instant::now(), looks: 0, gadgets: BTreeMap::new(), queue: Queue::new(), shown: BTreeMap::new(), running: None }.run(&events);
             drop(done);
         };
         if let Err(e) = std::thread::Builder::new().name("video-converter".into()).spawn(keep) {
@@ -126,7 +124,13 @@ struct Gadget {
     stop: Stop,
 }
 
-struct Work {
+enum Work {
+    Here(Here),
+    /// The launcher has it.
+    There(Conversion),
+}
+
+struct Here {
     file: File,
     name: OsString,
     facts: Option<Facts>,
@@ -135,6 +139,7 @@ struct Work {
 
 struct Keeper {
     shop: Shop,
+    launcher: Launcher,
     config: PathBuf,
     say: Sender<Say>,
     tx: Sender<Event>,
@@ -190,7 +195,7 @@ impl Keeper {
                     }
                 }
                 Event::Going { id, going } => {
-                    if let Some(object) = self.queue.goes(id, going) {
+                    if let Some(object) = self.queue.goes(id, going, self.now()) {
                         self.bars(object);
                     }
                 }
@@ -198,7 +203,10 @@ impl Keeper {
             }
             self.begin();
         }
-        self.queue.stop_all();
+        // Those of the launcher go on: it notices that we are gone.
+        if self.running.is_some() {
+            self.queue.stop_all();
+        }
         self.gadgets.values().for_each(|g| g.stop.now());
         // It removes what it has written so far.
         if let Some(r) = self.running.take() {
@@ -318,7 +326,10 @@ impl Keeper {
         let new: Vec<(String, Result<Work, Trouble>)> = g.sources.iter().map(|s| {
             let facts = s.facts.clone().and_then(Result::ok);
             // It is this file from now on, whatever name it gets while it waits.
-            let work = work::open(&s.path).map(|file| Work { file, name: s.path.file_name().unwrap_or_default().to_owned(), facts, settings });
+            let work = work::open(&s.path).map(|file| match self.launcher.convert(s.path.clone(), settings, facts.clone()) {
+                Some(there) => Work::There(there),
+                None => Work::Here(Here { file, name: s.path.file_name().unwrap_or_default().to_owned(), facts, settings }),
+            });
             (file_name(&s.path), work)
         }).collect();
         for (label, work) in new {
@@ -342,10 +353,22 @@ impl Keeper {
     }
 
     fn begin(&mut self) {
+        // Those of the launcher stand in line there.
+        for (id, stop, work) in self.queue.take(|w| matches!(w, Some(Work::There(_)))) {
+            let Some(Work::There(there)) = work else { continue };
+            let tx = self.tx.clone();
+            let wait = move || {
+                let made = there.wait(&stop, &mut |going| drop(tx.send(Event::Going { id, going })));
+                let _ = tx.send(Event::Done { id, made });
+            };
+            if thread("video-wait", wait).is_none() {
+                let _ = self.tx.send(Event::Done { id, made: Err(Trouble::say("It can't be started")) });
+            }
+        }
         let now = self.now();
-        let Some(job) = self.queue.begin(now) else { return };
+        let Some(job) = self.queue.begin(now, Option::is_some) else { return };
         let (id, object, stop) = (job.id, job.object, job.stop.clone());
-        let Some(w) = job.work.take() else { return };
+        let Some(Work::Here(w)) = job.work.take() else { return };
         if let Some(r) = self.running.take() {
             // It has said its last word already.
             let _ = r.join();
@@ -374,7 +397,10 @@ impl Keeper {
             _ => "was stopped",
         });
         let failed = why.is_some();
-        let Some((object, run)) = self.queue.end(id, why) else { return };
+        let Some((object, run)) = self.queue.end(id, why) else {
+            // Cancelled while the launcher was about to give it back.
+            return made.into_iter().for_each(|f| self.shop.temp.discard(f));
+        };
         if !self.gadgets.contains_key(&object) {
             // Finished in the moment its gizmo went.
             made.into_iter().for_each(|f| self.shop.temp.discard(f));
