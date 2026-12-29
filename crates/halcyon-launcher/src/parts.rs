@@ -108,6 +108,7 @@ pub struct Places {
     pub root: PathBuf,
     /// With its programs.
     pub programs: PathBuf,
+    pub home: PathBuf,
     pub data: PathBuf,
     pub config: PathBuf,
 }
@@ -123,7 +124,7 @@ impl Places {
         // Or it was built into a folder elsewhere.
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
         let root = programs.ancestors().chain(built).find(|a| a.join("tools/halcyon-host-run.sh").is_file())?.to_path_buf();
-        Some(Self { root, programs, data: base("XDG_DATA_HOME", ".local/share"), config: base("XDG_CONFIG_HOME", ".config") })
+        Some(Self { root, programs, home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()), data: base("XDG_DATA_HOME", ".local/share"), config: base("XDG_CONFIG_HOME", ".config") })
     }
 
     /// Halcyon's own data: models, layouts, history.
@@ -487,7 +488,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("halcyon-parts-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-        let places = Places { root, programs: dir.join("release"), data: dir.join("data"), config: dir.join("config") };
+        let places = Places { root, programs: dir.join("release"), home: dir.join("home"), data: dir.join("data"), config: dir.join("config") };
         for d in [&places.programs, &places.data.join("applications"), &places.config.join("envision"), &places.config.join("openvr")] {
             fs::create_dir_all(d).unwrap();
         }
@@ -579,7 +580,7 @@ mod tests {
         let bin = programs.join("halcyon-launcher");
         fs::write(&bin, "").unwrap();
         fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let mut p = Parts::new(Places { root, programs, data: home.join(".local/share"), config: home.join(".config") }, None);
+        let mut p = Parts::new(Places { root, programs, home: home.clone(), data: home.join(".local/share"), config: home.join(".config") }, None);
         let look = |p: &Parts| { let l = p.look(Part::Menu); assert_eq!(l.trouble, None); l.state };
         // Without Envision, too.
         for (want, state) in [(Want::On, State::On), (Want::Off, State::None)] {

@@ -196,6 +196,7 @@ pub struct App {
     bus: Option<zbus::blocking::Connection>,
     root: PathBuf,
     data: PathBuf,
+    home: PathBuf,
     /// Where all programs have their data, and where the choices are kept.
     shared: PathBuf,
     settings: PathBuf,
@@ -403,7 +404,7 @@ impl App {
         let all = parts::all().into_iter().map(|p| (p, parts.look(p))).collect();
         let there = There {
             monado: runtime::monado(&self.shared).is_some(),
-            steamvr: runtime::steamvr(&self.shared),
+            steamvr: runtime::steamvr(&self.home, &self.shared),
             openvr: OpenVr::ALL.map(|o| runtime::openvr(o, &self.shared).is_some()),
         };
         let found = plugins::find(&plugins::folders(&self.shared));
@@ -864,6 +865,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         bus: bus.clone(),
         root: places.root.clone(),
         data: places.own_data(),
+        home: places.home.clone(),
         shared: places.data.clone(),
         settings: Config::file(&places.config),
         steamvr: places.steamvr(),

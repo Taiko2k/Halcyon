@@ -74,12 +74,26 @@ pub fn chosen(config: &Config, there: [bool; 2]) -> OpenVr {
     config.openvr.unwrap_or(if there == [false, true] { OpenVr::OpenComposite } else { OpenVr::Xrizer })
 }
 
+/// Where Steam is. Its own links in the home folder lead to it, wherever a distribution puts it.
+/// Not the Flatpak's: neither Monado nor Halcyon can use a SteamVR in there.
+pub fn steam(home: &Path, data: &Path) -> Vec<PathBuf> {
+    let all = [home.join(".steam/root"), home.join(".steam/steam"), data.join("Steam")];
+    let mut found: Vec<PathBuf> = Vec::new();
+    for real in all.iter().filter_map(|p| p.canonicalize().ok()).filter(|p| p.join("steamapps").is_dir()) {
+        if !found.contains(&real) {
+            found.push(real);
+        }
+    }
+    found
+}
+
 /// SteamVR is installed in one of Steam's libraries.
-pub fn steamvr(data: &Path) -> bool {
-    let steam = data.join("Steam");
-    let list = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
-    let others = list.lines().filter_map(|l| Some(PathBuf::from(l.trim().strip_prefix("\"path\"")?.trim().trim_matches('"'))));
-    std::iter::once(steam.clone()).chain(others).any(|l| l.join("steamapps/common/SteamVR/bin/linux64/vrserver").is_file())
+pub fn steamvr(home: &Path, data: &Path) -> bool {
+    steam(home, data).into_iter().any(|steam| {
+        let list = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+        let others = list.lines().filter_map(|l| Some(PathBuf::from(l.trim().strip_prefix("\"path\"")?.trim().trim_matches('"'))));
+        std::iter::once(steam).chain(others).any(|l| l.join("steamapps/common/SteamVR/bin/linux64/vrserver").is_file())
+    })
 }
 
 /// A process, and when it started: its number alone may be another's later.
@@ -194,6 +208,7 @@ fn modes(log: &str) -> Vec<String> {
 }
 
 pub struct Session {
+    home: PathBuf,
     data: PathBuf,
     config: PathBuf,
     state: PathBuf,
@@ -218,12 +233,12 @@ pub const STOPPED: &str = "";
 impl Session {
     pub fn new(places: &Places) -> Self {
         let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()));
-        Self::at(places.data.clone(), places.config.clone(), base("XDG_STATE_HOME", ".local/state").join("halcyon"), run.join("monado_comp_ipc"))
+        Self::at(places.home.clone(), places.data.clone(), places.config.clone(), base("XDG_STATE_HOME", ".local/state").join("halcyon"), run.join("monado_comp_ipc"))
     }
 
-    fn at(data: PathBuf, config: PathBuf, state: PathBuf, socket: PathBuf) -> Self {
+    fn at(home: PathBuf, data: PathBuf, config: PathBuf, state: PathBuf, socket: PathBuf) -> Self {
         let note = read(&state.join("launcher.json")).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        Self { data, config, state, socket, note }
+        Self { home, data, config, state, socket, note }
     }
 
     fn keep(&self) -> Result<(), String> {
@@ -391,7 +406,7 @@ impl Session {
             // Only then it lists them.
             c.env("XRT_LOG", "info");
         }
-        if steamvr(&self.data) {
+        if steamvr(&self.home, &self.data) {
             // The user's own setting comes after it.
             c.env(LIGHTHOUSE, "true");
         }
@@ -431,7 +446,7 @@ impl Session {
     }
 
     fn launch_steamvr(&mut self, child: impl Fn(Child)) -> Result<(), String> {
-        if !steamvr(&self.data) {
+        if !steamvr(&self.home, &self.data) {
             return Err("SteamVR isn't installed".into());
         }
         let mut c = Command::new("steam");
@@ -546,7 +561,7 @@ mod tests {
     }
 
     fn again(dir: &Path) -> Session {
-        Session::at(dir.join("data"), dir.join("config"), dir.join("state"), dir.join("socket"))
+        Session::at(dir.join("home"), dir.join("data"), dir.join("config"), dir.join("state"), dir.join("socket"))
     }
 
     fn a_monado(dir: &Path) -> Monado {
@@ -635,6 +650,34 @@ mod tests {
     fn reads_the_display_modes() {
         let log = " INFO [print_modes] Available Vk modes for direct mode\n INFO [print_modes] |  0 | 5088x2544@75.00\n INFO [print_modes] |  1 | 3840x1920@90.02\nx | y | z\n";
         assert_eq!(modes(log), ["5088×2544, 75 Hz", "3840×1920, 90 Hz"]);
+    }
+
+    #[test]
+    fn finds_steamvr_wherever_steam_is() {
+        let (dir, _) = session("steam");
+        let (home, data) = (dir.join("home"), dir.join("data"));
+        let install = |library: &Path| {
+            let bin = library.join("steamapps/common/SteamVR/bin/linux64");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("vrserver"), "").unwrap();
+        };
+        assert!(!steamvr(&home, &data));
+        // Steam's links lead to a folder of the distribution's, which has a second library.
+        let own = home.join(".steam/debian-installation");
+        fs::create_dir_all(own.join("steamapps")).unwrap();
+        for link in ["root", "steam"] {
+            symlink(&own, home.join(".steam").join(link)).unwrap();
+        }
+        assert_eq!(steam(&home, &data), [own.canonicalize().unwrap()]);
+        assert!(!steamvr(&home, &data));
+        let other = dir.join("games");
+        install(&other);
+        fs::write(own.join("steamapps/libraryfolders.vdf"), format!("\t\t\"path\"\t\t\"{}\"\n", other.display())).unwrap();
+        assert!(steamvr(&home, &data));
+        // The usual place, without the links.
+        install(&data.join("Steam"));
+        assert!(steamvr(&dir.join("nobody"), &data));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
