@@ -6,12 +6,18 @@ The [README](README.md) has the short version. This is the rest.
 
 `tools/build-host.sh` builds everything into `target/host` and says what to install if something is missing.
 
-- **Speech:** it uses ROCm if that is installed, else Vulkan. Choose with `HALCYON_VOICE_BACKEND=hip`, `vulkan` or `cpu`. With `cpu` you need neither ROCm nor the Vulkan packages (`shaderc`/`glslc` and the headers), but dictation is slower.
+- **Speech:** it uses ROCm if that is installed (with hipBLAS and rocBLAS), else Vulkan. If ROCm is in an unusual place, set `ROCM_PATH`. Choose with `HALCYON_VOICE_BACKEND=hip`, `vulkan` or `cpu`. With `cpu` you need neither ROCm nor the Vulkan packages (`shaderc`/`glslc` and the headers), but dictation is slower.
 - **Older processors:** Halcyon needs an x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015). For an older one, build on it with `GGML_NATIVE=ON tools/build-host.sh`.
 - **Without SteamVR:** `tools/build-host.sh --no-openvr`.
 - **Rust from your distribution:** instead of `rustup target add`, install its WASM package (Arch: `rust-wasm`, Fedora: `rust-std-static-wasm32-unknown-unknown`).
 
 Halcyon loads files from this folder. If you move it, build again and press **Repair** in the launcher.
+
+It always builds into `target/host`, even if you have set `CARGO_TARGET_DIR` for other projects.
+
+## If it doesn't start
+
+The launcher shows the reason. The full log is `$XDG_RUNTIME_DIR/halcyon-host.log` (usually `/run/user/1000/halcyon-host.log`); it is deleted when you log out, so copy it first if you want to report a problem. When you start `tools/halcyon-host-run.sh` in a terminal, the log is shown there, too.
 
 ## Optional programs
 
@@ -21,6 +27,13 @@ Halcyon loads files from this folder. If you move it, build again and press **Re
 - Ollama and a GPU with lots of VRAM: the local LLM
 
 Speech models are offered for download in the headset the first time you use dictation.
+
+## Agents
+
+All agents are off until you turn them on in Halcyon's settings.
+
+- **Local** uses a model in Ollama on your computer.
+- **Codex, Claude, Gemini and Qwen** use the command line program of that name and your account with it. What you say to them, and the names of the windows and controls you point at, go to that service. They work in this folder and can change Halcyon's own files without asking. Other actions, such as most commands, show an Allow/Deny bubble first, but some are allowed in advance: Codex runs commands in its sandbox, and Claude may run `cargo`. Use `git diff` to see what they changed.
 
 ## The launcher
 

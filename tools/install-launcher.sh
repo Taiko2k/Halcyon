@@ -2,7 +2,7 @@
 # Puts Halcyon's launcher in the desktop's app menu. The launcher has a button for this too.
 set -euo pipefail
 root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-target="${CARGO_TARGET_DIR:-target/host}"
+target="${HALCYON_TARGET_DIR:-target/host}"
 [[ "$target" = /* ]] || target="$root/$target"
 bin="$target/release/halcyon-launcher"
 if [ ! -x "$bin" ]; then

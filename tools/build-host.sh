@@ -3,12 +3,43 @@
 # Speech backend: ROCm/HIP when ROCm is installed, else Vulkan. Override with
 # HALCYON_VOICE_BACKEND=hip|vulkan|cpu. SteamVR (OpenVR) support is built in; --no-openvr leaves it
 # out (Monado only). Extra arguments go to the host `cargo build`.
+# Halcyon runs from target/host, so a CARGO_TARGET_DIR set for other projects is not used; for test
+# builds elsewhere there is HALCYON_TARGET_DIR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# KWin's permission check can't match such a path (tools/install-kde.sh): say so before the long build.
+if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:KDE:* && "$PWD" =~ [^[:alnum:]/._+-] ]]; then
+  echo "build-host: on KDE Plasma, the path of this folder can't have spaces or special characters: $PWD" >&2
+  echo "Move or rename it, then run this again." >&2
+  exit 1
+fi
+
+# Where ROCm is: /opt/rocm (AMD's packages, Arch) or /usr (Fedora, Debian). It needs the compiler
+# and the libraries that whisper.cpp links.
+rocm_lib() {
+  local d
+  for d in "$1/lib" "$1/lib64" "$1/lib/$(uname -m)-linux-gnu"; do
+    [ -e "$d/$2" ] && return 0
+  done
+  return 1
+}
+rocm=""
+find_rocm() {
+  local r
+  for r in "${ROCM_PATH:-}" /opt/rocm "$(hipconfig --rocmpath 2>/dev/null || true)" /usr; do
+    if [ -n "$r" ] && [ -x "$r/bin/hipcc" ] && rocm_lib "$r" libamdhip64.so \
+       && rocm_lib "$r" libhipblas.so && rocm_lib "$r" librocblas.so; then
+      rocm="$r"
+      return 0
+    fi
+  done
+  return 1
+}
+
 backend="${HALCYON_VOICE_BACKEND:-}"
 if [ -z "$backend" ]; then
-  if [ -x /opt/rocm/bin/hipcc ] || command -v hipconfig >/dev/null 2>&1; then
+  if find_rocm; then
     backend=hip
   else
     backend=vulkan
@@ -40,7 +71,13 @@ fi
 
 case "$backend" in
   hip)
-    [ -d /opt/rocm/bin ] && export PATH="/opt/rocm/bin:$PATH"
+    if [ -z "$rocm" ] && ! find_rocm; then
+      echo "build-host: ROCm was not found (hipcc, hipblas and rocblas, with their development files)." >&2
+      echo "Set ROCM_PATH to its folder, or use HALCYON_VOICE_BACKEND=vulkan." >&2
+      exit 1
+    fi
+    # These go before the ones in .cargo/config.toml.
+    export ROCM_PATH="$rocm" HIP_PATH="${HIP_PATH:-$rocm}" PATH="$rocm/bin:$PATH"
     features=(voice-hip)
     ;;
   vulkan)
@@ -83,7 +120,7 @@ if [ ${#features[@]} -gt 0 ]; then
 fi
 
 echo "build-host: speech backend = $backend, OpenVR $([ "$openvr" = 1 ] && echo on || echo off)"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/host}"
+export CARGO_TARGET_DIR="${HALCYON_TARGET_DIR:-target/host}"
 cargo build --release -p halcyon-host "${flags[@]}" "${extra[@]}"
 cargo build --release -p halcyon-launcher
 cargo build --release -p halcyon-kde --bin halcyon-kde-bridge

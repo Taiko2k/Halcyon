@@ -5,24 +5,44 @@
 # The in-VR agent is Codex by default (`codex app-server`, uses the Codex ChatGPT login; PATH must
 # have `codex`); `--agent claude` runs Claude Code instead, `--fake-agent` replays a recording.
 # HALCYON_AGENT_RECORD=FILE records the agent process's raw output lines.
-# Log: $XDG_RUNTIME_DIR/halcyon-host.log (appended; the host sees stderr is that file and does
-# not open it a second time). Dev control: target/host/release/halcyonctl.
+# Log: $XDG_RUNTIME_DIR/halcyon-host.log (appended). In a terminal it is shown there, too; elsewhere
+# stderr is that file, which the host sees, so it does not open it a second time. Dev control: target/host/release/halcyonctl.
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 LOG="${XDG_RUNTIME_DIR:-/tmp}/halcyon-host.log"
 BIN="$ROOT/target/host/release/halcyon-host"
+say() {
+    echo "$1" >> "$LOG"
+    if [ -t 2 ]; then echo "$1" >&2; fi
+}
 if [ ! -x "$BIN" ]; then
-    echo "halcyon-host is not built; run $ROOT/tools/build-host.sh" >> "$LOG"
+    say "FATAL: halcyon-host is not built; run $ROOT/tools/build-host.sh"
     exit 1
 fi
 DASH="$ROOT/target/host/wasm32-unknown-unknown/release/halcyon_mod_dashboard.wasm"
 if [ ! -f "$DASH" ]; then
-    echo "note: the dashboard module is not built, so there is no dock (run $ROOT/tools/build-host.sh)" >> "$LOG"
+    say "note: the dashboard module is not built, so there is no dock (run $ROOT/tools/build-host.sh)"
 fi
 AGENT="$ROOT/target/host/wasm32-unknown-unknown/release/halcyon_mod_agent.wasm"
 if [ ! -f "$AGENT" ]; then
-    echo "note: the agent module is not built, so no transcript widget or bubbles (run $ROOT/tools/build-host.sh)" >> "$LOG"
+    say "note: the agent module is not built, so no transcript widget or bubbles (run $ROOT/tools/build-host.sh)"
 fi
-# Only fall back to the system Monado manifest when the caller didn't set one.
-: "${XR_RUNTIME_JSON:=/usr/share/openxr/1/openxr_monado.json}"
-export XR_RUNTIME_JSON
+# Which OpenXR runtime, unless the caller said: the user's active one if that is Monado (one that
+# Envision built is only found that way), then the system's Monado. Else the OpenXR loader decides.
+if [ -z "${XR_RUNTIME_JSON:-}" ]; then
+    unset XR_RUNTIME_JSON
+    ACTIVE="${XDG_CONFIG_HOME:-$HOME/.config}/openxr/1/active_runtime.json"
+    if grep -qi monado "$ACTIVE" 2>/dev/null; then
+        export XR_RUNTIME_JSON="$ACTIVE"
+    else
+        for f in /usr/share/openxr/1/openxr_monado.json /usr/local/share/openxr/1/openxr_monado.json; do
+            if [ -f "$f" ]; then
+                export XR_RUNTIME_JSON="$f"
+                break
+            fi
+        done
+    fi
+fi
+if [ -t 2 ]; then
+    exec "$BIN" "$@" < /dev/null
+fi
 exec "$BIN" "$@" < /dev/null >> "$LOG" 2>&1

@@ -21,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, os.environ.get("CARGO_TARGET_DIR", "target/host"), "release")
+BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 UUID = "halcyon@halcyon.local"
 KEEP = "--keep" in sys.argv
 PARTS = [a for a in sys.argv[1:] if a in ("input", "life", "hidden")]

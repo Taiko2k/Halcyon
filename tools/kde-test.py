@@ -22,7 +22,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, os.environ.get("CARGO_TARGET_DIR", "target/host"), "release")
+BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 KEEP = "--keep" in sys.argv
 ALL = ("input", "life", "access")
 PARTS = [a for a in sys.argv[1:] if a in ALL]
@@ -37,7 +37,7 @@ def outside(part):
     os.symlink(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0"), env["XDG_RUNTIME_DIR"] + "/pipewire-0")
     data, config = env["XDG_DATA_HOME"], env["XDG_CONFIG_HOME"]
     # As tools/install-kde.sh does it, so that KWin's own permission check is part of the test.
-    env.update(HALCYON_KDE_NO_REFRESH="1", CARGO_TARGET_DIR=os.path.dirname(BIN))
+    env.update(HALCYON_KDE_NO_REFRESH="1", HALCYON_TARGET_DIR=os.path.dirname(BIN))
     subprocess.run([ROOT + "/tools/install-kde.sh"], env=env, check=True, stdout=subprocess.DEVNULL)
     os.makedirs(config + "/halcyon", exist_ok=True)
     if part != "access":

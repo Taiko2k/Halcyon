@@ -45,8 +45,15 @@ struct PartialXr {
     use_depth: bool,
     use_cylinder: bool,
 }
+/// The OpenXR loader. Debian and Fedora have the name without a number only in their development packages.
+fn load_entry() -> Result<xr::Entry> {
+    let numbered = std::path::Path::new("libopenxr_loader.so.1");
+    unsafe { xr::Entry::load().or_else(|_| xr::Entry::load_from(numbered)) }
+        .map_err(|e| anyhow::anyhow!("the OpenXR loader is missing (Arch: openxr, Debian/Ubuntu: libopenxr-loader1, Fedora: openxr-libs): {e}"))
+}
+
 fn create_xr_parts(args: &Args) -> Result<(PartialXr, xr::SystemId)> {
-    let entry = unsafe { xr::Entry::load()? };
+    let entry = load_entry()?;
     let ext_list = info::runtime_extensions(&entry)?;
     let has_ext = |n: &str| ext_list.iter().any(|(e, _)| e == n);
     let available = entry.enumerate_extensions()?;

@@ -8,8 +8,8 @@ objects in halcyon-host, with its fake controller, `gnome-gizmo` and `kde-gizmo`
 Usage: tools/drag-test.py [--keep] [gnome|kde|gnome-vr|kde-vr|gnome-gizmo|kde-gizmo]...    (build with tools/build-host.sh first)
 
 Inputs, buttons and results of gizmos are only tested with a host that has a gizmo for tests:
-    CARGO_TARGET_DIR=target/gizmo tools/build-host.sh --features test-gizmo
-    CARGO_TARGET_DIR=target/gizmo tools/drag-test.py gnome-gizmo kde-gizmo
+    HALCYON_TARGET_DIR=target/gizmo tools/build-host.sh --features test-gizmo
+    HALCYON_TARGET_DIR=target/gizmo tools/drag-test.py gnome-gizmo kde-gizmo
 """
 import atexit
 import json
@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 import test_leftovers  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, os.environ.get("CARGO_TARGET_DIR", "target/host"), "release")
+BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 UUID = "halcyon@halcyon.local"
 KEEP = "--keep" in sys.argv
 ALL = ("gnome", "kde", "gnome-vr", "kde-vr", "gnome-gizmo", "kde-gizmo")
@@ -46,7 +46,7 @@ def outside(part):
         os.symlink(f"{ROOT}/gnome-extension/{UUID}", f"{env['XDG_DATA_HOME']}/gnome-shell/extensions/{UUID}")
         env.update(GSETTINGS_BACKEND="keyfile")
     else:
-        env.update(HALCYON_KDE_NO_REFRESH="1", CARGO_TARGET_DIR=os.path.dirname(BIN), XDG_CURRENT_DESKTOP="KDE")
+        env.update(HALCYON_KDE_NO_REFRESH="1", HALCYON_TARGET_DIR=os.path.dirname(BIN), XDG_CURRENT_DESKTOP="KDE")
         subprocess.run([ROOT + "/tools/install-kde.sh"], env=env, check=True, stdout=subprocess.DEVNULL)
         with open(env["XDG_DATA_HOME"] + "/applications/org.halcyon.probe.desktop", "w") as f:  # the desk's mouse
             f.write(f"[Desktop Entry]\nType=Application\nName=Probe\nExec={BIN}/examples/wl-probe\nX-KDE-Wayland-Interfaces="

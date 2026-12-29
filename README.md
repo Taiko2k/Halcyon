@@ -15,6 +15,7 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Drag and drop files between windows and place them in 3D space.
  - Preview and manage files and folders with the built in file manager.
  - Organise files with the help of your local LLM
+ - Optional voice agents (Codex, Claude, Gemini or Qwen) that can change Halcyon itself while you use it. They are off until you turn them on; [what they may do](BUILDING.md#agents)
  - Playspace mover
  - Dictation support
  - Audio device patchbay with auto switching
@@ -33,11 +34,13 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
    | Debian, Ubuntu | `build-essential cmake clang libclang-dev pkg-config python3 libgtk-4-dev libpipewire-0.3-dev libxkbcommon-dev libshaderc-dev glslc libvulkan-dev` |
    | Fedora | `gcc-c++ cmake clang-devel pkgconf-pkg-config python3 gtk4-devel pipewire-devel libxkbcommon-devel libshaderc-devel glslc vulkan-headers vulkan-loader-devel` |
 
+   For Monado you also need the OpenXR loader: `openxr` (Arch), `libopenxr-loader1` (Debian, Ubuntu) or `openxr-libs` (Fedora).
+
    ```sh
    rustup target add wasm32-unknown-unknown
    ```
 
-2. Build. Keep the folder afterwards, as Halcyon runs from it:
+2. Build. Keep the folder afterwards, as Halcyon runs from it. On KDE its path can't have spaces or special characters:
 
    ```sh
    tools/build-host.sh
@@ -49,7 +52,7 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
    tools/start-launcher.sh
    ```
 
-In the launcher, install the GNOME extension (then log out and back in) or the KDE bridge. Start Monado or SteamVR and press **Launch Halcyon**. The first time, your desktop asks you to approve it.
+In the launcher, install the GNOME extension (then log out and back in) or the KDE bridge. Start Monado or SteamVR and press **Launch Halcyon**. The first time, your desktop asks you to approve it. If it doesn't start, see [the log](BUILDING.md#if-it-doesnt-start).
 
 ## Controls
 

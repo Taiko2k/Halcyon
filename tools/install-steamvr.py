@@ -20,7 +20,7 @@ def main():
     if len(sys.argv) > 1:
         print(__doc__.strip())
         sys.exit(0 if sys.argv[1] in ("-h", "--help") else 2)
-    exe = ROOT / os.environ.get("CARGO_TARGET_DIR", "target/host") / "release/halcyon-host"
+    exe = ROOT / os.environ.get("HALCYON_TARGET_DIR", "target/host") / "release/halcyon-host"
     if not os.access(exe, os.X_OK):
         sys.exit(f"{exe} is missing; run tools/build-host.sh first")
     configs = steamvr_configs()

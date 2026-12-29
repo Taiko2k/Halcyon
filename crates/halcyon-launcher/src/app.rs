@@ -254,7 +254,7 @@ impl App {
             let Some(app) = APP.get() else { return };
             // When we end it, it says so by itself.
             if !ended.is_ok_and(|s| s.success()) && app.now.lock().unwrap().busy.is_none() {
-                app.now.lock().unwrap().trouble = Some("Halcyon stopped unexpectedly".into());
+                app.now.lock().unwrap().trouble = Some(vr::why());
             }
             let _ = app.asks.send(Ask::Look);
         });
@@ -285,7 +285,7 @@ impl App {
             me.set(|n| {
                 (n.busy, n.pid, n.runtime) = (None, pid, runtime);
                 if start && pid.is_none() && n.trouble.is_none() {
-                    n.trouble = Some("Halcyon stopped unexpectedly".into());
+                    n.trouble = Some(vr::why());
                 }
             });
         });

@@ -4,7 +4,7 @@
 # Nothing to turn on and no need to log out: Halcyon starts the bridge when it needs it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${CARGO_TARGET_DIR:-target/host}"
+TARGET="${HALCYON_TARGET_DIR:-target/host}"
 [[ "$TARGET" = /* ]] || TARGET="$ROOT/$TARGET"
 BIN="$TARGET/release/halcyon-kde-bridge"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"

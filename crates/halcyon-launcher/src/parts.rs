@@ -410,7 +410,7 @@ impl Parts {
     fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
         // The scripts look for the programs in <target>/release.
         let target = self.places.programs.parent().unwrap_or(&self.places.programs);
-        let out = Command::new(program).args(args).current_dir(&self.places.root).env("CARGO_TARGET_DIR", target).stdin(Stdio::null()).output().map_err(|e| format!("{program} can't be started: {e}"))?;
+        let out = Command::new(program).args(args).current_dir(&self.places.root).env("HALCYON_TARGET_DIR", target).stdin(Stdio::null()).output().map_err(|e| format!("{program} can't be started: {e}"))?;
         if out.status.success() {
             return Ok(());
         }

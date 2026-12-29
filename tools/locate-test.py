@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 import test_leftovers  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, os.environ.get("CARGO_TARGET_DIR", "target/host"), "release")
+BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 UUID = "halcyon@halcyon.local"
 KEEP = "--keep" in sys.argv
 ALL = ("list", "icons", "crash", "kde")
@@ -46,7 +46,7 @@ def outside(part):
         os.symlink(f"{ROOT}/gnome-extension/{UUID}", f"{env['XDG_DATA_HOME']}/gnome-shell/extensions/{UUID}")
         env.update(GSETTINGS_BACKEND="keyfile")
     else:
-        env.update(HALCYON_KDE_NO_REFRESH="1", CARGO_TARGET_DIR=os.path.dirname(BIN), XDG_CURRENT_DESKTOP="KDE")
+        env.update(HALCYON_KDE_NO_REFRESH="1", HALCYON_TARGET_DIR=os.path.dirname(BIN), XDG_CURRENT_DESKTOP="KDE")
         subprocess.run([ROOT + "/tools/install-kde.sh"], env=env, check=True, stdout=subprocess.DEVNULL)
     try:
         return subprocess.run(["timeout", "-k", "3", "120", "dbus-run-session", "--", sys.executable, os.path.abspath(__file__), part],
