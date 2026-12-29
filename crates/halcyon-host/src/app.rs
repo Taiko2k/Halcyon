@@ -3529,6 +3529,7 @@ fn run_inner(
                     }
                     buttons.draw(shown_panels, &mut scene.buttons);
                     mpanels.occluders(&mut scene.occluders, OCCLUDER_BEHIND);
+                    mpanels.covers(&mut scene.covers, OCCLUDER_BEHIND);
                 }
                 let eyes = [to_vec3(views[0].pose.position), to_vec3(views[1].pose.position)];
                 let objects = if visible { mpanels.objects(layers::eye_midpoint(&views)) } else { Vec::new() };
@@ -3545,10 +3546,11 @@ fn run_inner(
                     }
                     meshes.record_solid(cmd, eye_extent, &models);
                     lasers.record_frames(cmd, &scene);
+                    lasers.record_covers(cmd, eye_extent, &scene);
                     if let Err(e) = lasers.record_objects(cmd, eye_extent, &objects, (&meshes, &models)) {
                         log::error!("[files] drawing the objects: {e:#}");
                     }
-                    lasers.record_pointers(cmd, &scene);
+                    lasers.record_pointers(cmd, eye_extent, &scene);
                 });
                 lasers.finish_objects(cmd, &objects);
                 device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 3);
@@ -3626,10 +3628,11 @@ fn run_inner(
                                 }
                                 meshes.record_solid(cmd, ext, &models);
                                 lasers.record_frames(cmd, &scene);
+                                lasers.record_covers(cmd, ext, &scene);
                                 if let Err(e) = lasers.record_objects(cmd, ext, &objects, (&meshes, &models)) {
                                     log::error!("[files] drawing the objects: {e:#}");
                                 }
-                                lasers.record_pointers(cmd, &scene);
+                                lasers.record_pointers(cmd, ext, &scene);
                             },
                         );
                         lasers.finish_objects(cmd, &objects);

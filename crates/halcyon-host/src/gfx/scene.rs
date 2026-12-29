@@ -49,6 +49,8 @@ impl PushConstants {
 pub struct LaserScene {
     /// (panel model, (half width, half height, corner radius, cylinder half-angle)).
     pub occluders: Vec<(Mat4, Vec4)>,
+    /// The same of panels that hide the sheets behind them, but not the beams and rings.
+    pub covers: Vec<(Mat4, Vec4)>,
     /// (model whose z axis spans the beam, -z = far end; linear colour, alpha = strength left there).
     pub beams: Vec<(Mat4, Vec4)>,
     /// (unit quad scaled to the outer radius, linear colour with alpha = outer radius in mm).
@@ -91,8 +93,10 @@ pub struct BorderDraw {
 pub struct ObjectDraw {
     pub image: vk::Image,
     pub view: vk::ImageView,
-    /// Its pose, scaled to the half size.
+    /// Its pose, scaled to the half size (z as x).
     pub model: Mat4,
+    /// Cylinder half-angle (0 = flat).
+    pub half_angle: f32,
     /// The used part of the image.
     pub uv: [f32; 2],
     /// Beyond what is in the image itself.
@@ -279,6 +283,17 @@ impl LaserLayer {
 
     /// Inside vkCmdBeginRendering (viewMask 0b11, depth cleared to 1).
     pub fn record_occluders(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, scene: &LaserScene) {
+        self.record_depth(cmd, extent, &scene.occluders);
+    }
+
+    /// Right before [`Self::record_objects`].
+    pub fn record_covers(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, scene: &LaserScene) {
+        if !scene.covers.is_empty() {
+            self.record_depth(cmd, extent, &scene.covers);
+        }
+    }
+
+    fn record_depth(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, rects: &[(Mat4, Vec4)]) {
         let d = &self.device;
         unsafe {
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes.occluder);
@@ -287,7 +302,7 @@ impl LaserLayer {
             d.cmd_set_scissor(cmd, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent }]);
             d.cmd_set_depth_test_enable(cmd, true);
             d.cmd_set_depth_write_enable(cmd, true);
-            for (m, p) in &scene.occluders {
+            for (m, p) in rects {
                 self.push(cmd, *m, *p, MODE_OCCLUDER);
                 d.cmd_draw(cmd, crate::xr::surface::vertex_count(p.w), 1, 0, 0);
             }
@@ -352,11 +367,12 @@ impl LaserLayer {
                 );
                 d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.object_layout, 0, &[self.set, set], &[]);
                 let screen = models.iter().any(|m| Some(m.picture) == s.file);
-                let pc = PushConstants::of(s.model, Vec4::new(s.uv[0], s.uv[1], s.opacity, if screen { 1.0 } else { 0.0 }));
+                let mut pc = PushConstants::of(s.model, Vec4::new(s.uv[0], s.uv[1], s.opacity, if screen { 1.0 } else { 0.0 }));
+                pc.extra.x = s.half_angle;
                 let bytes = std::slice::from_raw_parts(&pc as *const _ as *const u8, size_of::<PushConstants>());
                 d.cmd_push_constants(cmd, self.object_layout, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT, 0, bytes);
                 d.cmd_set_depth_write_enable(cmd, screen);
-                d.cmd_draw(cmd, 6, 1, 0, 0);
+                d.cmd_draw(cmd, crate::xr::surface::vertex_count(s.half_angle), 1, 0, 0);
                 if screen {
                     models.iter().filter(|m| Some(m.picture) == s.file).for_each(|m| meshes.record_glass(cmd, extent, m));
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes.object);
@@ -396,7 +412,17 @@ impl LaserLayer {
     }
 
     /// Draw the pointers after windows and the orb have populated depth.
-    pub fn record_pointers(&self, cmd: vk::CommandBuffer, scene: &LaserScene) {
+    pub fn record_pointers(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, scene: &LaserScene) {
+        if !scene.covers.is_empty() {
+            // The covers do not count for these: only the occluders again. The depth of an orb is
+            // lost with it, which only shows on a beam that passes behind one.
+            let clear = [vk::ClearAttachment::default()
+                .aspect_mask(vk::ImageAspectFlags::DEPTH)
+                .clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } })];
+            let whole = [vk::ClearRect { rect: vk::Rect2D { offset: vk::Offset2D::default(), extent }, base_array_layer: 0, layer_count: 1 }];
+            unsafe { self.device.cmd_clear_attachments(cmd, &clear, &whole) };
+            self.record_depth(cmd, extent, &scene.occluders);
+        }
         self.bind_blend(cmd);
         let d = &self.device;
         unsafe {

@@ -98,8 +98,8 @@ shaders/        host GLSL (compiled at startup; this directory is the default ov
 **Layers, back to front:**
 1. Projection with sky and floor. Home mode only.
 2. One quad per window and popup (tiles first, popups last). A window's shadow is part of its image.
-3. One quad per module panel (the dock).
-4. Projection with lasers and pointer rings. It uses premultiplied alpha and is depth-tested against window and panel rects drawn 0.5 mm behind them. The file objects, the controls at the windows' edges and the agents' names are drawn here too.
+3. One quad per larger module panel (pages, the keyboard, the drawer, transcripts, notices).
+4. Projection with lasers and pointer rings. It uses premultiplied alpha and is depth-tested against window and panel rects drawn 0.5 mm behind them. The file objects, the controls at the windows' edges, the agents' names and the dashboard's small panels (dock, status row, rail, media bars, window slider, keyboard button) are drawn here too, curved like the rest. Panels that let the lasers through still hide these sheets (`LaserScene::covers`). With OpenVR, which has no projection layers, each stays a panel of its own.
 
 Every layer costs the runtime time in every frame. Monado gives itself 3 ms per frame by default; with too many layers it misses every second refresh, and the picture looks double while Halcyon's own frame rate stays full. `U_PACING_COMP_MIN_TIME_MS=7` in Monado's environment gives it more time.
 

@@ -58,6 +58,11 @@ pub const DRAWER: PanelId = PanelId(32);
 const COVERED: f32 = 0.15;
 /// The dashboard's media bars: they come and go with their players.
 pub(super) const MEDIA: [PanelId; 3] = [PanelId(8), PanelId(9), PanelId(10)];
+/// The dashboard's keyboard button and the slider below the main window.
+const KEYBOARD_BUTTON: PanelId = PanelId(2);
+const WINDOW_SLIDER: PanelId = PanelId(5);
+/// The dashboard's small panels, which are there all the time.
+const SMALL: [PanelId; 5] = [APP_DOCK, KEYBOARD_BUTTON, STATUS_ROW, WINDOW_SLIDER, DASHBOARD_RAIL];
 const FADE_IN: Duration = Duration::from_millis(160);
 const FADE_OUT: Duration = Duration::from_millis(100);
 /// Size of a page as it starts to appear.
@@ -110,6 +115,8 @@ fn view_px_per_degree(extent: vk::Extent2D, fov: openxr::Fovf) -> [f32; 2] {
 
 pub struct Surface {
     chain: Chain,
+    /// Drawn into the lasers layer ([`ModulePanels::in_scene`]); its image is made for that.
+    in_scene: bool,
     extent: (u32, u32),
     scale: f32,
     allocated_at: Instant,
@@ -129,6 +136,8 @@ pub struct Surface {
     input_regions: Vec<halcyon_proto::display::Rect>,
     /// The part with something on it, px ([`painted`]).
     painted: halcyon_proto::display::Rect,
+    /// The parts one can't see through ([`solid`]).
+    solid: Vec<(halcyon_proto::display::Rect, f32)>,
     ready: bool,
     born: Instant,
     opacity: f32,
@@ -140,6 +149,10 @@ pub struct Surface {
 }
 
 impl Surface {
+    fn hides_beams(&self) -> bool {
+        self.interactive && self.input_regions.is_empty()
+    }
+
     fn layer(&self, family: u64, popup: bool) -> Layer<'_> {
         let pad = 2 * PANEL_BORDER;
         let size = (
@@ -180,6 +193,57 @@ fn painted(dl: &DisplayList) -> halcyon_proto::display::Rect {
         }
     }
     on.map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |[x, y, r, b]| Rect::new(x, y, r - x, b - y))
+}
+
+/// Parts of a panel smaller than this hide nothing worth the drawing, px.
+const SOLID_MIN: f32 = 12.0;
+/// At most so many of them, the largest.
+const SOLID_MAX: usize = 24;
+
+/// The parts of a panel that one can't see through, px, each with its corner radius: surfaces, keys
+/// and pictures, but neither text and icons nor what is empty around them.
+fn solid(dl: &DisplayList) -> Vec<(halcyon_proto::display::Rect, f32)> {
+    use halcyon_proto::display::{Fill, Rect};
+    let opaque = |f: &Fill| match f {
+        Fill::None => false,
+        Fill::Solid(c) => c.a() > 0.5,
+        Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => !stops.is_empty() && stops.iter().all(|s| s.color.a() > 0.5),
+    };
+    let largest = |r: &halcyon_proto::display::Radii| r.0.into_iter().fold(0.0, f32::max);
+    let mut clips = vec![(Rect::new(0.0, 0.0, dl.size[0], dl.size[1]), 0.0)];
+    let mut out: Vec<(Rect, f32)> = Vec::new();
+    for prim in &dl.prims {
+        let &(clip, clip_radius) = clips.last().unwrap();
+        let (rect, radius) = match prim {
+            Primitive::PushClip { rect, radii } => {
+                clips.push((rect.intersect(&clip), largest(radii)));
+                continue;
+            }
+            Primitive::PushFade { rect, .. } => {
+                clips.push((rect.intersect(&clip), 0.0));
+                continue;
+            }
+            Primitive::PopClip => {
+                if clips.len() > 1 {
+                    clips.pop();
+                }
+                continue;
+            }
+            Primitive::Rect { rect, radii, fill, .. } if opaque(fill) => (*rect, largest(radii)),
+            Primitive::Glass { rect, params } => (*rect, largest(&params.radii)),
+            // A picture is cut to its shape; an icon is not.
+            Primitive::Image(image) if image.tint.is_none() && clips.len() > 1 => (image.rect, clip_radius),
+            _ => continue,
+        };
+        let r = rect.intersect(&clip);
+        let inside = |o: &Rect| r.x >= o.x && r.y >= o.y && r.right() <= o.right() && r.bottom() <= o.bottom();
+        if r.w >= SOLID_MIN && r.h >= SOLID_MIN && !out.iter().any(|(o, _)| inside(o)) {
+            out.push((r, radius));
+        }
+    }
+    out.sort_by(|(a, _), (b, _)| (b.w * b.h).total_cmp(&(a.w * a.h)));
+    out.truncate(SOLID_MAX);
+    out
 }
 
 /// Poses the placements are relative to.
@@ -304,11 +368,12 @@ impl ModulePanels {
     }
 
     /// Whether a panel is drawn into the lasers layer: the file objects, the controls at the windows'
-    /// edges and the agents' names. They are flat, small, and nothing on them is read at length.
+    /// edges, the agents' names and the dashboard's small panels. Nothing on them is read at length.
     fn in_scene(&self, key: Key) -> bool {
         self.small_in_scene
             && (key.0 == crate::files::MODULE
                 || key.0 == super::window_controls::MODULE
+                || self.dashboard_curve.is_some_and(|(module, _)| key.0 == module) && (SMALL.contains(&key.1) || MEDIA.contains(&key.1))
                 || key.1.0 >= AGENT_LABELS && self.prompt.is_some_and(|(agent, _)| key.0 == agent))
     }
 
@@ -441,7 +506,9 @@ impl ModulePanels {
             }
             let same_size = old.filter(|s| s.logical == dl.size);
             let eye = head.map(|h| rot.inverse() * (h - pos));
-            let detail = if dashboard.is_some() && matches!(k.1, APP_DOCK | DASHBOARD_RAIL) {
+            let in_scene = self.in_scene(*k);
+            // What goes through the lasers layer is sampled once more on its way to the eye.
+            let detail = if dashboard.is_some() && (in_scene || matches!(k.1, APP_DOCK | DASHBOARD_RAIL)) {
                 ICON_RASTER_MULTIPLIER
             } else {
                 1.0
@@ -488,7 +555,7 @@ impl ModulePanels {
             let mut replacement = if recreate {
                 Some(Chain::new(
                     // A picture we read ourselves must not be the runtime's.
-                    if self.in_scene(*k) { &Factory::Local } else { f },
+                    if in_scene { &Factory::Local } else { f },
                     vkc,
                     self.format,
                     need,
@@ -545,6 +612,7 @@ impl ModulePanels {
                 }
                 let s = Surface {
                     chain,
+                    in_scene,
                     extent,
                     scale,
                     allocated_at: now,
@@ -558,6 +626,7 @@ impl ModulePanels {
                     curve_radius,
                     input_regions: Vec::new(),
                     painted: halcyon_proto::display::Rect::new(0.0, 0.0, 0.0, 0.0),
+                    solid: Vec::new(),
                     size_m: size,
                     logical: dl.size,
                     interactive: p.desc.interactive,
@@ -588,6 +657,7 @@ impl ModulePanels {
                 _ => None,
             }).collect();
             s.painted = painted(dl);
+            s.solid = if s.in_scene { Vec::new() } else { solid(dl) };
             s.drawn_eye = eye;
             s.drawn_over_game = over_game;
             s.awaits_icons = (stats.icons_waiting > 0).then_some(icons_loaded);
@@ -616,10 +686,10 @@ impl ModulePanels {
         let preview_visible = self.dashboard_curve.is_some_and(|(module, _)| {
             self.visible().any(|(key, _)| *key == (module, PREVIEW))
         });
-        for (key, s) in self.visible().filter(|(key, _)| !self.in_scene(**key) && Some(**key) != self.prompt) {
+        for (key, s) in self.visible().filter(|(key, s)| !s.in_scene && Some(**key) != self.prompt) {
             let family = if key.0 == super::window_controls::MODULE {
                 self.window_control_families.get(key.1.0 as usize).copied().unwrap_or(0)
-            } else if key.1 == PanelId(5) && self.dashboard_curve.is_some_and(|(module, _)| key.0 == module) {
+            } else if key.1 == WINDOW_SLIDER && self.dashboard_curve.is_some_and(|(module, _)| key.0 == module) {
                 main_window.map_or(0, super::windows::family_of)
             } else {
                 0
@@ -652,6 +722,7 @@ impl ModulePanels {
     }
 
     /// The sheets of the file objects and the other small things for the lasers layer, far to near.
+    /// The dashboard's come first: a file object in front of a wide one can be farther away than its middle.
     pub fn objects(&self, head: Vec3) -> Vec<ObjectDraw> {
         // An object is as near as its nearest sheet; its own sheets go from back to front.
         let mut near = BTreeMap::new();
@@ -661,50 +732,66 @@ impl ModulePanels {
         }
         let mut sheets: Vec<_> = self
             .visible()
-            .filter(|(key, _)| self.in_scene(**key))
+            .filter(|(_, s)| s.in_scene)
             .filter_map(|(key, s)| {
                 let i = s.chain.acquired.or(s.chain.last)?;
                 let file = key.0 == crate::files::MODULE;
-                let near = if file { near[&crate::files::family(key.1)] } else { s.pos.distance(head) };
+                let dashboard = self.dashboard_curve.is_some_and(|(module, _)| key.0 == module);
+                let near = (!dashboard, if file { near[&crate::files::family(key.1)] } else { s.pos.distance(head) });
                 let Layer::Panel { size, used, .. } = s.layer(0, false) else { return None };
                 let scale = self.file_scale.get(&key.1).copied().filter(|_| file).unwrap_or(1.0);
                 let draw = ObjectDraw {
                     image: s.chain.images[i],
                     view: s.chain.views[i],
-                    model: Mat4::from_scale_rotation_translation(Vec3::new(size.0 / 2.0 * scale, size.1 / 2.0 * scale, 1.0), s.rot, s.pos),
+                    model: Mat4::from_scale_rotation_translation(Vec3::new(size.0 / 2.0 * scale, size.1 / 2.0 * scale, size.0 / 2.0 * scale), s.rot, s.pos),
+                    half_angle: surface::half_angle(size.0 / 2.0 * scale, s.curve_radius),
                     uv: [used.0 as f32 / s.chain.extent.width as f32, used.1 as f32 / s.chain.extent.height as f32],
                     opacity: 1.0,
                     file: file.then_some(key.1),
                 };
                 let film = self.films.on(*key).and_then(|(chain, f)| {
                     let i = chain.acquired.or(chain.last)?;
-                    let model = Mat4::from_scale_rotation_translation(Vec3::new(f.size_m.x / 2.0, f.size_m.y / 2.0, 1.0), f.rot, f.pos);
-                    Some((near, ObjectDraw { image: chain.images[i], view: chain.views[i], model, uv: [1.0, 1.0], opacity: f.opacity, file: Some(key.1) }))
+                    let model = Mat4::from_scale_rotation_translation(Vec3::new(f.size_m.x / 2.0, f.size_m.y / 2.0, f.size_m.x / 2.0), f.rot, f.pos);
+                    Some((near, ObjectDraw { image: chain.images[i], view: chain.views[i], model, half_angle: surface::half_angle(f.size_m.x / 2.0, f.radius), uv: [1.0, 1.0], opacity: f.opacity, file: Some(key.1) }))
                 });
                 Some([Some((near, draw)), film])
             })
             .flatten()
             .flatten()
             .collect();
-        sheets.sort_by(|a, b| b.0.total_cmp(&a.0));
+        sheets.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
         sheets.into_iter().map(|s| s.1).collect()
     }
 
     /// What hides the lasers layer's things behind it: the painted part of a panel. Its empty margins
     /// hide nothing.
     pub fn occluders(&self, out: &mut Vec<(Mat4, Vec4)>, behind: f32) {
-        for (key, s) in self.visible().filter(|(_, s)| s.interactive && s.input_regions.is_empty()) {
-            let on = s.painted;
-            let Some((pos, rot)) = self.pose_at_px(key, on.x + on.w / 2.0, on.y + on.h / 2.0) else { continue };
-            let half = (s.size_m.0 * on.w / s.logical[0] / 2.0, s.size_m.1 * on.h / s.logical[1] / 2.0);
-            if half.0 <= 0.0 || half.1 <= 0.0 {
-                continue;
-            }
-            out.push((
-                Mat4::from_scale_rotation_translation(Vec3::new(half.0, half.1, half.0), rot, pos - rot * Vec3::Z * behind),
-                Vec4::new(half.0, half.1, 0.0, surface::half_angle(half.0, s.curve_radius)),
-            ));
+        for (key, s) in self.visible().filter(|(_, s)| s.hides_beams()) {
+            out.extend(self.rect_behind(key, s, s.painted, 0.0, behind));
         }
+    }
+
+    /// What hides the small panels and file objects behind it but not the beams, which go through it:
+    /// the solid parts of the panels with a layer of their own that are not among the
+    /// [`Self::occluders`].
+    pub fn covers(&self, out: &mut Vec<(Mat4, Vec4)>, behind: f32) {
+        // One that is still fading in or out lets them be seen; the last pop-up is over everything anyway.
+        for (key, s) in self.visible().filter(|(key, s)| !s.in_scene && !s.hides_beams() && s.opacity > 0.5 && Some(**key) != self.prompt) {
+            out.extend(s.solid.iter().filter_map(|&(on, radius)| self.rect_behind(key, s, on, radius, behind)));
+        }
+    }
+
+    /// A rectangle of a panel, px, moved back by `behind`, as the depth pass draws it.
+    fn rect_behind(&self, key: &Key, s: &Surface, on: halcyon_proto::display::Rect, radius: f32, behind: f32) -> Option<(Mat4, Vec4)> {
+        let (pos, rot) = self.pose_at_px(key, on.x + on.w / 2.0, on.y + on.h / 2.0)?;
+        let m = s.size_m.0 / s.logical[0];
+        let half = (m * on.w / 2.0, s.size_m.1 * on.h / s.logical[1] / 2.0);
+        (half.0 > 0.0 && half.1 > 0.0).then(|| {
+            (
+                Mat4::from_scale_rotation_translation(Vec3::new(half.0, half.1, half.0), rot, pos - rot * Vec3::Z * behind),
+                Vec4::new(half.0, half.1, m * radius, surface::half_angle(half.0, s.curve_radius)),
+            )
+        })
     }
 
     /// Closest interactive panel hit. A captured pointer can cross gaps within its panel.
@@ -990,6 +1077,28 @@ mod tests {
         drop(ui);
         unsafe { gpu.destroy() };
         Ok(())
+    }
+
+    #[test]
+    fn only_solid_parts_cover() {
+        use halcyon_proto::display::{Fill, Image, Radii, Rect, Rgba};
+        let at = |x, y, w, h| Rect::new(x, y, w, h);
+        let rect = |rect, a| Primitive::Rect { rect, radii: Radii::all(6.0), fill: Fill::Solid(Rgba::new(0, 0, 0, a)), border: None, shadow: None };
+        let image = |rect| Primitive::Image(Image { id: "x".into(), rect, tint: None });
+        let dl = DisplayList {
+            prims: vec![
+                rect(at(0.0, 0.0, 300.0, 300.0), 20), // hardly there
+                rect(at(10.0, 10.0, 80.0, 40.0), 255),
+                rect(at(20.0, 20.0, 20.0, 20.0), 255), // on the one before
+                image(at(200.0, 200.0, 50.0, 50.0)), // an icon
+                // A wide picture, fitted into a square.
+                Primitive::PushClip { rect: at(100.0, 100.0, 100.0, 50.0), radii: Radii::all(4.0) },
+                image(at(100.0, 75.0, 100.0, 100.0)),
+                Primitive::PopClip,
+            ],
+            ..DisplayList::new([300.0, 300.0], 1.0)
+        };
+        assert_eq!(solid(&dl), vec![(at(100.0, 100.0, 100.0, 50.0), 4.0), (at(10.0, 10.0, 80.0, 40.0), 6.0)]);
     }
 
     #[test]
