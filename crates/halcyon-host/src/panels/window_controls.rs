@@ -428,7 +428,7 @@ impl WindowControls {
             let half = Vec2::new(panel.size.0, panel.size.1) * 0.5;
             if resize::limits_in_layout(layout, &panel.window).is_some() {
                 let (corner, previewing) = match preview.filter(|shown| shown.key == panel.key) {
-                    Some(shown) => (shown.preview.center + shown.preview.size_m * Vec2::new(0.5, -0.5), true),
+                    Some(shown) => (shown.preview.size_m * Vec2::new(0.5, -0.5), true),
                     None => (Vec2::new(half.x, -half.y), false),
                 };
                 let grip = corner + Vec2::new(GRIP_GAP, -GRIP_GAP);
@@ -722,7 +722,8 @@ mod tests {
         let mut resizer = resize::Resizer::default();
         assert!(resizer.start(0.0, 1, resize::Source::Trigger, &window, &target));
         resizer.laser(resizer.laser_in_frame(origin, ray(0.617, -0.367)));
-        assert_eq!(resizer.shown().unwrap().preview.size_px, Vec2::new(1100.0, 650.0));
+        // The corner is drawn towards (0.6, -0.35), at the same area.
+        assert_eq!(resizer.shown().unwrap().preview.size_px, Vec2::new(1014.0, 592.0));
     }
 
     #[test]

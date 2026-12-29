@@ -66,51 +66,36 @@ fn limits() -> Option<ExtLimits> {
 }
 
 #[test]
-fn resize_preview_keeps_the_opposite_edge_fixed() {
+fn a_new_shape_keeps_the_area() {
     let mpp = 1.6 / 1920.0;
     let start = v(1000.0, 600.0);
     let half = start * mpp * 0.5;
-    // drag the right edge 10 cm further out
-    let e = Edges { right: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(half.x + 0.10, 0.0), limits()).unwrap();
-    assert_eq!(r.size_px.y, 600.0);
-    approx(r.size_px.x, 1000.0 + 0.10 / mpp);
-    approx(r.center.x - r.size_m.x / 2.0, -half.x); // left edge unmoved
-    // drag the left edge inwards
-    let e = Edges { left: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(-half.x + 0.2, 0.0), limits()).unwrap();
-    approx(r.center.x + r.size_m.x / 2.0, half.x); // right edge unmoved
-    assert!(r.size_px.x < 1000.0);
-    // corner: top-right
-    let e = Edges { right: true, top: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(half.x + 0.05, half.y + 0.05), limits()).unwrap();
-    approx(r.center.x - r.size_m.x / 2.0, -half.x);
-    approx(r.center.y - r.size_m.y / 2.0, -half.y);
-    assert!(r.size_px.x > 1000.0 && r.size_px.y > 600.0);
-    // bottom edge dragged down
-    let e = Edges { bottom: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(0.0, -half.y - 0.1), limits()).unwrap();
-    approx(r.center.y + r.size_m.y / 2.0, half.y);
-    // integer logical size
-    assert_eq!(r.size_px.y, r.size_px.y.round());
+    let shape = |corner| reshape(start, mpp, corner, limits().unwrap());
+    assert_eq!(shape(v(half.x, -half.y)).size_px, start, "not moved");
+    assert_eq!(shape(v(half.x * 1.7, -half.y * 1.7)).size_px, start, "pulled straight out, it does not grow");
+    for corner in [v(half.x + 0.2, -half.y), v(half.x, -half.y - 0.2), v(half.x - 0.1, -half.y - 0.3), v(half.x + 0.3, -0.05)] {
+        let r = shape(corner);
+        assert!((r.size_px.x * r.size_px.y / 600_000.0 - 1.0).abs() < 0.002, "{r:?}");
+        assert_eq!(r.size_px, r.size_px.round());
+        approx(r.size_m.x, r.size_px.x * mpp);
+    }
+    assert!(shape(v(half.x + 0.2, -half.y)).size_px.x > 1000.0, "outwards: wider");
+    assert!(shape(v(half.x, -half.y - 0.2)).size_px.y > 600.0, "down: taller");
 }
 
 #[test]
-fn resize_preview_clamps_to_limits_and_refuses_fixed_size_windows() {
+fn a_new_shape_stays_within_the_limits_without_losing_area() {
     let mpp = 1.6 / 1920.0;
+    let lim = ExtLimits { min: [360.0, 200.0], max: [2400.0, 1512.0] };
     let start = v(1000.0, 600.0);
-    let e = Edges { right: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(10.0, 0.0), limits()).unwrap();
-    assert_eq!(r.size_px.x, 2400.0);
-    let r = resize_preview(start, mpp, e, v(-10.0, 0.0), limits()).unwrap();
-    assert_eq!(r.size_px.x, 360.0);
-    // app min below 320x200 still floors at 320x200
-    let lim = Some(ExtLimits { min: [100.0, 100.0], max: [2400.0, 1512.0] });
-    let e = Edges { right: true, bottom: true, ..Default::default() };
-    let r = resize_preview(start, mpp, e, v(-10.0, 10.0), lim).unwrap();
-    assert_eq!((r.size_px.x, r.size_px.y), (320.0, 200.0));
-    assert!(resize_preview(start, mpp, e, v(0.0, 0.0), None).is_none());
-    assert!(resize_preview(start, mpp, Edges::default(), v(0.0, 0.0), limits()).is_none());
+    let wide = reshape(start, mpp, v(10.0, -0.001), lim).size_px;
+    assert_eq!(wide, v(2400.0, 250.0));
+    let tall = reshape(start, mpp, v(0.0, -10.0), lim).size_px;
+    assert_eq!(tall, v(397.0, 1511.0), "as tall as it may be");
+    // The least height decides: the area is small.
+    assert_eq!(reshape(v(600.0, 300.0), mpp, v(10.0, -0.001), lim).size_px, v(900.0, 200.0));
+    // One that is outside its limits already stays as it is.
+    assert_eq!(reshape(v(300.0, 150.0), mpp, v(0.3, -0.15), lim).size_px, v(300.0, 150.0));
 }
 
 #[test]

@@ -2438,6 +2438,7 @@ fn run_inner(
                 }
             }
         }
+        borders.reshape(resizer.shown().as_ref());
         borders.update(dt as f32);
         window_controls.fade(
             shown_panels,

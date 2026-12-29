@@ -69,48 +69,31 @@ pub fn is_tap(held_secs: f32, moved_m: f32) -> bool {
     held_secs <= RESIZE_TAP_MAX_SECS && moved_m <= RESIZE_TAP_MAX_MOVE
 }
 
+/// A new shape with the window's own area. The window keeps its centre.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ResizePreview {
-    /// New logical size to send with `ResizeWindow` on release (rounded, clamped).
+pub struct Reshape {
+    /// New logical size to send with `ResizeWindow` on release (rounded, within the limits).
     pub size_px: Vec2,
-    /// Outline centre in the window's *original* plane, metres from the original window centre.
-    pub center: Vec2,
-    /// Outline size in metres.
+    /// The same in metres.
     pub size_m: Vec2,
 }
 
-/// Preview and result of dragging `edges` to `laser` (window-plane metres, original plane).
-/// Returns `None` if the window cannot be resized (`limits == None`) or `edges` is empty.
-/// The opposite edge stays fixed.
-pub fn resize_preview(
-    start_size_px: Vec2,
-    mpp: f32,
-    edges: Edges,
-    laser: Vec2,
-    limits: Option<ExtLimits>,
-) -> Option<ResizePreview> {
-    let lim = limits?;
-    if !edges.horizontal() && !edges.vertical() {
-        return None;
-    }
-    let half = start_size_px * mpp * 0.5;
-    let min = Vec2::new(lim.min[0].max(RESIZE_MIN_LOGICAL.0), lim.min[1].max(RESIZE_MIN_LOGICAL.1));
-    let max = Vec2::new(lim.max[0], lim.max[1]).max(min);
-    let mut size_px = start_size_px;
-    let mut center = Vec2::ZERO;
-    if edges.horizontal() {
-        let (fixed, sign) = if edges.right { (-half.x, 1.0) } else { (half.x, -1.0) };
-        let w_m = (laser.x - fixed) * sign;
-        size_px.x = (w_m / mpp).clamp(min.x, max.x).round();
-        center.x = fixed + sign * size_px.x * mpp * 0.5;
-    }
-    if edges.vertical() {
-        let (fixed, sign) = if edges.top { (-half.y, 1.0) } else { (half.y, -1.0) };
-        let h_m = (laser.y - fixed) * sign;
-        size_px.y = (h_m / mpp).clamp(min.y, max.y).round();
-        center.y = fixed + sign * size_px.y * mpp * 0.5;
-    }
-    Some(ResizePreview { size_px, center, size_m: size_px * mpp })
+/// The shape whose corner lies where the line from the window's centre to `corner` (metres in the
+/// window's plane, whichever corner it is) meets the shapes of the same area. How large a window is
+/// drawn is for the size slider.
+pub fn reshape(start_px: Vec2, mpp: f32, corner: Vec2, limits: ExtLimits) -> Reshape {
+    let area = start_px.x * start_px.y;
+    let min = Vec2::new(limits.min[0].max(RESIZE_MIN_LOGICAL.0), limits.min[1].max(RESIZE_MIN_LOGICAL.1));
+    let max = Vec2::from_array(limits.max).max(min);
+    // Widths that also leave the height within its limits. The present shape is always one.
+    let narrowest = min.x.max(area / max.y).min(start_px.x);
+    let widest = max.x.min(area / min.y).max(start_px.x);
+    let aspect = corner.x.abs().max(1e-4) / corner.y.abs().max(1e-4);
+    let start_aspect = start_px.x / start_px.y;
+    // Not moved, or only by the inaccuracy of the sums: exactly as it was.
+    let width = if (aspect / start_aspect - 1.0).abs() < 1e-4 { start_px.x } else { (area * aspect).sqrt().clamp(narrowest, widest).round() };
+    let size_px = if width == start_px.x { start_px } else { Vec2::new(width, (area / width).round()) };
+    Reshape { size_px, size_m: size_px * mpp }
 }
 
 /// Square-cornered outline 18 mm outside the window. Returns (half size, radius).

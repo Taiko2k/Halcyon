@@ -1,8 +1,8 @@
-//! Bottom-right corner resize drag: the state machine, the laser-to-plane
-//! maths and the preview grip position while the layout catches up. Size limits and tap
+//! Bottom-right corner drag: it changes a window's shape, and never its area. The state machine, the
+//! laser-to-plane maths and the new shape while the layout catches up. Size limits and tap
 //! thresholds come from `halcyon_layout::interact`. The app feeds in events and laser rays.
 
-use halcyon_layout::interact::{is_tap, resize_preview, Edges, ResizePreview};
+use halcyon_layout::interact::{is_tap, reshape, Reshape};
 use halcyon_layout::ExtLimits;
 use glam::{Quat, Vec2, Vec3};
 use serde_json::Value;
@@ -86,11 +86,11 @@ struct Drag {
 }
 
 impl Drag {
-    fn preview(&self) -> Option<ResizePreview> {
+    fn preview(&self) -> Reshape {
         let half = self.start_px * self.mpp * 0.5;
-        let corner = Vec2::new(half.x, -half.y);
-        let edges = Edges { right: true, bottom: true, ..Default::default() };
-        resize_preview(self.start_px, self.mpp, edges, corner + (self.laser - self.start_laser), Some(self.limits))
+        // Not past the middle, where it would grow on the other side.
+        let corner = Vec2::new(half.x, -half.y) + (self.laser - self.start_laser);
+        reshape(self.start_px, self.mpp, Vec2::new(corner.x.max(0.0), corner.y.min(0.0)), self.limits)
     }
 }
 
@@ -100,15 +100,15 @@ struct Pending {
     key: String,
     start_px: Vec2,
     target_px: Vec2,
-    preview: ResizePreview,
+    preview: Reshape,
     until: f64,
 }
 
-/// The preview grip position in the original panel plane.
+/// The shape a window is to get, around its own centre.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub key: String,
-    pub preview: ResizePreview,
+    pub preview: Reshape,
 }
 
 #[derive(Default)]
@@ -198,7 +198,7 @@ impl Resizer {
 
     fn finish(&mut self, now: f64) -> Option<Action> {
         let d = self.drag.take()?;
-        let p = d.preview()?;
+        let p = d.preview();
         if p.size_px.distance(d.start_px) < 0.5 {
             return None;
         }
@@ -242,7 +242,7 @@ impl Resizer {
     /// The live preview, or the requested size while waiting for the layout.
     pub fn shown(&self) -> Option<Shown> {
         if let Some(d) = &self.drag {
-            return Some(Shown { key: d.key.clone(), preview: d.preview()? });
+            return Some(Shown { key: d.key.clone(), preview: d.preview() });
         }
         self.pending.as_ref().map(|p| Shown { key: p.key.clone(), preview: p.preview })
     }
@@ -296,18 +296,19 @@ mod tests {
         let mut r = Resizer::default();
         assert!(r.start(0.0, 1, Source::Trigger, &p, &target(&p)));
         assert!(r.consumes(1) && !r.consumes(0));
-        r.laser(Some(Vec2::new(0.72, -0.42))); // 200 px wider and 100 px taller
-        assert_eq!(r.shown().unwrap().preview.size_px, Vec2::new(1200.0, 700.0));
+        r.laser(Some(Vec2::new(0.72, -0.42))); // 200 mm to the right and 100 mm down
+        let shape = r.shown().unwrap().preview.size_px;
+        assert_eq!(shape, Vec2::new(1025.0, 585.0), "the area stays");
         let a = r.button(2.0, 1, Source::Trigger, false);
-        assert_eq!(a, Some(Action::Apply { window: "win:1".into(), w: 1200, h: 700 }));
+        assert_eq!(a, Some(Action::Apply { window: "win:1".into(), w: 1025, h: 585 }));
         assert!(!r.is_dragging() && !r.consumes(1));
         // The grip stays at the requested size until the layout reports it.
         assert!(r.shown().is_some());
         r.update(2.5, &[p.clone()]);
         assert!(r.shown().is_some());
-        let mut bigger = p.clone();
-        bigger.source[2] = 1200.0;
-        r.update(2.6, &[bigger]);
+        let mut reshaped = p.clone();
+        (reshaped.source[2], reshaped.source[3]) = (1025.0, 585.0);
+        r.update(2.6, &[reshaped]);
         assert!(r.shown().is_none());
     }
 
@@ -328,7 +329,7 @@ mod tests {
         let mut r = Resizer::default();
         r.start(0.0, 0, Source::Trigger, &p, &target(&p));
         r.laser(Some(Vec2::new(5.0, -0.32)));
-        assert_eq!(r.shown().unwrap().preview.size_px.x, 2000.0);
+        assert_eq!(r.shown().unwrap().preview.size_px, Vec2::new(2000.0, 300.0));
     }
 
     #[test]
@@ -342,7 +343,7 @@ mod tests {
         r.laser(Some(Vec2::new(0.62, -0.32)));
         // Next press applies; its release is swallowed.
         let a = r.button(3.0, 0, Source::Trigger, true);
-        assert_eq!(a, Some(Action::Apply { window: "win:1".into(), w: 1100, h: 600 }));
+        assert_eq!(a, Some(Action::Apply { window: "win:1".into(), w: 1095, h: 548 }));
         assert!(!r.is_dragging() && r.consumes(0));
         assert_eq!(r.button(3.1, 0, Source::Trigger, false), None);
         assert!(!r.consumes(0));
