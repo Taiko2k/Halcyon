@@ -5,6 +5,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{graphene, gsk};
 
+use crate::size::px;
+
 pub struct Shape {
     /// Across, as it is shown.
     size: i32,
@@ -101,7 +103,7 @@ impl Icon {
         stroke.set_line_cap(gsk::LineCap::Round);
         stroke.set_line_join(gsk::LineJoin::Round);
         let path = |p: &str| (!p.is_empty()).then(|| gsk::Path::parse(p).ok()).flatten();
-        let _ = me.imp().0.set(Drawn { size: s.size, units: s.units, stroke, lines: path(s.lines), filled: path(s.filled) });
+        let _ = me.imp().0.set(Drawn { size: px(s.size), units: s.units, stroke, lines: path(s.lines), filled: path(s.filled) });
         me
     }
 }
@@ -129,12 +131,14 @@ mod drawn {
 
     impl WidgetImpl for Ring {
         fn measure(&self, _: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            (SIZE as i32, SIZE as i32, -1, -1)
+            (px(SIZE as i32), px(SIZE as i32), -1, -1)
         }
 
         fn snapshot(&self, to: &gtk::Snapshot) {
             let w = self.obj();
             to.translate(&graphene::Point::new(w.width() as f32 / 2.0, w.height() as f32 / 2.0));
+            let scale = w.width().min(w.height()) as f32 / SIZE;
+            to.scale(scale, scale);
             // It begins at the top.
             to.rotate(-90.0);
             let r = (SIZE - LINE) / 2.0;

@@ -13,8 +13,12 @@ use crate::icon::{self, Floor, Icon, Ring};
 use crate::jobs::{Shown, State as Job};
 use crate::parts::{self, Look, Part, State, Want};
 use crate::settings::{Page, Text};
+use crate::size::{self, px};
 
-const WIDE: i32 = 460;
+fn wide() -> i32 {
+    px(460)
+}
+
 /// What is longer can be scrolled.
 const HIGHEST: i32 = 700;
 /// In a row.
@@ -95,7 +99,7 @@ fn about(part: Part) -> &'static str {
 
 impl Row {
     fn new(part: Part, confirm: impl Fn() + 'static) -> Self {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(10));
         all.add_css_class("row");
         let text = Text::new(part.name(), about(part), "");
         let install = button("Install", &["btn"], move || app::act(Act::Set(part, Want::Installed)));
@@ -153,7 +157,7 @@ struct PluginRow {
 
 impl PluginRow {
     fn new(p: &Extra, halcyon: bool) -> Self {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(14));
         all.add_css_class("plugin");
         if !p.about.is_empty() {
             all.set_tooltip_text(Some(&p.about));
@@ -162,13 +166,13 @@ impl PluginRow {
         let icon: gtk::Widget = if halcyon {
             Icon::new(&icon::MARK_SMALL).upcast()
         } else if p.icon.starts_with('/') && std::path::Path::new(&p.icon).is_file() {
-            gtk::Image::builder().file(&p.icon).pixel_size(26).build().upcast()
+            gtk::Image::builder().file(&p.icon).pixel_size(px(26)).build().upcast()
         } else if !p.icon.is_empty() && known() {
-            gtk::Image::builder().icon_name(&p.icon).pixel_size(26).build().upcast()
+            gtk::Image::builder().icon_name(&p.icon).pixel_size(px(26)).build().upcast()
         } else {
             Icon::new(&icon::PLUGIN).upcast()
         };
-        icon.set_width_request(26);
+        icon.set_width_request(px(26));
         icon.set_valign(gtk::Align::Center);
         icon.add_css_class("own");
         let text = Text::new(&p.name, "", "");
@@ -242,10 +246,10 @@ struct Menu {
 impl Menu {
     fn new(go: impl Fn(&'static str) + Clone + 'static) -> Self {
         let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let pop = gtk::Popover::builder().child(&all).has_arrow(false).halign(gtk::Align::End).width_request(220).build();
+        let pop = gtk::Popover::builder().child(&all).has_arrow(false).halign(gtk::Align::End).width_request(px(220)).build();
         pop.add_css_class("choices");
         let item = |text: &str, act: Box<dyn Fn()>| {
-            let inside = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let inside = gtk::Box::new(gtk::Orientation::Horizontal, px(8));
             let name = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build();
             inside.append(&name);
             let b = gtk::Button::builder().child(&inside).build();
@@ -330,11 +334,11 @@ impl Pages {
 
     /// Makes the window as high as `parts` together, if that has changed since. The user can still change it.
     fn fit(&self, parts: &[&gtk::Box]) {
-        let head = self.heads.measure(gtk::Orientation::Vertical, WIDE).1;
-        let high = parts.iter().map(|p| p.measure(gtk::Orientation::Vertical, WIDE).1).sum::<i32>() + head;
-        let high = high.min(HIGHEST);
+        let head = self.heads.measure(gtk::Orientation::Vertical, wide()).1;
+        let high = parts.iter().map(|p| p.measure(gtk::Orientation::Vertical, wide()).1).sum::<i32>() + head;
+        let high = high.min(px(HIGHEST));
         if self.high.replace(high) != high {
-            self.window.set_default_size(WIDE, high);
+            self.window.set_default_size(wide(), high);
         }
     }
 }
@@ -379,11 +383,11 @@ pub struct Window {
 fn ask(over: &gtk::Window, question: &str, yes: &str, act: impl Fn() + 'static) {
     let w = gtk::Window::builder().transient_for(over).modal(true).decorated(false).resizable(false).build();
     w.add_css_class("ask");
-    let all = gtk::Box::new(gtk::Orientation::Vertical, 26);
+    let all = gtk::Box::new(gtk::Orientation::Vertical, px(26));
     let q = label("question");
     q.set_text(question);
     q.set_width_chars(26);
-    let row = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
+    let row = gtk::Box::builder().spacing(px(8)).halign(gtk::Align::End).build();
     let close = w.clone();
     let cancel = button("Cancel", &["btn"], move || close.close());
     let close = w.clone();
@@ -410,11 +414,11 @@ fn ask(over: &gtk::Window, question: &str, yes: &str, act: impl Fn() + 'static) 
 impl Window {
     pub fn new() -> Self {
         let css = gtk::CssProvider::new();
-        css.load_from_string(CSS);
+        css.load_from_string(&size::style(CSS));
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
         }
-        let window = gtk::Window::builder().title("Halcyon").default_width(WIDE).default_height(490).build();
+        let window = gtk::Window::builder().title("Halcyon").default_width(wide()).default_height(px(490)).build();
         window.add_css_class("launcher");
         let heads = gtk::Stack::builder().hhomogeneous(true).build();
         let stack = gtk::Stack::builder().vhomogeneous(false).build();
@@ -439,7 +443,7 @@ impl Window {
         let over = gtk::Overlay::builder().child(&Icon::new(&icon::JOBS)).build();
         over.add_overlay(&badge);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(420).width_request(300).build();
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(px(420)).width_request(px(300)).build();
         let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).halign(gtk::Align::End).build();
         pop.add_css_class("jobs");
         let jobs = gtk::MenuButton::builder().child(&over).popover(&pop).valign(gtk::Align::Center).tooltip_text("Jobs").build();
@@ -455,7 +459,7 @@ impl Window {
         top.append(&close());
 
         // ---- or, on the other pages: back, name, close
-        let other = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let other = gtk::Box::new(gtk::Orientation::Horizontal, px(4));
         other.add_css_class("top");
         other.add_css_class("other");
         let to = pages.clone();
@@ -470,8 +474,8 @@ impl Window {
         let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
         main.add_css_class("main-part");
         let launch = button("", &["big", "main"], || app::act(Act::Launch));
-        let state = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let card = gtk::Box::builder().spacing(12).hexpand(true).build();
+        let state = gtk::Box::new(gtk::Orientation::Horizontal, px(8));
+        let card = gtk::Box::builder().spacing(px(12)).hexpand(true).build();
         card.add_css_class("card");
         let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
         dot.add_css_class("dot");
@@ -494,15 +498,15 @@ impl Window {
 
         // ---- its devices
         let floor = Floor::new();
-        floor.set_height_request(104);
+        floor.set_height_request(px(104));
         let none = gtk::Overlay::builder().child(&floor).overflow(gtk::Overflow::Hidden).build();
         none.add_css_class("floor");
-        let line = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+        let line = gtk::Box::builder().spacing(px(12)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
         let why_none = gtk::Label::new(None);
         line.append(&Icon::new(&icon::CONTROLLER));
         line.append(&why_none);
         none.add_overlay(&line);
-        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(16).build();
+        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(px(16)).build();
         grid.add_css_class("dials");
         main.append(&none);
         main.append(&grid);
@@ -702,7 +706,7 @@ impl Window {
     }
 
     fn job(&self, j: &Shown, failed: bool) -> JobRow {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(2));
         all.add_css_class("job");
         let what = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
         let name = gtk::Label::builder().label(&j.label).xalign(0.0).ellipsize(pango::EllipsizeMode::Middle).tooltip_text(&j.label).build();
@@ -775,7 +779,7 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
             };
-            wait(400);
+            wait(200);
             let node = (0..20).find_map(|_| {
                 let s = gtk::Snapshot::new();
                 gtk::WidgetPaintable::new(Some(&w.window)).snapshot(&s, w.window.width().into(), w.window.height().into());

@@ -90,7 +90,7 @@ pub const MODE: &str = "XRT_COMPOSITOR_DESIRED_MODE";
 pub static SETTINGS: [Setting; 14] = [
     Setting { name: "SteamVR tracking", about: "Tracks devices with SteamVR's lighthouse driver", vars: &[LIGHTHOUSE], advanced: false, kind: Kind::Switch(true) },
     Setting { name: "Resolution", about: "Higher is sharper but slower", vars: &["XRT_COMPOSITOR_SCALE_PERCENTAGE"], advanced: false, kind: Kind::Slide { min: 50.0, max: 200.0, step: 5.0, default: 140.0, show: |v| format!("{v:.0}%") } },
-    Setting { name: "Display mode", about: "Headset resolution and refresh rate", vars: &[MODE], advanced: false, kind: Kind::Choice(modes) },
+    Setting { name: "Display mode", about: "Resolution and refresh rate", vars: &[MODE], advanced: false, kind: Kind::Choice(modes) },
     Setting { name: "Frame time", about: "Increase to fix double vision", vars: &["U_PACING_COMP_MIN_TIME_MS"], advanced: false, kind: Kind::Slide { min: 1.0, max: 10.0, step: 0.5, default: 3.0, show: |v| format!("{v} ms") } },
     Setting { name: "Smooth pacing", about: "Keeps slow games from dropping to half rate", vars: &["U_PACING_APP_USE_MIN_FRAME_PERIOD"], advanced: false, kind: Kind::Switch(false) },
     Setting { name: "Device search", about: "How long to wait for devices", vars: &["LH_DISCOVER_WAIT_MS"], advanced: false, kind: Kind::Slide { min: 1000.0, max: 15000.0, step: 500.0, default: 3000.0, show: |v| format!("{} s", v / 1000.0) } },

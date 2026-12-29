@@ -10,6 +10,7 @@ use crate::app::{self, Act, View, Vr};
 use crate::config::{Config, Kind, LIGHTHOUSE, MODE, OpenVr, Runtime, SETTINGS, Setting};
 use crate::icon::{self, Icon};
 use crate::runtime;
+use crate::size::px;
 use crate::window::{button, label, round, set_class};
 
 /// Name, what it does, and what it sets, for those who want to know.
@@ -22,7 +23,7 @@ pub struct Text {
 impl Text {
     pub fn new(name: &str, about: &str, sets: &str) -> Self {
         let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, px(4));
         let (n, a) = (label("name"), label("sub"));
         n.set_text(name);
         a.set_text(about);
@@ -62,7 +63,7 @@ fn offer(to: &gtk::DropDown, all: &[&str]) {
 
 impl Row {
     fn new(setting: &'static Setting) -> Self {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(12));
         all.add_css_class("row");
         let text = Text::new(setting.name, setting.about, &setting.vars.join(", "));
         let reset = round(&icon::RESET, &format!("Reset {}", setting.name), || act_value(setting, None));
@@ -75,7 +76,7 @@ impl Row {
         let control = match setting.kind {
             Kind::Slide { min, max, step, show, .. } => {
                 let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, step);
-                s.set_width_request(126);
+                s.set_width_request(px(116));
                 s.set_valign(gtk::Align::Center);
                 s.set_draw_value(false);
                 s.update_property(&[named]);
@@ -85,7 +86,7 @@ impl Row {
                         s.remove_controller(&c);
                     }
                 }
-                let value = gtk::Label::builder().xalign(1.0).width_request(48).build();
+                let value = gtk::Label::builder().xalign(1.0).width_request(px(48)).build();
                 value.add_css_class("value");
                 let shown = value.clone();
                 s.connect_value_changed(move |s| {
@@ -194,7 +195,7 @@ const GAMES: &str = "Runs SteamVR games on Monado";
 
 impl Games {
     fn new() -> Self {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(12));
         all.add_css_class("row");
         let text = Text::new("OpenVR", GAMES, "openvrpaths.vrpath");
         let choice = gtk::DropDown::builder().valign(gtk::Align::Center).build();
@@ -246,8 +247,8 @@ impl Variables {
     fn new() -> Self {
         let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
         all.add_css_class("variables");
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, px(12));
+        let list = gtk::Box::new(gtk::Orientation::Vertical, px(8));
         let rows = Rc::new(RefCell::new(Vec::new()));
         let has = rows.clone();
         head.append(&Text::new("Variables", "Sets any other Monado option", "").all);
@@ -262,7 +263,7 @@ impl Variables {
     }
 
     fn row(&self) -> Pair {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, px(8));
         let entry = |name: &str| {
             let e = gtk::Entry::builder().placeholder_text(name).build();
             e.update_property(&[gtk::accessible::Property::Label(name)]);
@@ -350,7 +351,7 @@ impl Page {
         let variables = advanced.then(Variables::new);
         variables.iter().for_each(|v| list.append(&v.all));
         if let Some(more) = more {
-            let inside = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let inside = gtk::Box::new(gtk::Orientation::Horizontal, px(8));
             let name = label("");
             name.set_text("Advanced");
             name.set_hexpand(true);
@@ -361,9 +362,9 @@ impl Page {
             b.connect_clicked(move |_| more());
             list.append(&b);
         }
-        let foot = gtk::Box::builder().spacing(8).homogeneous(true).build();
+        let foot = gtk::Box::builder().spacing(px(8)).homogeneous(true).build();
         foot.add_css_class("foot");
-        let inside = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).build();
+        let inside = gtk::Box::builder().spacing(px(10)).halign(gtk::Align::Center).build();
         inside.append(&Icon::new(&icon::RESET_ALL));
         inside.append(&gtk::Label::new(Some("Reset all")));
         let reset = gtk::Button::builder().child(&inside).build();
