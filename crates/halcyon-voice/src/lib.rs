@@ -70,7 +70,8 @@ pub trait Room: Send + Sync {
 pub struct VoiceConfig {
     /// ggml model file.
     pub model_path: PathBuf,
-    /// PipeWire node name of the capture source. `None` = the default source.
+    /// PipeWire node name of the capture source. `None` = the default source, also when that changes: in
+    /// Halcyon it is the one of the audio profile in use.
     pub source: Option<String>,
     pub device: Device,
     /// Small model used only for live `Partial` passes (final `Text` always uses `model_path`).
@@ -120,7 +121,7 @@ impl Default for VoiceConfig {
         Self {
             model_path: dir.join(MODEL_FILE),
             partial_model: Some(dir.join(PARTIAL_MODEL_FILE)),
-            source: Some("beyond_mic_boosted".into()),
+            source: None,
             device: Device::Gpu,
             language: None,
             threads: 4,

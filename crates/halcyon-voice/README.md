@@ -11,7 +11,7 @@ shutdown and waits up to five seconds for the worker to release its models and e
 
 ```rust
 let mut voice = Voice::new(VoiceConfig {
-    model_path, source: Some("beyond_mic_boosted".into()), // None = default source; "<sink>.monitor" captures a sink
+    model_path, source: None, // the default source, or Some(node name); "<sink>.monitor" captures a sink
     device: Device::Gpu,            // or Cpu
     language: None,                 // None = auto, Some("en") = fixed
     threads: 4, min_press_secs: 0.3,
