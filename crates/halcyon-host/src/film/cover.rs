@@ -7,17 +7,17 @@ use std::time::Instant;
 use crate::sound::player::ffmpeg::{self, CONTAINERS, INPUT, TURN, WAIT};
 use crate::sound::player::source;
 
-const SIDE: &str = "scale=384:384:force_original_aspect_ratio=decrease";
-const MOST: usize = 4 << 20;
+const MOST: usize = 8 << 20;
 
-/// As a PNG with its size. Takes some 50 ms: not for the frame loop.
-pub fn cover(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+/// As a PNG with its size, at most `side` px a side. Takes some 50 ms: not for the frame loop.
+pub fn cover(path: &Path, side: usize) -> Option<(Vec<u8>, (u32, u32))> {
     let file = source::open(path).ok()?;
+    let scale = format!("scale='min(iw,{side})':'min(ih,{side})':force_original_aspect_ratio=decrease");
     #[rustfmt::skip]
     let mut r = ffmpeg::start("ffmpeg", &file, &[
         "-nostdin", "-v", "quiet", "-max_alloc", "268435456", "-threads", "1",
         "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-i", INPUT,
-        "-map", "0:v:0", "-frames:v", "1", "-vf", SIDE, "-c:v", "png", "-pix_fmt", "rgba", "-f", "image2pipe", "pipe:1",
+        "-map", "0:v:0", "-frames:v", "1", "-vf", &scale, "-c:v", "png", "-pix_fmt", "rgba", "-f", "image2pipe", "pipe:1",
     ]).ok()?;
     let pipe = r.child.stdout.as_mut()?;
     let (start, mut png, mut part) = (Instant::now(), Vec::new(), [0; 32 << 10]);

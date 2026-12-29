@@ -142,7 +142,7 @@ impl Files {
         if o.expanded {
             let path = path.clone();
             if o.about.kind == look::Kind::Audio && o.full.is_none() {
-                self.desk.run(After::Cover { object: id, path: path.clone() }, move || Did::Cover(crate::film::cover(&path)));
+                self.desk.run(After::Cover { object: id, path: path.clone() }, move || Did::Cover(crate::film::cover(&path, super::preview::SMALL)));
             }
             self.pause_others(id);
         }

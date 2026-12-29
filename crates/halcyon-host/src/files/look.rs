@@ -121,7 +121,7 @@ impl Kind {
 
     /// A picture may be found for it.
     pub fn has_picture(self) -> bool {
-        matches!(self, Kind::Image | Kind::Video | Kind::Document)
+        matches!(self, Kind::Image | Kind::Video | Kind::Audio | Kind::Document)
     }
 
     /// As in "image files".

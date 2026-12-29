@@ -1,5 +1,5 @@
 //! What a file object shows of its file: name, size, kind and a picture. Pictures come from the
-//! desktop's thumbnail cache or are decoded here (PNG and JPEG), on a thread of their own, down to
+//! desktop's thumbnail cache or are decoded here (PNG, JPEG and the cover in a sound file), on a thread of their own, down to
 //! what the graphics card gets. They stay in memory; names and paths are never logged.
 
 use std::collections::VecDeque;
@@ -12,7 +12,7 @@ use super::look::Kind;
 use crate::media::cover;
 
 /// Longest side of the picture on an object, and of the full picture, px.
-const SMALL: usize = 384;
+pub(super) const SMALL: usize = 384;
 const FULL: usize = 1152;
 const ENTRY: usize = 192;
 /// So many files of a folder are listed.
@@ -224,13 +224,18 @@ impl Drop for Loader {
 type Pixels = (usize, usize, Vec<u8>);
 
 fn load(path: &Path, what: What) -> Option<(Picture, (u32, u32))> {
-    let own = || matches!(extension(path).as_str(), "png" | "jpg" | "jpeg" | "jpe" | "jfif").then(|| decode_file(path)).flatten();
-    let (w, h, px) = if what == What::Full { own().or_else(|| thumbnail(path)) } else { thumbnail(path).or_else(own) }?;
-    let (w, h, px) = shrink(w, h, px, match what {
+    let most = match what {
         What::Full => FULL,
         What::Entry(_) => ENTRY,
         _ => SMALL,
-    });
+    };
+    let own = || match extension(path).as_str() {
+        "png" | "jpg" | "jpeg" | "jpe" | "jfif" => decode_file(path),
+        ext if Kind::of(ext) == Kind::Audio => cover::decode(&crate::film::cover(path, most)?.0, most),
+        _ => None,
+    };
+    let (w, h, px) = if what == What::Full { own().or_else(|| thumbnail(path)) } else { thumbnail(path).or_else(own) }?;
+    let (w, h, px) = shrink(w, h, px, most);
     Some((Picture::new(w, h, px)?, (w as u32, h as u32)))
 }
 
@@ -401,6 +406,27 @@ mod tests {
         assert_eq!((few.entries.len(), few.total, found.total), (2, 3, 3), "it says that there are more");
         assert_eq!(found.entries.iter().map(|e| (e.name.as_str(), e.kind)).collect::<Vec<_>>(), [("zoo", Kind::Folder), ("A.txt", Kind::Document), ("b.png", Kind::Image)]);
         assert!(!list(&dir, 9).readable);
+    }
+
+    /// Needs ffmpeg.
+    #[test]
+    fn a_song_shows_the_cover_in_it() {
+        let dir = crate::film::tests::Folder::new("song-covers");
+        let cover = |size: &str| format!("-f lavfi -i sine=d=1 -f lavfi -i color=red:s={size} -map 0 -map 1 -frames:v 1 -c:v mjpeg -disposition:v attached_pic");
+        for name in ["a.mp3", "a.flac", "a.m4a"] {
+            let Some(song) = dir.make(name, &cover("800x600")) else { continue };
+            for (what, size) in [(What::Entry(0), (192, 144)), (What::Small, (384, 288)), (What::Full, (800, 600))] {
+                let (_, found) = load(&song, what).unwrap_or_else(|| panic!("{name}, {what:?}"));
+                assert_eq!(found, size, "{name}, {what:?}");
+            }
+        }
+        if let Some(small) = dir.make("small.mp3", &cover("100x100")) {
+            assert_eq!(load(&small, What::Small).unwrap().1, (100, 100), "small covers are not enlarged");
+        }
+        if let Some(plain) = dir.make("plain.mp3", "-f lavfi -i sine=d=1") {
+            assert!(load(&plain, What::Entry(0)).is_none());
+        }
+        assert!(load(Path::new("/nowhere/a.mp3"), What::Small).is_none());
     }
 
     #[test]
