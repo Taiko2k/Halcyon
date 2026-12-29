@@ -1,6 +1,6 @@
 //! Host-owned controls that follow final window poses, including detached windows in stage space.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use halcyon_layout::border::fade_step;
 use halcyon_layout::grab::SIDE_SLOT_GAP;
@@ -39,6 +39,9 @@ const FAR: f32 = 0.16;
 const BAR_GAP: f32 = 0.012;
 /// The least half width of the bar's target.
 const BAR_MIN_HALF: f32 = 0.045;
+/// The pin button left of a floating window's bar, half size of its target.
+const PIN_HALF: f32 = 0.018;
+const PIN_GAP: f32 = 0.004;
 const IVORY: Rgba = Rgba::new(232, 230, 227, 255);
 const AMBER: Rgba = Rgba::new(255, 184, 107, 255);
 
@@ -48,6 +51,8 @@ pub enum Target {
     Scale { index: usize, frame: Frame, x: f32 },
     /// The bar that carries a window: `local` is the point from the window's centre.
     Move { index: usize, local: Vec2, world: Vec3 },
+    /// The button that pins a floating window, or lets go of it.
+    Pin { index: usize },
 }
 
 /// The dashboard's grab bar (`controls.*` in the theme), for the detached windows and those in side
@@ -134,6 +139,7 @@ enum Kind {
     Slider { value: f32 },
     /// Centre in the window's plane, half size of the target.
     Bar { centre: Vec2, half: Vec2 },
+    Pin { on: bool },
 }
 
 impl Control {
@@ -142,10 +148,16 @@ impl Control {
             Kind::Grip { .. } => GRIP_HIT,
             Kind::Slider { .. } => SLIDER_HALF,
             Kind::Bar { half, .. } => half,
+            Kind::Pin { .. } => Vec2::splat(PIN_HALF),
         }
     }
 
-    /// `level`: how far a bar has come up.
+    /// The bar and the pin come and go with the laser.
+    fn fades(self) -> bool {
+        matches!(self.kind, Kind::Bar { .. } | Kind::Pin { .. })
+    }
+
+    /// `level`: how far a bar or pin has come up.
     fn display(self, highlight: bool, bar: &BarStyle, level: f32) -> PanelDesc {
         let (size, rotation, prims) = match self.kind {
             Kind::Grip { .. } => {
@@ -155,6 +167,10 @@ impl Control {
             Kind::Bar { half, .. } => {
                 let (size, prims) = bar.display(half, highlight, level);
                 (size, self.frame.rot, prims)
+            }
+            Kind::Pin { on } => {
+                let side = PIN_HALF * 2000.0;
+                ([side, side], self.frame.rot, pin_mark(on, highlight, level))
             }
             Kind::Slider { value } => {
                 let fraction = (value - WINDOW_SCALE_MIN) / (WINDOW_SCALE_MAX - WINDOW_SCALE_MIN);
@@ -199,6 +215,31 @@ fn corner_mark(color: Rgba) -> Vec<Primitive> {
     points.windows(2).map(|p| Primitive::Line { from: p[0], to: p[1], width: 4.0, color }).collect()
 }
 
+/// A drawing pin in a disc: upright and amber once it holds the window, else leaning.
+fn pin_mark(on: bool, highlight: bool, level: f32) -> Vec<Primitive> {
+    let centre = Vec2::splat(PIN_HALF * 1000.0);
+    let color = if on || highlight { AMBER } else { IVORY }.with_alpha(level);
+    let turn = Vec2::from_angle(if on { 0.0 } else { std::f32::consts::FRAC_PI_4 });
+    let line = |from: [f32; 2], to: [f32; 2], width| {
+        let at = |p: [f32; 2]| (centre + turn.rotate(Vec2::from_array(p))).to_array();
+        Primitive::Line { from: at(from), to: at(to), width, color }
+    };
+    let edge = if highlight { AMBER } else { Rgba::new(180, 184, 190, 100) };
+    vec![
+        Primitive::Rect {
+            rect: Rect::new(centre.x - 14.0, centre.y - 14.0, 28.0, 28.0),
+            radii: Radii::all(14.0),
+            fill: Fill::Solid(Rgba::new(29, 31, 38, 210).with_alpha(level)),
+            border: Some(Border { width: 1.2, color: edge.with_alpha(level) }),
+            shadow: None,
+        },
+        line([-4.0, -7.5], [4.0, -7.5], 2.4),
+        line([0.0, -7.0], [0.0, 0.0], 5.0),
+        line([-5.5, 1.0], [5.5, 1.0], 2.4),
+        line([0.0, 1.0], [0.0, 8.5], 1.8),
+    ]
+}
+
 fn shape(x: f32, y: f32, w: f32, h: f32, color: Rgba) -> Primitive {
     Primitive::Rect {
         rect: Rect::new(x, y, w, h),
@@ -232,6 +273,8 @@ pub struct WindowControls {
     levels: HashMap<String, f32>,
     /// The window in the main slot: the module draws its bar.
     main: Option<String>,
+    /// The floating windows that stay when the dashboard is hidden.
+    pinned: HashSet<String>,
 }
 
 impl WindowControls {
@@ -247,6 +290,37 @@ impl WindowControls {
         if self.main.as_deref() != window {
             self.main = window.map(Into::into);
         }
+    }
+
+    /// Where the bar of a floating window is, or the pin beside it.
+    pub fn grab_at(&self, panel: &WinPanel, pin: bool) -> Vec3 {
+        let bar = Vec2::new(0.0, -panel.size.1 * 0.5 - ROW_DROP);
+        let aside = if pin { self.bar.fit(panel.size.0 * 0.5).0 + PIN_GAP + PIN_HALF } else { 0.0 };
+        frame_at(panel, bar - Vec2::X * aside).pos
+    }
+
+    /// Pins a window, or lets go of it; whether it is pinned now.
+    pub fn toggle_pin(&mut self, window: &str) -> bool {
+        let on = !self.pinned.remove(window);
+        if on {
+            self.pinned.insert(window.into());
+        }
+        on
+    }
+
+    pub fn any_pinned(&self) -> bool {
+        !self.pinned.is_empty()
+    }
+
+    /// Whether `panel` stays when the dashboard is hidden: a pinned window that floats, or one of its menus.
+    pub fn stays(&self, panel: &WinPanel) -> bool {
+        panel.instance == WindowInstance::Detached && self.pinned.contains(panel.popup_of.as_ref().unwrap_or(&panel.window))
+    }
+
+    /// A window that no longer floats, or is gone, is not pinned any more.
+    pub fn forget_pins(&mut self, layout: &Value) {
+        let Some(floating) = layout["pinned"].as_array().filter(|_| layout["ready"].as_bool() == Some(true)) else { return };
+        self.pinned.retain(|window| floating.iter().any(|w| w["id"].as_str() == Some(window) && w["mode"].as_str() == Some("detached")));
     }
 
     /// Each frame: the bars of the windows a laser is on or close to come up, the others go.
@@ -377,6 +451,14 @@ impl WindowControls {
                     frame: frame_at(panel, centre),
                     kind: Kind::Bar { centre, half: Vec2::new(bar_half, self.bar.hit_half.y) },
                 });
+                if panel.instance == WindowInstance::Detached {
+                    controls.push(Control {
+                        index,
+                        // Left of the bar: the slider and the resize grip are on the right.
+                        frame: frame_at(panel, centre - Vec2::X * (bar_half + PIN_GAP + PIN_HALF)),
+                        kind: Kind::Pin { on: self.pinned.contains(&panel.window) },
+                    });
+                }
             }
             if panel.instance == WindowInstance::Detached
                 && let Some(scale) = self.scales.get(&panel.window)
@@ -437,6 +519,7 @@ impl WindowControls {
                         local: centre + Vec2::new(x, y),
                         world: origin + dir * t,
                     },
+                    Kind::Pin { .. } => Target::Pin { index: control.index },
                 };
                 Some((t, target))
             })
@@ -466,15 +549,12 @@ impl WindowControls {
             });
         }
         let mut descs = Vec::new();
-        // The bars come and go, so they are last: the others keep their panels.
+        // The bars and pins come and go, so they are last: the others keep their panels.
         let mut controls = self.controls(panels, layout, preview);
-        controls.sort_by_key(|c| matches!(c.kind, Kind::Bar { .. }));
+        controls.sort_by_key(|c| c.fades());
         for control in controls {
             let panel = &panels[control.index];
-            let level = match control.kind {
-                Kind::Bar { .. } => self.levels.get(&panel.window).copied().unwrap_or(0.0),
-                _ => 1.0,
-            };
+            let level = if control.fades() { self.levels.get(&panel.window).copied().unwrap_or(0.0) } else { 1.0 };
             if level <= 0.0 {
                 continue;
             }
@@ -491,6 +571,9 @@ impl WindowControls {
                             .iter()
                             .any(|hit| matches!(hit, Some(Target::Move { index, .. }) if *index == control.index))
                 }
+                Kind::Pin { .. } => hover
+                    .iter()
+                    .any(|hit| matches!(hit, Some(Target::Pin { index }) if *index == control.index)),
                 Kind::Slider { .. } => {
                     self.drag.as_ref().is_some_and(|d| d.window == panel.window)
                         || hover
@@ -709,7 +792,9 @@ mod tests {
             controls.fade(&windows, at(0.5 + NEAR - 0.01), [None; 2], 0.05);
             assert!((0.1..0.9).contains(&controls.levels["a"]), "it comes up little by little");
             controls.fade(&windows, at(0.0), [None; 2], 1.0);
-            assert_eq!((controls.levels["a"], bars(&mut controls)), (1.0, without + 1));
+            // A floating window has a pin beside it.
+            let shown = if instance == WindowInstance::Detached { 2 } else { 1 };
+            assert_eq!((controls.levels["a"], bars(&mut controls)), (1.0, without + shown));
             // A little farther away it stays, so it doesn't flicker at the edge.
             controls.fade(&windows, at(0.5 + FAR - 0.01), [None; 2], 1.0);
             assert_eq!(controls.levels["a"], 1.0);
@@ -733,11 +818,37 @@ mod tests {
             let all = controls.controls(std::slice::from_ref(&window), &layout, None);
             let bar = all.iter().find(|c| matches!(c.kind, Kind::Bar { .. })).unwrap();
             assert!(bar.half().x >= BAR_MIN_HALF);
-            for other in all.iter().filter(|c| !matches!(c.kind, Kind::Bar { .. })) {
-                let apart = (bar.frame.pos - other.frame.pos).truncate().abs() - bar.half() - other.half();
-                assert!(apart.max_element() > -1e-4, "{cm} cm: {apart}");
+            let pin = all.iter().find(|c| matches!(c.kind, Kind::Pin { .. })).unwrap();
+            for this in [bar, pin] {
+                for other in all.iter().filter(|c| std::mem::discriminant(&c.kind) != std::mem::discriminant(&this.kind)) {
+                    let apart = (this.frame.pos - other.frame.pos).truncate().abs() - this.half() - other.half();
+                    assert!(apart.max_element() > -1e-4, "{cm} cm: {apart}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn only_a_pinned_floating_window_and_its_menus_stay() {
+        let mut controls = WindowControls::default();
+        let (a, b) = (panel("a", WindowInstance::Detached), panel("b", WindowInstance::Detached));
+        let mut menu = panel("menu", WindowInstance::Detached);
+        menu.popup_of = Some("a".into());
+        let half = controls.bar.fit(0.5).0;
+        let at = Vec3::new(-half - PIN_GAP - PIN_HALF, -0.3 - ROW_DROP, 0.0);
+        let pick = |c: &WindowControls, p: WinPanel| c.pick(&[p], &Value::Null, None, at, Vec3::NEG_Z);
+        assert!(matches!(pick(&controls, a.clone()), Some((_, Target::Pin { index: 0 }))));
+        assert!(!matches!(pick(&controls, panel("a", WindowInstance::Tile)), Some((_, Target::Pin { .. }))));
+        assert!(controls.toggle_pin("a") && controls.any_pinned());
+        assert_eq!([&a, &b, &menu].map(|p| controls.stays(p)), [true, false, true]);
+        assert!(!controls.stays(&panel("a", WindowInstance::Tile)), "back in a slot");
+        // Nothing is known while the desktop rearranges itself.
+        controls.forget_pins(&serde_json::json!({"ready": false, "pinned": []}));
+        controls.forget_pins(&serde_json::json!({"ready": true, "pinned": [{"id": "a", "mode": "detached"}]}));
+        assert!(controls.any_pinned());
+        controls.forget_pins(&serde_json::json!({"ready": true, "pinned": [{"id": "a", "mode": "left"}]}));
+        assert!(!controls.any_pinned());
+        assert!(controls.toggle_pin("a") && !controls.toggle_pin("a"));
     }
 
     #[test]

@@ -3,10 +3,11 @@
 (its own bus, settings and display; only PipeWire is shared) and halcyon-host --headless-bridge.
 Looks at the picture the host draws and at the clicks the windows get. About a minute.
 
-Three parts run at the same time, each in a GNOME of its own: `input` (pictures, clicks, menus, the
-overview), `life` (raising, sizes, closing) and `hidden` (what goes on while a game is in front).
+Four parts run at the same time, each in a GNOME of its own: `input` (pictures, clicks, menus, the
+overview), `life` (raising, sizes, closing), `hidden` (what goes on while a game is in front) and `pin`
+(a floating window that stays there).
 
-Usage: tools/window-test.py [--keep] [input|life|hidden]    (build with tools/build-host.sh first)
+Usage: tools/window-test.py [--keep] [input|life|hidden|pin]    (build with tools/build-host.sh first)
 """
 import atexit
 import json
@@ -24,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 UUID = "halcyon@halcyon.local"
 KEEP = "--keep" in sys.argv
-PARTS = [a for a in sys.argv[1:] if a in ("input", "life", "hidden")]
+PARTS = [a for a in sys.argv[1:] if a in ("input", "life", "hidden", "pin")]
 
 
 def outside(part):
@@ -50,7 +51,7 @@ def outside(part):
 
 if "TEST_TMP" not in os.environ:
     with ThreadPoolExecutor() as pool:
-        sys.exit(max(pool.map(outside, PARTS or ["input", "life", "hidden"])))
+        sys.exit(max(pool.map(outside, PARTS or ["input", "life", "hidden", "pin"])))
 
 import gi  # noqa: E402
 
@@ -242,6 +243,72 @@ def hidden(apps):
     check("and the windows with it", p.get("Pink", 0) > 1500, str(p))
 
 
+def pin():
+    log = lambda text: open(f"{TMP}/host.log").read().count(text)  # noqa: E731
+    seen = lambda: json.loads(ctl("context"))["windows"]  # noqa: E731
+    name = lambda title: shell(f"'win:' + win('{title}').get_id()")  # noqa: E731
+    red, blue = name("Red"), name("Blue")
+
+    def press(target, wid):
+        ctl("aim", f"{target}:{[w['id'] for w in seen()].index(wid)}")
+        time.sleep(0.5)
+        ctl("click")
+        time.sleep(0.4)
+
+    print("-- a pinned window over a game")
+    for title in ("Red", "Blue"):
+        act(f"halcyon._setPin('{name(title)}', 'detached')")
+        time.sleep(0.8)
+    press("pin", red)
+    check("a click pins it", log("stays when the dashboard is hidden") == 1)
+    picture("pinned")
+    ctl("over-game", "on")
+    ctl("toggle")
+    wait("hidden", 6, lambda: not layout()["view_open"])
+    wait("the pause", 6, lambda: log("the window streams pause"))
+    time.sleep(0.5)
+    check("only the pinned one stays", [w["id"] for w in seen()] == [red], str([w["title"] for w in seen()]))
+    p = picture("over-game")
+    check("and only it is drawn", p.get("Red", 0) > 1500 and not p.get("Green") and not p.get("Blue"), str(p))
+    c = cost(2)
+    check("its picture goes on", c["frames"] > 0, str(c))
+    x, y, w, h = seen()[0]["source"]
+    before = len(clicks("Red"))
+    ctl("aim", f"win:0,{x + w / 2},{y + h / 2}")
+    time.sleep(0.5)
+    ctl("click")
+    time.sleep(0.5)
+    check("a click reaches it", len(clicks("Red")) == before + 1)
+
+    ctl("aim", "grab:0")
+    time.sleep(0.5)
+    at = seen()[0]["pos_m"]
+    ctl("click", "down")
+    time.sleep(0.3)
+    ctl("aim", "at:0.5,0.3,0")
+    time.sleep(0.5)
+    ctl("click", "up")
+    time.sleep(0.5)
+    now = seen()
+    far = sum((a - b) ** 2 for a, b in zip(at, now[0]["pos_m"])) ** 0.5 if now else 0
+    pins = {q["id"]: q["mode"] for q in layout()["pinned"]}
+    check("its bar carries it", far > 0.1 and pins.get(red) == "detached", f"{far:.2f} m, {pins}")
+
+    print("-- back to the dashboard, and hidden again")
+    ctl("toggle")
+    wait("shown", 6, lambda: layout()["view_open"])
+    time.sleep(1)
+    check("all windows are there", {red, blue, name("Green")} == {w["id"] for w in seen()}, str([w["title"] for w in seen()]))
+    ctl("toggle")
+    wait("hidden", 6, lambda: [w["id"] for w in seen()] == [red])
+    press("pin", red)
+    wait("nothing", 3, lambda: not seen())
+    check("let go, it is gone too", log("goes with the dashboard") == 1 and not seen(), str([w["title"] for w in seen()]))
+    time.sleep(3)  # the pause, counted from when the dashboard was hidden
+    c = cost(1)
+    check("and nothing is drawn", c["hidden"] > 0 and c["frames"] == 0, str(c))
+
+
 def size_of(l):  # noqa: E741
     return [l["desired_width_px"], l["desired_height_px"]]
 
@@ -275,7 +342,7 @@ def main():
     before = {t: shell(f"{rect}('{t}')") for t in COLOURS}
 
     spawn("host", [BIN + "/halcyon-host", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
-                   "--scale", "2.5"], cwd=ROOT, env={**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "info"), "HALCYON_REST_AFTER": "3" if PARTS == ["hidden"] else "120"})
+                   "--scale", "2.5"], cwd=ROOT, env={**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "info"), "HALCYON_REST_AFTER": "3" if PARTS in (["hidden"], ["pin"]) else "120"})
     if not wait("the dashboard monitor", 20, lambda: layout()["ready"]):
         return
     time.sleep(1.5)
@@ -300,6 +367,8 @@ def main():
 
     if PARTS == ["hidden"]:
         hidden(apps)
+    elif PARTS == ["pin"]:
+        pin()
     elif PARTS == ["input"]:
         print("-- input")
         for title in ("Red", "Green", "Blue", "Red"):

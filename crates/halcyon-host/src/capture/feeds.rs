@@ -178,10 +178,10 @@ impl Feeds {
     }
 
     /// Whether the desktop may stop sending pictures, as nobody sees them. A stream without a picture
-    /// yet still gets its first. Call every frame.
-    pub fn rest(&mut self, on: bool) {
-        for f in std::iter::once(&mut self.monitor).chain(self.windows.values_mut()) {
-            let pause = on && f.copy.is_some();
+    /// yet still gets its first, and those in `keep` go on. Call every frame.
+    pub fn rest(&mut self, on: bool, keep: &[u32]) {
+        for (node, f) in std::iter::once((MONITOR, &mut self.monitor)).chain(self.windows.iter_mut().map(|(n, f)| (*n, f))) {
+            let pause = on && f.copy.is_some() && !keep.contains(&node);
             if pause != f.paused {
                 f.paused = pause;
                 f.capture.set_active(!pause);

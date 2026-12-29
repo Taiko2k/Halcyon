@@ -583,7 +583,7 @@ fn run_inner(
     let mut window_controls = WindowControls::default();
     window_controls.set_theme(&theme_text);
     // The window whose bar each hand's laser is on (hover pulse).
-    let mut last_bar_hover: [Option<String>; 2] = [None, None];
+    let mut last_bar_hover: [Option<(String, bool)>; 2] = [None, None];
     let mut backdrop = 0.0f32;
     let debug_borders = std::env::var_os(border::DEBUG_ENV).is_some();
     let hold_cfg = HoldCfg { after_press: args.hold_press_ms as f64 / 1e3, after_release: args.hold_release_ms as f64 / 1e3, drag_deg: args.drag_deg };
@@ -1009,6 +1009,7 @@ fn run_inner(
                     let size = glam::Vec2::new(p.size.0, p.size.1);
                     buttons::pose(p, halcyon_layout::interact::link_button(size).center).0
                 }),
+                Aim::Grab(n, pin) => win_panels.get(n).map(|p| window_controls.grab_at(p, pin)),
                 Aim::At(x, y, z) => Some(c + r * Vec3::new(x, y, z)),
                 Aim::File(n, tile) => tile.map_or_else(|| files.aim_point(n, None), |t| files.aim_tile(n, t)),
                 Aim::Node(n, action) => files.aim_point(n, Some(action)),
@@ -1082,7 +1083,7 @@ fn run_inner(
                 match (env.mode(), visible) {
                     (EnvMode::Home, _) => "sky, floor and lasers stay",
                     (EnvMode::OverGame, true) => "dashboard and lasers over the game",
-                    (EnvMode::OverGame, false) => "nothing of Halcyon is drawn",
+                    (EnvMode::OverGame, false) => "only pinned windows are drawn",
                 }
             );
             modules.broadcast(Topic::Overlay, Event::OverlayVisible(visible));
@@ -1099,21 +1100,7 @@ fn run_inner(
                 files.let_go(now);
                 files.pause_all();
                 (caught, last_motion, peek.since) = (false, None, None);
-                if let (Some(h), Some(tx), false) = (pressed_by.take(), &pointer_tx, std::mem::take(&mut unpressed)) {
-                    let _ = tx.send(InputCmd::Button(1, false));
-                    log::info!("released left button held by {} (overlay hidden)", HANDS[h]);
-                }
-                let mut acts = Vec::new();
-                for g in &mut gestures {
-                    if g.right_held() {
-                        g.cancel(&mut acts);
-                    }
-                }
-                if !acts.is_empty() {
-                    if let (Some(_), Some(tx)) = (right_down_by.take(), &pointer_tx) {
-                        let _ = tx.send(InputCmd::Button(3, false));
-                    }
-                }
+                release_buttons(pointer_tx.as_ref(), &mut pressed_by, &mut unpressed, &mut right_down_by, &mut gestures);
             }
         }
         let over_game = env.mode() == EnvMode::OverGame;
@@ -1219,7 +1206,9 @@ fn run_inner(
         }
         let design_distance = if module_layout.is_some() { halcyon_layout::spec::ANCHOR_DISTANCE_DEFAULT } else { args.distance };
         // Nobody sees the windows over a game while hidden: they are only placed anew when the layout changes.
-        let idle = !visible && over_game && placed_gen == Some(layout_gen);
+        // A pinned one stays, and may be carried around.
+        window_controls.forget_pins(&layout_json);
+        let idle = !visible && over_game && placed_gen == Some(layout_gen) && !window_controls.any_pinned();
         placed_gen = Some(layout_gen);
         let staged_layout = stage.effective(now).filter(|_| !idle).map(|ext| {
             let settings = placement::settings_for_mpp(stage.base(), last_mpp);
@@ -1253,7 +1242,7 @@ fn run_inner(
         }));
         let main_slot_size = stage.main_slot_size(last_mpp);
         if !idle {
-            win_grab.arrange_side_slots(&mut win_panels, anchor.filter(|_| !page_open), stage.main_window(), main_slot_size, window_curve, |w| stage.origin(w));
+            win_grab.arrange_side_slots(&mut win_panels, anchor.filter(|_| visible && !page_open), stage.main_window(), main_slot_size, window_curve, |w| stage.origin(w));
         }
         // Only draw windows there is a picture of.
         let stage_out = if idle { Default::default() } else {
@@ -1267,7 +1256,17 @@ fn run_inner(
         if page_open {
             win_panels.retain(|p| p.instance != halcyon_proto::windows::WindowInstance::Tile);
         }
-        if !(visible && focused && has_content && (stream_ctx.is_some() || fake.is_some())) {
+        if !visible {
+            win_panels.retain(|p| window_controls.stays(p));
+        }
+        // Windows are there: all of them with the dashboard, else the pinned ones.
+        let windows_on = visible || !win_panels.is_empty();
+        if !windows_on && (pressed_by.is_some() || right_down_by.is_some()) {
+            // The last pinned window went away under a held button.
+            release_buttons(pointer_tx.as_ref(), &mut pressed_by, &mut unpressed, &mut right_down_by, &mut gestures);
+        }
+        let windows_shown = windows_on && has_content && (stream_ctx.is_some() || fake.is_some());
+        if !(focused && windows_shown) {
             win_grab.cancel();
         }
         // ---- file objects: they follow the hands; a hand that holds one has the stick for it
@@ -1292,8 +1291,10 @@ fn run_inner(
         let grab_actions = win_grab.update(window_grab::FrameIn {
             head: head.map(|h| h.0),
             rays: frames.hands.map(|a| a.map(|(p, r)| (p, r * Vec3::NEG_Z))),
-            aims: frames.hands,
-            anchor: anchor.filter(|_| !page_open),
+            // With the dashboard hidden there is no slot to drop a pinned window on, and no wrist to
+            // dock it to: it would be gone.
+            aims: if visible { frames.hands } else { [None; 2] },
+            anchor: anchor.filter(|_| visible && !page_open),
             main_slot_size,
             main: stage.main_window(),
             origin: &|w| stage.origin(w),
@@ -1343,9 +1344,8 @@ fn run_inner(
             last_ids = ids;
             last_ids.dedup();
         }
-        let windows_shown = visible && has_content && (stream_ctx.is_some() || fake.is_some());
         let shown_panels: &[WinPanel] = if windows_shown { &win_panels } else { &[] };
-        let browser_keys = link.as_ref().filter(|_| windows_shown).map(|l| browsers.among(shown_panels, &l.state().items.lock().unwrap())).unwrap_or_default();
+        let browser_keys = link.as_ref().filter(|_| visible && windows_shown).map(|l| browsers.among(shown_panels, &l.state().items.lock().unwrap())).unwrap_or_default();
         // What a link or a file object can go to, and which panel that is.
         let app_surface = |i: usize| {
             let p = &shown_panels[i];
@@ -1431,7 +1431,7 @@ fn run_inner(
         let mut rays: [Option<(Vec3, Vec3)>; 2] = [None, None];
         let mut bhit: [Option<ButtonHit>; 2] = [None, None];
         let mut control_hit = [None; 2];
-        files.open(windows_shown && layout_json["ready"].as_bool() == Some(true));
+        files.open(visible && windows_shown && layout_json["ready"].as_bool() == Some(true));
         resizer.update(now, shown_panels);
         let resize_preview = resizer.shown();
         // Which hand's laser is on a Halcyon surface (set below, after the hits are known).
@@ -1544,7 +1544,7 @@ fn run_inner(
                 }
             }
             // A window button beats whatever is behind it, but not what is in front of it.
-            if visible && focused && windows_shown && !files.carries(h) {
+            if focused && windows_shown && !files.carries(h) {
                 if let Some(b) = buttons::pick(shown_panels, |k, kind| buttons.pickable(k, kind, hide_buttons), origin, dir).filter(|b| b.t < len) {
                     len = b.t;
                     raw[h] = None;
@@ -1638,6 +1638,11 @@ fn run_inner(
             wire_ends[h] = Some(origin + dir * len);
             let hit_any = on_file || bar_reach.is_some() || raw[h].is_some() || mhit[h].is_some() || orb_hit[h].is_some() || bhit[h].is_some() || control_hit[h].is_some();
             halcyon_hit[h] = (hit_any || files.engaged(h)) && visible;
+            // Over a game with the dashboard hidden, a laser is only there on a pinned window or while it is used.
+            let uses = pressed_by == Some(h) || right_down_by == Some(h) || win_grab.holding(h) || resizer.dragging_hand() == Some(h) || window_controls.dragging_hand() == Some(h);
+            if !visible && over_game && !hit_any && !uses {
+                continue;
+            }
             let mid = origin + dir * (len * 0.5);
             let rot = Quat::from_rotation_arc(Vec3::NEG_Z, dir);
             // The beam keeps some strength where it lands and fades out in the air.
@@ -1768,7 +1773,7 @@ fn run_inner(
         ctx.set_gaze(gaze);
 
         // Route the corner grip and detached sliders before desktop and module pointer input.
-        if !(visible && focused && windows_shown) {
+        if !(focused && windows_shown) {
             resizer.cancel();
             buttons.cancel();
             window_controls.release();
@@ -1998,6 +2003,12 @@ fn run_inner(
                 (Some(Source::Trigger), Some(WindowControl::Move { index, local, world })) if can_start => {
                     rays[hand].is_some_and(|(origin, _)| win_grab.begin_bar(hand, &shown_panels[index], local, world, origin))
                 }
+                (Some(Source::Trigger), Some(WindowControl::Pin { index })) if can_start => {
+                    let window = &shown_panels[index].window;
+                    let on = window_controls.toggle_pin(window);
+                    log::info!("[window-pin] {window} {}", if on { "stays when the dashboard is hidden" } else { "goes with the dashboard" });
+                    true
+                }
                 _ => false,
             };
             if started {
@@ -2041,7 +2052,7 @@ fn run_inner(
                     }
                 }
                 // A firmer squeeze on a desktop window: detach / move / dock gestures.
-                InputEvent::WindowGrip { hand } if visible && grip_panel[hand].is_none() && mhit[hand].is_none() => {
+                InputEvent::WindowGrip { hand } if windows_on && grip_panel[hand].is_none() && mhit[hand].is_none() => {
                     if let (Some((hit, i)), Some((origin, _)), false) = (raw[hand], rays[hand], win_grab.holding(hand))
                         && !(settings.effective().disable_grip_drag && window_grab::has_bar(&win_panels[i]))
                     {
@@ -2151,14 +2162,15 @@ fn run_inner(
             last_hover_obj[h] = obj;
             if !win_grab.holding(h) {
                 let on_bar = match control_hit[h] {
-                    Some(WindowControl::Move { index, .. }) => Some(shown_panels[index].window.as_str()),
+                    Some(WindowControl::Move { index, .. }) => Some((shown_panels[index].window.as_str(), false)),
+                    Some(WindowControl::Pin { index }) => Some((shown_panels[index].window.as_str(), true)),
                     _ => None,
                 };
-                if on_bar != last_bar_hover[h].as_deref() {
+                if on_bar != last_bar_hover[h].as_ref().map(|(window, pin)| (window.as_str(), *pin)) {
                     if on_bar.is_some() {
                         haptics.pulse(h, Haptic::Hover);
                     }
-                    last_bar_hover[h] = on_bar.map(str::to_owned);
+                    last_bar_hover[h] = on_bar.map(|(window, pin)| (window.to_owned(), pin));
                 }
             }
             let on_orb = orb_hit[h].is_some();
@@ -2236,7 +2248,7 @@ fn run_inner(
         }
         let pid = |k: Key| k.1;
         let hand_of = |h: usize| if h == 0 { Hand::Left } else { Hand::Right };
-        if visible {
+        if windows_on {
             for ev in &input_events {
                 let InputEvent::Select { hand, pressed } = *ev else { continue };
                 if pressed {
@@ -2417,7 +2429,7 @@ fn run_inner(
         borders.update(dt as f32);
         window_controls.fade(
             shown_panels,
-            [0, 1].map(|h| rays[h].filter(|_| visible && focused && !win_grab.holding(h) && !files.carries(h))),
+            [0, 1].map(|h| rays[h].filter(|_| windows_on && focused && !win_grab.holding(h) && !files.carries(h))),
             [0, 1].map(|h| win_grab.bar_held(h).map(|(window, _)| window)),
             dt as f32,
         );
@@ -2425,7 +2437,8 @@ fn run_inner(
 
         // ---- game input blocking: engaged = overlay over a game and a hand on Halcyon (laser on a
         // surface, window control, orb) or holding something that began there (press, drag, grip,
-        // window carry, resize, keyboard, orb, dictation).
+        // window carry, resize, keyboard, orb, dictation). Never for a pinned window while the
+        // dashboard is hidden: the game goes on.
         {
             let overlay = visible && over_game && focused;
             let holding = pressed_by.is_some()
@@ -2450,7 +2463,7 @@ fn run_inner(
         }
 
         // ---- rings: the owner's shows the hold (amber); module panels get a white ring
-        if visible {
+        if windows_on {
             if windows_shown {
                 for h in 0..2 {
                     let ring = if h == owner { hold.ring(live.map(|l| l.world)).map(|(p, a)| (p, a, owner_rot)) } else { raw[h].map(|(hit, i)| (hit.world, false, win_panels[i].tangent_at_px(hit.px))) };
@@ -2534,7 +2547,7 @@ fn run_inner(
                 }
                 let (t, wid, label) = if hand == 1 { capture_dictation(hand) } else { capture_press(hand) };
                 press_target[hand] = t;
-                let on_window = visible && pressed_by.is_none() && !matches!(press_target[hand], Target::Nothing);
+                let on_window = windows_on && pressed_by.is_none() && !matches!(press_target[hand], Target::Nothing);
                 if hand == 1 {
                     // The voice gesture may follow: freeze what the user is looking/pointing at.
                     let id = ctx.snapshot("B press");
@@ -3277,7 +3290,11 @@ fn run_inner(
         // ---- new frames? (copied into our own images so a footprint change can refilter)
         let (copies, copy_waits, copy_signals) = match stream_ctx.as_mut() {
             Some(s) => {
-                s.rest(streams_rest);
+                let keep: Vec<u32> = match stage.confirmed() {
+                    Some(l) if streams_rest => win_panels.iter().filter_map(|p| l.capture_of(&p.window)).map(|c| c.node).collect(),
+                    _ => Vec::new(),
+                };
+                s.rest(streams_rest, &keep);
                 s.take_frames(&vkc)?
             }
             None => Default::default(),
@@ -3287,8 +3304,8 @@ fn run_inner(
         }
 
         // ---- what to draw. Home: env + lasers always, windows/panels while shown.
-        // OverGame: nothing at all while hidden.
-        let render = (visible || !over_game) && should_render && anchor.is_some();
+        // OverGame: nothing but pinned windows while hidden.
+        let render = (windows_on || !over_game) && should_render && anchor.is_some();
         let step = dt as f32 / BACKDROP_FADE_S;
         backdrop = if visible { (backdrop + step).min(1.0) } else { (backdrop - step).max(0.0) };
         let backdrop_model = anchor.filter(|_| backdrop > 0.0).map(|(pos, rot)| {
@@ -3333,7 +3350,7 @@ fn run_inner(
             }
         }
         let new_pixels = !copies.is_empty() || fake_upload;
-        let (jobs, job_surfaces) = windows.sync(&fact(&rt), &vkc, &win_panels, &picture, rescaled, visible && (has_content || new_pixels))?;
+        let (jobs, job_surfaces) = windows.sync(&fact(&rt), &vkc, &win_panels, &picture, rescaled, windows_on && (has_content || new_pixels))?;
         if !jobs.is_empty() {
             downsampler.prepare(&vkc, &jobs)?;
         }
@@ -3359,9 +3376,10 @@ fn run_inner(
                 crate::files::Feel::Dismiss { hand, .. } => haptics.sound(hand.unwrap_or(2), crate::sound::Cue::Dismiss),
             }
         }
+        mpanels.only_window_controls = !visible;
         mpanels.set_views(eye_extent, views.map(|v| v.fov));
         mpanels.dashboard_curve = dashboard_module.map(|id| (id, curve_radius));
-        mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && visible, now_i)?;
+        mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && windows_on, now_i)?;
         let mut screens = files.take_screens();
         if let (Some(module), Some((mark, shown))) = (dashboard_module, files.preview_film()) {
             let on = (module, crate::files::browser::PREVIEW);
@@ -3498,7 +3516,7 @@ fn run_inner(
                     u.cam_pos[i] = to_vec3(v.pose.position).extend(1.0);
                 }
                 lasers.update_uniforms(&u);
-                if visible {
+                if windows_on {
                     windows.occluders(shown_panels, &mut scene.occluders);
                     borders.draw(shown_panels, &mut scene.borders);
                     for p in [&main_panel, &side_panel, &occupied_panel, &home_panel].into_iter().chain(&stack_panels).flatten() {
@@ -3530,7 +3548,7 @@ fn run_inner(
                 lasers.finish_objects(cmd, &objects);
                 device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, query_pool, 3);
                 if eyes_now {
-                    let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, rt.as_ref().filter(|x| x.caps().depth).map(|_| d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
+                    let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, rt.as_ref().filter(|x| x.caps().depth).map(|_| d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, windows_on, layers::eye_midpoint(&views));
                     compositor.record(&vkc, cmd, vps, &layers::for_composite(&ls))?;
                 }
             } else {
@@ -3711,7 +3729,7 @@ fn run_inner(
         // ---- layers
         if let Some(x) = &mut rt {
             if render {
-                let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, x.caps().depth.then_some(d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views));
+                let ls = build_layers(over_game, env_chains.as_ref().map(|(c, d)| (c, x.caps().depth.then_some(d))), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, windows_on, layers::eye_midpoint(&views));
                 last_layers = ls.len();
                 x.submit(&vkc, &frame, &views, &ls, &pointers, &scene.borders)?;
                 let q = layers::quad_count(&ls);
@@ -3725,7 +3743,7 @@ fn run_inner(
             }
         } else {
             last_layers = if render {
-                build_layers(over_game, env_chains.as_ref().map(|(c, _)| (c, None)), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, visible, layers::eye_midpoint(&views)).len()
+                build_layers(over_game, env_chains.as_ref().map(|(c, _)| (c, None)), &laser_color, &windows, shown_panels, &mpanels, &orb_faces, windows_on, layers::eye_midpoint(&views)).len()
             } else {
                 stats.w.hidden += 1;
                 0
@@ -3783,7 +3801,7 @@ fn run_inner(
                 .iter()
                 .map(|p| {
                     serde_json::json!({ "id": p.window, "title": title_of(&p.window), "focused": layout_json["focused_id"].as_str() == Some(p.window.as_str()),
-                        "popup_of": p.popup_of, "size_m": [p.size.0, p.size.1], "source": p.source, "curved": win_curved, "shown": windows_shown })
+                        "popup_of": p.popup_of, "size_m": [p.size.0, p.size.1], "pos_m": p.pos.to_array(), "source": p.source, "curved": win_curved, "shown": windows_shown })
                 })
                 .collect();
             let env_mode = format!("{:?}", env.mode());
@@ -3948,6 +3966,23 @@ fn finish_shot_failed(job: crate::screenshot::Job, reason: &str, notices: &mut c
     }
 }
 
+/// Lets go of the mouse buttons held in a window.
+fn release_buttons(tx: Option<&std::sync::mpsc::Sender<InputCmd>>, left: &mut Option<usize>, unpressed: &mut bool, right: &mut Option<usize>, gestures: &mut [Recogniser; 2]) {
+    if let (Some(h), Some(tx), false) = (left.take(), tx, std::mem::take(unpressed)) {
+        let _ = tx.send(InputCmd::Button(1, false));
+        log::info!("released left button held by {} (overlay hidden)", HANDS[h]);
+    }
+    let mut acts = Vec::new();
+    for g in gestures.iter_mut().filter(|g| g.right_held()) {
+        g.cancel(&mut acts);
+    }
+    if !acts.is_empty()
+        && let (Some(_), Some(tx)) = (right.take(), tx)
+    {
+        let _ = tx.send(InputCmd::Button(3, false));
+    }
+}
+
 /// Back to front: env (Home), window quads, module panels, lasers and file objects,
 /// the pop-up of a dictation.
 #[allow(clippy::too_many_arguments)]
@@ -3959,14 +3994,14 @@ fn build_layers<'a>(
     win_panels: &'a [WinPanel],
     mpanels: &'a ModulePanels,
     orbs: &'a crate::gfx::orb_flat::Faces,
-    visible: bool,
+    windows_on: bool,
     head: Vec3,
 ) -> Vec<Layer<'a>> {
     let mut ls = Vec::new();
     if let (false, Some((color, depth))) = (over_game, env) {
         ls.push(Layer::Projection { color, depth, blend: false });
     }
-    if visible {
+    if windows_on {
         windows.layers(win_panels, &mut ls);
         let main_window = win_panels.iter().find(|p| p.instance == halcyon_proto::windows::WindowInstance::Tile && p.popup_of.is_none());
         mpanels.layers(&mut ls, main_window);
@@ -3974,7 +4009,7 @@ fn build_layers<'a>(
         layers::sort_back_to_front(&mut ls, head);
     }
     ls.push(Layer::Projection { color: laser_color, depth: None, blend: true });
-    if visible {
+    if windows_on {
         ls.extend(mpanels.prompt_layer());
     }
     ls
@@ -4421,6 +4456,8 @@ enum Aim {
     Win(usize, f64, f64),
     /// The link button of a browser window.
     Link(usize),
+    /// The bar (true: the pin beside it) of a floating window.
+    Grab(usize, bool),
     /// From the anchor, m.
     At(f32, f32, f32),
     /// The Nth file object, or a file in view of it.
@@ -4438,7 +4475,7 @@ enum Aim {
 }
 
 fn parse_aim(t: &str) -> Result<Aim, String> {
-    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
+    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | grab:N | pin:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
     let (kind, rest) = t.split_once(':').ok_or_else(bad)?;
     let n: Vec<f64> = rest.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| bad())?;
     match (kind, n.as_slice()) {
@@ -4456,6 +4493,7 @@ fn parse_aim(t: &str) -> Result<Aim, String> {
         ("crop", [n, x, y]) if *n >= 0.0 => Ok(Aim::Crop(*n as usize, *x as f32, *y as f32)),
         ("bar", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Bar(*n as usize, *i as usize)),
         ("link", [n]) if *n >= 0.0 => Ok(Aim::Link(*n as usize)),
+        (kind @ ("grab" | "pin"), [n]) if *n >= 0.0 => Ok(Aim::Grab(*n as usize, kind == "pin")),
         ("dots", [n]) if *n >= 0.0 => Ok(Aim::Menu(*n as usize, false, None)),
         ("settings", [n]) if *n >= 0.0 => Ok(Aim::Menu(*n as usize, true, None)),
         (kind @ ("menu" | "answer"), [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Menu(*n as usize, kind == "answer", Some(*i as usize))),

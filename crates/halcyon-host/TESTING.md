@@ -105,6 +105,12 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Dictate into a window.** Point at a text field in a window, hold right B (about 0.3 s, then speak): the ring
       turns red, a panel near your right hand shows `Dictating -> <App> - <title>`, a level meter and the words as they
       are recognised (about once a second). Release: "Sent" and the final text; the window is focused and the text typed.
+- [ ] **Pinned window.** Take a window out of its slot: left of its bar is a pin, which comes and goes with the bar.
+  Press it (it turns upright and amber), then hide the dashboard in a game: the window stays, alone. Clicks and
+  scrolling reach it; its bar, size slider, resize corner and the grip move and size it. The laser only shows
+  on the window. The game keeps its controls all the while, also with "Block game input" on: is that right, or
+  does a click in the window do too much in the game? With the dashboard shown nothing changes. Press the pin again:
+  hidden, the window is gone. Also on SteamVR. (`tools/window-test.py pin` does this without a headset.)
 - [ ] **Microphone boost.** Audio routing, VR profile: the three dots on a microphone open a Boost slider, 0 to +30 dB.
   The voice gets louder in a recorder or a game, only from that microphone. It is gone after Halcyon exits
   (`pw-dump`: the node's `volume` is 1.0 again) and back after the next start, and also after unplugging the

@@ -195,6 +195,8 @@ pub struct ModulePanels {
     /// The pop-up of a dictation: in front of everything, see [`Self::prompt_layer`].
     pub prompt: Option<Key>,
     pub window_control_families: Vec<u64>,
+    /// The dashboard is hidden and pinned windows are not: only their controls are there.
+    pub only_window_controls: bool,
     /// Panels of file objects that are not opaque.
     pub file_opacity: std::collections::HashMap<PanelId, f32>,
     /// Those that are not in their own size.
@@ -271,6 +273,7 @@ impl ModulePanels {
             dashboard_curve: None,
             prompt: None,
             window_control_families: Vec::new(),
+            only_window_controls: false,
             file_opacity: Default::default(),
             file_scale: Default::default(),
             map: BTreeMap::new(),
@@ -373,7 +376,7 @@ impl ModulePanels {
     ) -> Result<()> {
         let head = frames.head.map(|h| h.0);
         let icons_loaded = ui.renderer.icons_loaded();
-        self.fade_out(vkc, retained, head, ui, over_game, draw, now)?;
+        self.fade_out(vkc, retained, head, ui, over_game, draw && !self.only_window_controls, now)?;
         self.cover_icons(retained, now);
         let covered_opacity = 1.0 - (1.0 - COVERED) * self.covered.0;
         for (k, p) in &retained.panels {
@@ -418,7 +421,7 @@ impl ModulePanels {
                 }
                 s.interactive = p.desc.interactive;
             }
-            if !draw || !has_size {
+            if !draw || !has_size || self.only_window_controls && k.0 != super::window_controls::MODULE {
                 continue;
             }
             if let Err(e) = validate(dl, self.font_hash) {
@@ -606,6 +609,7 @@ impl ModulePanels {
 
     fn visible(&self) -> impl Iterator<Item = (&Key, &Surface)> {
         self.map.iter().filter(|(_, s)| (s.ready || s.chain.acquired.is_some()) && s.size_m.0 > 0.0)
+            .filter(|(k, _)| !self.only_window_controls || k.0 == super::window_controls::MODULE)
     }
 
     pub fn layers<'a>(&'a self, out: &mut Vec<Layer<'a>>, main_window: Option<&super::placement::WinPanel>) {
