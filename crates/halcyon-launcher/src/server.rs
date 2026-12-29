@@ -64,6 +64,15 @@ impl Host {
         }
     }
 
+    /// Chooses the desktop's audio or the profile for VR, if it is there and knows of this.
+    pub fn audio(&self, desktop: bool) {
+        if let Some(h) = self.0.lock().unwrap().as_mut().filter(|h| h.now.desktop_audio.is_some()) {
+            // Until it says otherwise.
+            h.now.desktop_audio = Some(desktop);
+            let _ = halcyon_jobs::wire::say(&mut h.line, &Wish::Audio { desktop });
+        }
+    }
+
     /// Tells it whether VR was started here.
     pub fn ours(&self, ours: bool) {
         if let Some(h) = self.0.lock().unwrap().as_mut().filter(|h| h.ours != ours) {

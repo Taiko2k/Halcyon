@@ -198,6 +198,10 @@ pub struct Now {
     /// The user wants all of VR to end (only said if it is [`Wish::Ours`]).
     #[serde(default)]
     pub exit: bool,
+    /// Whether the desktop's audio is used rather than a profile for VR. None: this Halcyon
+    /// can't be asked to change it, and doesn't know [`Wish::Audio`].
+    #[serde(default)]
+    pub desktop_audio: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +210,8 @@ pub enum Wish {
     Recall,
     /// Whether the launcher has started VR, and so can end it.
     Ours(bool),
+    /// The desktop's audio, or the profile for VR.
+    Audio { desktop: bool },
 }
 
 /// Who asked for a job says.

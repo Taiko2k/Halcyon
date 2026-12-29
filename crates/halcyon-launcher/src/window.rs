@@ -237,6 +237,38 @@ impl GamesRow {
     }
 }
 
+/// Applies Halcyon's audio profile for VR.
+struct AudioRow {
+    all: gtk::Box,
+    switch: gtk::Switch,
+    ours: Rc<Cell<bool>>,
+}
+
+impl AudioRow {
+    fn new() -> Self {
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(14));
+        all.add_css_class("audio");
+        let icon = Icon::new(&icon::SPEAKER);
+        icon.set_width_request(px(26));
+        icon.set_valign(gtk::Align::Center);
+        icon.add_css_class("own");
+        let name = label("name");
+        name.set_text("VR audio");
+        name.set_hexpand(true);
+        let (switch, ours) = switch("VR audio", |on| app::act(Act::VrAudio(on)));
+        all.append(&icon);
+        all.append(&name);
+        all.append(&switch);
+        Self { all, switch, ours }
+    }
+
+    fn show(&self, v: &View) {
+        set_switch(&self.switch, &self.ours, v.vr_audio);
+        self.switch.set_sensitive(!v.audio_fixed);
+        self.all.set_tooltip_text(v.audio_fixed.then_some("Restart Halcyon to change this here"));
+    }
+}
+
 /// One device: how full its battery is, and where it is.
 struct Dial {
     all: gtk::Box,
@@ -414,6 +446,7 @@ pub struct Window {
     plugins: gtk::Box,
     locked: gtk::Label,
     plugin_rows: RefCell<Vec<(Extra, PluginRow)>>,
+    audio: AudioRow,
     games: GamesRow,
     main: gtk::Box,
     settings: Page,
@@ -542,6 +575,8 @@ impl Window {
         main.append(&launch);
         main.append(&state);
         main.append(&notice);
+        let audio = AudioRow::new();
+        main.append(&audio.all);
 
         // ---- its devices
         let floor = Floor::new();
@@ -613,7 +648,7 @@ impl Window {
         });
         Self {
             window, pages, menu, launch, state, dot, running, elsewhere, stop, notice, none, why_none, grid, dials: RefCell::default(),
-            plugins, locked, plugin_rows: RefCell::default(), games, main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
+            plugins, locked, plugin_rows: RefCell::default(), games, audio, main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
         }
     }
 
@@ -670,6 +705,7 @@ impl Window {
         self.show_devices(v);
         self.show_plugins(v);
         self.games.show(v);
+        self.audio.show(v);
         self.settings.show(v);
         self.advanced.show(v);
         for (r, p) in self.rows.iter().zip(&v.parts) {
@@ -804,6 +840,8 @@ mod tests {
             stale: false,
             running: false,
             windows: 0,
+            vr_audio: false,
+            audio_fixed: false,
             parts: [State::On, State::None, State::None, State::On].into_iter().enumerate().map(|(i, state)| PartRow { look: Look { state, ..Look::default() }, working: false, shown: i != 1 }).collect(),
             games: Games::Ready,
             games_trouble: None,
@@ -847,6 +885,8 @@ mod tests {
         };
         let off = view(Vr::Off);
         take("stopped", MAIN, &off);
+        take("vr-audio", MAIN, &View { vr_audio: true, ..view(Vr::Off) });
+        take("audio-fixed", MAIN, &View { audio_fixed: true, ..view(Vr::On(true)) });
         let mut v = view(Vr::Off);
         v.games = Games::Missing;
         take("games", MAIN, &v);

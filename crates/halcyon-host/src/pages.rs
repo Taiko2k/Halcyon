@@ -230,6 +230,15 @@ impl Pages {
         self.audio.activate_profile();
     }
 
+    /// The desktop's audio is used, rather than a profile for VR.
+    pub fn on_desktop_audio(&self) -> bool {
+        self.audio.on_desktop()
+    }
+
+    pub fn choose_audio(&self, desktop: bool) {
+        self.audio.choose_side(desktop);
+    }
+
     pub fn shutdown(&mut self) {
         self.audio.shutdown();
     }

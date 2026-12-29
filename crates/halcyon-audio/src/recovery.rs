@@ -12,7 +12,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::patchbay::{Backend, Session, recovery_file_path, user_file};
+use crate::patchbay::{Audio, Backend, Session, recovery_file_path, user_file};
 
 /// How often to call [`Watch::look`].
 pub const LOOKS: Duration = Duration::from_secs(2);
@@ -64,6 +64,59 @@ fn hold_at(path: &Path, quit: impl Fn() -> bool) -> Option<Lock> {
         std::thread::sleep(Duration::from_millis(20));
     }
     None
+}
+
+/// The launcher's "VR audio": while it is on and no Halcyon runs, the launcher applies the profile
+/// for VR itself. A Halcyon that starts takes over, and hands back when it ends. Off, everything
+/// is as without it: a Halcyon applies the chosen profile for as long as it runs.
+pub struct Keeper {
+    lock: PathBuf,
+    profiles: PathBuf,
+    open: fn() -> Audio,
+    /// In this order: the audio is put back before another may have it.
+    held: Option<(Audio, Lock)>,
+    /// The desktop's audio was chosen, and is to be again.
+    was_desktop: bool,
+}
+
+impl Keeper {
+    pub fn new() -> Option<Self> {
+        Some(Self { lock: lock_path()?, profiles: crate::patchbay::profiles_path()?, open: || Audio::start(false), held: None, was_desktop: false })
+    }
+
+    pub fn holds(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Applies the profile, or puts the desktop's audio back. To be called often: a Halcyon that
+    /// starts waits for it. `runs`: as for [`Watch::look`].
+    pub fn look(&mut self, on: bool, runs: impl Fn() -> bool) -> Result<(), String> {
+        if !on {
+            if let Some((audio, _lock)) = self.held.take() {
+                drop(audio);
+                if std::mem::take(&mut self.was_desktop) {
+                    crate::patchbay::choose_at(&self.profiles, true)?;
+                }
+            }
+            self.was_desktop = false;
+        } else if runs() {
+            self.held = None;
+        } else if self.held.is_none() {
+            let Some(lock) = lock(&self.lock, libc::LOCK_EX).map_err(|e| format!("{}: {e}", self.lock.display()))? else { return Ok(()) };
+            // It may have started since.
+            if runs() {
+                return Ok(());
+            }
+            if crate::patchbay::desktop_at(&self.profiles)? {
+                crate::patchbay::choose_at(&self.profiles, false)?;
+                self.was_desktop = true;
+            }
+            let audio = (self.open)();
+            audio.activate_profile();
+            self.held = Some((audio, lock));
+        }
+        Ok(())
+    }
 }
 
 struct Files {
@@ -276,6 +329,40 @@ mod tests {
         b.plug(headset);
         std::fs::File::options().write(true).open(dir.bay()).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
         assert_eq!(look(&mut w, &mut b), Found::Restored);
+    }
+
+    #[test]
+    fn vr_audio_is_kept_while_no_halcyon_runs() {
+        let dir = Folder::new("keeper");
+        let profiles = dir.0.join("profiles.json");
+        write_private(&profiles, &serde_json::json!({"selected": "Mine", "saved": {"Mine": {}, "VR": {}}})).unwrap();
+        let chosen = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&profiles).unwrap()).unwrap()["selected"].as_str().unwrap().to_owned();
+        let mut k = Keeper { lock: dir.lock(), profiles: profiles.clone(), open: || Audio::start(true), held: None, was_desktop: false };
+        let (none, one) = (|| false, || true);
+        k.look(false, none).unwrap();
+        assert_eq!((k.holds(), chosen()), (false, "Mine".into()), "off, nothing changes");
+        k.look(true, none).unwrap();
+        assert!(k.holds());
+
+        // A Halcyon starts, and gets it.
+        let path = dir.lock();
+        let halcyon = std::thread::spawn(move || hold_at(&path, || false));
+        k.look(true, one).unwrap();
+        let halcyon = halcyon.join().unwrap().unwrap();
+        assert!(!k.holds());
+        k.look(true, none).unwrap();
+        assert!(!k.holds(), "it is still ending");
+        drop(halcyon);
+        k.look(true, none).unwrap();
+        assert!(k.holds(), "it is still on");
+        k.look(false, none).unwrap();
+        assert_eq!((k.holds(), chosen()), (false, "Mine".into()), "the next Halcyon has its profile");
+
+        crate::patchbay::choose_at(&profiles, true).unwrap();
+        k.look(true, none).unwrap();
+        assert_eq!((k.holds(), chosen()), (true, "Mine".into()));
+        k.look(false, none).unwrap();
+        assert_eq!((k.holds(), chosen()), (false, "Desktop".into()), "as it was");
     }
 
     #[test]

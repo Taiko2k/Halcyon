@@ -197,7 +197,7 @@ pub fn run(args: Args) -> Result<()> {
         Some(RuntimeKind::OpenVr) => "SteamVR",
         None => "",
     };
-    let launcher = crate::launcher::Launcher::connect(runtime, args.launcher.unwrap_or(!args.headless));
+    let mut launcher = crate::launcher::Launcher::connect(runtime, args.launcher.unwrap_or(!args.headless));
 
     // ------------------------------------------------------------ dev control + modules
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
@@ -225,7 +225,7 @@ pub fn run(args: Args) -> Result<()> {
         _ => None,
     };
     let connectors_before = conn.as_ref().map(|c| mutter::current_connectors(c).unwrap_or_default()).unwrap_or_default();
-    let result = run_inner(&args, kind, conn.as_ref(), link, connector, icons, &mut modules, dev_rx, snapshot, ctx, &launcher);
+    let result = run_inner(&args, kind, conn.as_ref(), link, connector, icons, &mut modules, dev_rx, snapshot, ctx, &mut launcher);
     if let Some(c) = &conn {
         std::thread::sleep(Duration::from_millis(500));
         let after = mutter::current_connectors(c).unwrap_or_default();
@@ -252,7 +252,7 @@ fn run_inner(
     dev_rx: mpsc::Receiver<Request>,
     snapshot: Arc<Mutex<Snapshot>>,
     ctx: Recorder,
-    launcher: &crate::launcher::Launcher,
+    launcher: &mut crate::launcher::Launcher,
 ) -> Result<()> {
     let mut bridge: Option<Bridge> = match &link {
         Some(Link::Real(b)) => Some(b.clone()),
@@ -2970,6 +2970,13 @@ fn run_inner(
         if !audio_profile_started && (audio_update.is_some() || now >= 2.0) {
             pages.activate_profile();
             audio_profile_started = true;
+        }
+        // The demo's audio is nobody's.
+        if !(args.headless || args.fake_bridge) {
+            if let Some(desktop) = launcher.audio_wish() {
+                pages.choose_audio(desktop);
+            }
+            launcher.audio(pages.on_desktop_audio());
         }
         if let Some(j) = audio_update {
             modules.broadcast(Topic::Bridge, Event::BusSignal { name: halcyon_audio::devices::SIGNAL.into(), body: j });

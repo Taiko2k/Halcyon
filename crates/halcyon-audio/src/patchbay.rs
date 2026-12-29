@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -374,6 +375,8 @@ struct Profile {
 #[serde(default)]
 struct Profiles {
     selected: String,
+    /// The one before Desktop: what the launcher's switch goes back to.
+    before_desktop: Option<String>,
     saved: BTreeMap<String, Profile>,
 }
 
@@ -381,9 +384,59 @@ impl Default for Profiles {
     fn default() -> Self {
         Self {
             selected: "VR".into(),
+            before_desktop: None,
             saved: BTreeMap::from([("VR".into(), Profile::default())]),
         }
     }
+}
+
+impl Profiles {
+    fn select(&mut self, name: String) {
+        let before = std::mem::replace(&mut self.selected, name);
+        if before != "Desktop" {
+            self.before_desktop = Some(before);
+        }
+    }
+
+    /// Desktop, or the profile that was used in VR last.
+    fn side(&self, desktop: bool) -> String {
+        if desktop {
+            return "Desktop".into();
+        }
+        if self.selected != "Desktop" {
+            return self.selected.clone();
+        }
+        self.before_desktop.clone().filter(|name| self.saved.contains_key(name)).unwrap_or_else(|| "VR".into())
+    }
+}
+
+/// Reads the profiles; none yet is fine, but a file that can't be read is not to be replaced.
+fn read_profiles(path: &Path) -> Result<Profiles, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Profiles::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+pub(crate) fn profiles_path() -> Option<PathBuf> {
+    user_file("XDG_CONFIG_HOME", ".config", "patchbay-profiles.json")
+}
+
+/// Whether the desktop's audio is chosen rather than a profile for VR.
+pub(crate) fn desktop_at(path: &Path) -> Result<bool, String> {
+    read_profiles(path).map(|p| p.selected == "Desktop")
+}
+
+/// Chooses one of them. Only for who has [`crate::recovery`]'s lock alone.
+pub(crate) fn choose_at(path: &Path, desktop: bool) -> Result<(), String> {
+    let mut profiles = read_profiles(path)?;
+    let name = profiles.side(desktop);
+    if profiles.selected != name {
+        profiles.select(name);
+        write_private(path, &profiles).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// One value Halcyon changed: the desktop's own, and what Halcyon made it.
@@ -602,6 +655,8 @@ pub(crate) fn user_file(variable: &str, fallback: &str, file: &str) -> Option<Pa
 enum Request {
     Refresh,
     Profile(String),
+    /// The desktop's audio, or the profile for VR that was used last.
+    Side(bool),
     AddProfile,
     Route(u32, u32, bool),
     Default(usize, u32),
@@ -643,7 +698,7 @@ impl Session {
         let settings = crate::devices::recover_session(&mut backend, crate::devices::session_file_path());
         Self::open(
             backend,
-            user_file("XDG_CONFIG_HOME", ".config", "patchbay-profiles.json"),
+            profiles_path(),
             recovery_file_path(),
             settings,
         )
@@ -1103,6 +1158,10 @@ impl Session {
     }
 
     fn run(&mut self, request: Request) -> Result<(), String> {
+        let request = match request {
+            Request::Side(desktop) => Request::Profile(self.profiles.side(desktop)),
+            other => other,
+        };
         self.refresh()?;
         match request {
             Request::Refresh => {
@@ -1123,7 +1182,7 @@ impl Session {
                 if self.profiles.selected != name {
                     self.restore();
                     self.refresh()?;
-                    self.profiles.selected = name;
+                    self.profiles.select(name);
                     self.activated = true;
                     self.save()?;
                     self.apply_profile()?;
@@ -1137,11 +1196,11 @@ impl Session {
                 let name = format!("Profile {index}");
                 let source = self.profiles.saved.get(&self.profiles.selected).cloned().unwrap_or_default();
                 self.profiles.saved.insert(name.clone(), source);
-                self.profiles.selected = name;
+                self.profiles.select(name);
                 self.activated = true;
                 return self.save();
             }
-            Request::Shutdown(_) => unreachable!(),
+            Request::Side(_) | Request::Shutdown(_) => unreachable!(),
             _ if self.profiles.selected == "Desktop" => return Err("Choose a saved profile to edit routing".into()),
             Request::Route(out, inp, connect) => {
                 if out == inp {
@@ -1252,6 +1311,8 @@ struct Published {
 pub struct Audio {
     worker: Option<mpsc::Sender<Request>>,
     output: Option<Arc<Mutex<Published>>>,
+    /// The Desktop profile is chosen.
+    desktop: Arc<AtomicBool>,
     pub starts_on_desktop: bool,
 }
 
@@ -1266,6 +1327,8 @@ impl Audio {
         }));
         let (worker, requests) = mpsc::channel();
         let publish = output.clone();
+        let desktop = Arc::new(AtomicBool::new(starts_on_desktop));
+        let chosen = desktop.clone();
         std::thread::spawn(move || {
             let mut last_error = None;
             loop {
@@ -1295,6 +1358,7 @@ impl Audio {
                     Err(error) => last_error = Some(error),
                     _ => {}
                 }
+                chosen.store(session.profiles.selected == "Desktop", Ordering::Relaxed);
                 let mut publish = publish.lock().unwrap();
                 publish.graph = session.json(last_error.as_deref());
                 if refresh {
@@ -1306,6 +1370,7 @@ impl Audio {
         Self {
             worker: Some(worker),
             output: Some(output),
+            desktop,
             starts_on_desktop,
         }
     }
@@ -1313,6 +1378,18 @@ impl Audio {
     pub fn activate_profile(&self) {
         if let Some(worker) = &self.worker {
             let _ = worker.send(Request::Refresh);
+        }
+    }
+
+    pub fn on_desktop(&self) -> bool {
+        self.desktop.load(Ordering::Relaxed)
+    }
+
+    /// To the desktop's audio, or back to the profile for VR. It takes a second or so.
+    pub fn choose_side(&self, desktop: bool) {
+        if self.worker.as_ref().is_some_and(|w| w.send(Request::Side(desktop)).is_ok()) {
+            // Said at once; the worker corrects it if it can't be done.
+            self.desktop.store(desktop, Ordering::Relaxed);
         }
     }
 
@@ -1542,6 +1619,39 @@ mod profile_tests {
 
     fn gain(session: &Session, id: u32) -> f32 {
         session.last_graph.node(id).unwrap().gain.unwrap()
+    }
+
+    #[test]
+    fn the_switch_goes_back_to_the_profile_that_was_used_in_vr() {
+        let mut session = Session::new(true);
+        session.run(Request::Refresh).unwrap();
+        session.run(Request::Side(false)).unwrap();
+        assert_eq!(session.profiles.selected, "VR", "it is there already");
+        session.run(Request::AddProfile).unwrap();
+        for _ in 0..2 {
+            session.run(Request::Side(true)).unwrap();
+            assert_eq!(session.profiles.selected, "Desktop");
+        }
+        session.run(Request::Side(false)).unwrap();
+        assert_eq!(session.profiles.selected, "Profile 1");
+    }
+
+    #[test]
+    fn the_choice_for_the_next_start_keeps_the_profiles() {
+        let dir = std::env::temp_dir().join(format!("halcyon-choice-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.json");
+        choose_at(&path, true).unwrap();
+        assert_eq!(read_profiles(&path).unwrap().selected, "Desktop", "there was no file");
+        std::fs::write(&path, r#"{"selected":"Mine","saved":{"Mine":{"volumes":{"a":40}},"VR":{}}}"#).unwrap();
+        choose_at(&path, true).unwrap();
+        choose_at(&path, false).unwrap();
+        let p = read_profiles(&path).unwrap();
+        assert_eq!((p.selected.as_str(), p.saved["Mine"].volumes["a"], p.saved.len()), ("Mine", 40, 2));
+        std::fs::write(&path, "broken").unwrap();
+        assert!(choose_at(&path, true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"broken", "it is left as it is");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

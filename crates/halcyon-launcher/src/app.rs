@@ -38,6 +38,13 @@ const FIRST: Duration = Duration::from_millis(700);
 /// Settings are saved when they have not changed for this long.
 const SAVES: Duration = Duration::from_millis(400);
 
+/// With "VR audio" on: a Halcyon that starts waits no longer for the audio.
+const HANDS_OVER: Duration = Duration::from_millis(300);
+/// The desktop's audio, chosen in Halcyon for so long, switches "VR audio" off.
+const CHOSEN: Duration = Duration::from_secs(3);
+/// Putting the audio back takes a second or so.
+const SOUND_ENDS: Duration = Duration::from_secs(10);
+
 const SHOW: i32 = 1;
 const GO: i32 = 2;
 const HALCYON_AGAIN: i32 = 3;
@@ -64,6 +71,8 @@ pub enum Act {
     /// The settings of a page; true for the advanced ones.
     Reset(bool),
     Recall,
+    /// Applies the profile for VR, or puts the desktop's audio back.
+    VrAudio(bool),
     /// Opens the folder with Halcyon's data.
     Data,
     Set(Part, Want),
@@ -125,6 +134,10 @@ pub struct View {
     /// Halcyon runs.
     pub running: bool,
     pub windows: usize,
+    /// The profile for VR is applied rather than the desktop's audio, whether VR runs or not.
+    pub vr_audio: bool,
+    /// Halcyon runs, but can't be told to change it.
+    pub audio_fixed: bool,
     pub parts: Vec<Row>,
     /// With Monado chosen.
     pub games: Games,
@@ -187,10 +200,20 @@ struct Now {
     busy: Option<Vr>,
     /// Halcyon is being ended, so that is no trouble.
     ending: bool,
+    /// The user has switched "VR audio" on: it outlives Halcyon, but not the launcher.
+    vr_audio: bool,
     trouble: Option<String>,
     /// Of the plugins, Halcyon's among them.
     troubles: BTreeMap<String, String>,
     tray: Option<bool>,
+}
+
+/// Of the thread that looks after the audio.
+enum Sound {
+    /// "VR audio" was switched.
+    Choose(bool),
+    /// The launcher ends.
+    End(Sender<()>),
 }
 
 enum Ask {
@@ -220,6 +243,7 @@ pub struct App {
     /// Taken for as long as something is started or ended: never by the thread of the window.
     session: Mutex<Session>,
     asks: Sender<Ask>,
+    sound: Sender<Sound>,
     /// The choices are still to be saved.
     unsaved: AtomicBool,
     /// The window will hear of it.
@@ -310,6 +334,8 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         there: now.there,
         running,
         windows: told.map_or(0, |t| t.windows),
+        vr_audio: told.and_then(|t| t.desktop_audio).map_or(now.vr_audio, |desktop| !desktop),
+        audio_fixed: running && told.is_none_or(|t| t.desktop_audio.is_none()),
         parts: parts::all().into_iter().map(|p| {
             let (look, working) = (now.parts.get(&p).cloned().unwrap_or_default(), now.working == Some(p));
             let shown = p != parts::all()[1] || working || look.state != State::None || look.trouble.is_some();
@@ -428,6 +454,69 @@ impl App {
             Ok(mut s) => self.check(&mut s),
             Err(TryLockError::Poisoned(e)) => self.check(&mut e.into_inner()),
             Err(TryLockError::WouldBlock) => {}
+        }
+    }
+
+    /// Looks after the audio: "VR audio", and what a Halcyon that crashed has left.
+    fn sound(&self, asked: &mpsc::Receiver<Sound>) {
+        let mut watch = recovery::Watch::default();
+        let mut last = Ok(recovery::Found::Nothing);
+        let mut keeper = recovery::Keeper::new();
+        let (mut on, mut trouble) = (false, None);
+        let mut desktop_since = None;
+        loop {
+            // Halcyon's own audio page can choose the desktop's audio, too.
+            let desktop = on && self.host.now().is_some_and(|(_, told)| told.desktop_audio == Some(true));
+            desktop_since = desktop.then(|| desktop_since.unwrap_or_else(Instant::now));
+            if desktop_since.is_some_and(|t| t.elapsed() >= CHOSEN) {
+                on = false;
+                self.set(|n| n.vr_audio = false);
+            }
+            if let Some(k) = &mut keeper {
+                let failed = k.look(on, vr::alive).err();
+                if failed != trouble {
+                    if let Some(e) = &failed {
+                        log::warn!("VR audio: {e}");
+                    }
+                    trouble = failed;
+                }
+            }
+            // While it is held, nothing is left of others, and a Halcyon that starts waits for us.
+            let holds = keeper.as_ref().is_some_and(recovery::Keeper::holds);
+            if !holds {
+                // It says itself that it runs, unless it is older than that.
+                let found = watch.look(vr::alive).map_err(|e| e.to_string());
+                if found != last {
+                    match &found {
+                        Ok(recovery::Found::Restored) => log::info!("the desktop's audio is as it was before Halcyon"),
+                        Ok(recovery::Found::Partly) => log::warn!("not all of the desktop's audio could be put back yet"),
+                        Err(e) => log::warn!("the desktop's audio: {e}"),
+                        _ => {}
+                    }
+                    last = found;
+                }
+            }
+            match asked.recv_timeout(if holds { HANDS_OVER } else { recovery::LOOKS }) {
+                Ok(Sound::Choose(vr)) => (on, desktop_since) = (vr, None),
+                Ok(Sound::End(done)) => {
+                    // A Halcyon that wasn't started here goes on, and puts the audio back itself.
+                    if let Some(Err(e)) = keeper.take().map(|mut k| k.look(false, vr::alive)) {
+                        log::warn!("VR audio: {e}");
+                    }
+                    on = false;
+                    let _ = done.send(());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    /// Switches "VR audio" off, as the launcher ends.
+    fn end_sound(&self) {
+        let (done, wait) = mpsc::channel();
+        if self.sound.send(Sound::End(done)).is_ok() && wait.recv_timeout(SOUND_ENDS).is_err() {
+            log::warn!("the desktop's audio was not put back in time");
         }
     }
 
@@ -694,6 +783,11 @@ pub fn act(what: Act) {
         Act::Variables(all) => app.choose(|c| c.variables = all),
         Act::Reset(advanced) => app.choose(|c| c.reset(advanced)),
         Act::Recall => app.host.recall(),
+        Act::VrAudio(on) => {
+            app.host.audio(!on);
+            app.set(|n| n.vr_audio = on);
+            let _ = app.sound.send(Sound::Choose(on));
+        }
         Act::Data => open(&app.data),
         Act::Set(part, want) => {
             let _ = app.asks.send(Ask::Set(part, want));
@@ -747,6 +841,9 @@ fn quit() -> ! {
             STOP.store(true, Ordering::SeqCst);
             app.halt(&mut app.session.lock().unwrap_or_else(|e| e.into_inner()));
         }
+    }
+    if let Some(app) = APP.get() {
+        app.end_sound();
     }
     if let Some(j) = APP.get().and_then(|a| a.jobs.get()) {
         j.stop_all();
@@ -880,6 +977,7 @@ impl Owner for App {
 pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option<String>) -> Result<(), String> {
     let bus = zbus::blocking::Connection::session().inspect_err(|e| log::warn!("no session bus: {e}")).ok();
     let (asks, asked) = mpsc::channel();
+    let (sound, sounds) = mpsc::channel();
     let icons = places.root.join("data/icons/tray").display().to_string();
     let app = Arc::new(App {
         bus: bus.clone(),
@@ -897,6 +995,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         now: Mutex::new(Now { config: Config::load(&Config::file(&places.config)), ..Now::default() }),
         session: Mutex::new(Session::new(&places)),
         asks,
+        sound,
         unsaved: AtomicBool::new(false),
         told: AtomicBool::new(false),
         seen: AtomicBool::new(false),
@@ -920,24 +1019,8 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
 
     let me = app.clone();
     thread("devices", move || me.watch());
-    thread("audio", || {
-        let mut watch = recovery::Watch::default();
-        let mut last = Ok(recovery::Found::Nothing);
-        loop {
-            // It says itself that it runs, unless it is older than that.
-            let found = watch.look(vr::alive).map_err(|e| e.to_string());
-            if found != last {
-                match &found {
-                    Ok(recovery::Found::Restored) => log::info!("the desktop's audio is as it was before Halcyon"),
-                    Ok(recovery::Found::Partly) => log::warn!("not all of the desktop's audio could be put back yet"),
-                    Err(e) => log::warn!("the desktop's audio: {e}"),
-                    _ => {}
-                }
-                last = found;
-            }
-            std::thread::sleep(recovery::LOOKS);
-        }
-    });
+    let me = app.clone();
+    thread("audio", move || me.sound(&sounds));
     let me = app.clone();
     // Nobody tells of the end of what an earlier launcher has started.
     let adopted = app.session.lock().unwrap().started();
@@ -1058,6 +1141,21 @@ mod tests {
     }
 
     #[test]
+    fn vr_audio_is_as_the_halcyon_that_runs_has_it() {
+        let mut n = now(State::On, None);
+        n.vr_audio = true;
+        let v = view(&n, None, vec![]);
+        assert_eq!((v.vr_audio, v.audio_fixed), (true, false), "without VR");
+        let mut told = halcyon_jobs::wire::Now { desktop_audio: Some(true), ..Default::default() };
+        let v = view(&n, Some(&told), vec![]);
+        assert_eq!((v.vr_audio, v.audio_fixed), (false, false));
+        told.desktop_audio = None;
+        assert!(view(&n, Some(&told), vec![]).audio_fixed, "an older one");
+        n.pid = Some(1);
+        assert!(view(&n, None, vec![]).audio_fixed, "one that isn't connected");
+    }
+
+    #[test]
     fn the_other_bridge_is_shown_if_it_is_there() {
         let shown = |n: &Now| view(n, None, vec![]).parts.iter().map(|r| r.shown).collect::<Vec<_>>();
         let mut n = now(State::None, None);
@@ -1068,7 +1166,7 @@ mod tests {
 
     #[test]
     fn the_menu_has_what_can_be_done() {
-        let told = halcyon_jobs::wire::Now { runtime: "Monado".into(), windows: 2, exit: false };
+        let told = halcyon_jobs::wire::Now { runtime: "Monado".into(), windows: 2, ..Default::default() };
         let job = |id, state| Shown { id, label: format!("{id}.mp4"), state };
         let started = Some(Started { runtime: Runtime::Monado, with: BTreeMap::new() });
         let v = view(&Now { started, ..now(State::On, Some(Runtime::Monado)) }, Some(&told), vec![job(4, Job::Running(None)), job(5, Job::Failed("x".into()))]);

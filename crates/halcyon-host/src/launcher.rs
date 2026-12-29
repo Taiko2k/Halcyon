@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,11 +26,15 @@ struct Shared {
     windows: AtomicUsize,
     recall: AtomicBool,
     ours: AtomicBool,
+    /// What the audio is to change to: 0 nothing, 1 VR, 2 the desktop's.
+    audio: AtomicU8,
 }
 
 pub struct Launcher {
     shared: Arc<Shared>,
     tell: std::sync::mpsc::Sender<()>,
+    /// What was said last.
+    desktop_audio: Option<bool>,
 }
 
 impl Launcher {
@@ -50,13 +54,33 @@ impl Launcher {
                 me.tell();
             }
         });
-        Self { shared, tell }
+        Self { shared, tell, desktop_audio: None }
     }
 
     /// So many of the desktop's windows are in VR. For every frame.
     pub fn windows(&self, n: usize) {
         if self.shared.windows.swap(n, Ordering::Relaxed) != n {
             let _ = self.tell.send(());
+        }
+    }
+
+    /// Whether the desktop's audio is used. For every frame.
+    pub fn audio(&mut self, desktop: bool) {
+        if self.desktop_audio != Some(desktop) {
+            self.desktop_audio = Some(desktop);
+            self.shared.now.lock().unwrap().0.desktop_audio = Some(desktop);
+            let _ = self.tell.send(());
+        }
+    }
+
+    /// The user wants the desktop's audio, or that for VR.
+    pub fn audio_wish(&self) -> Option<bool> {
+        if self.shared.audio.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        match self.shared.audio.swap(0, Ordering::Relaxed) {
+            0 => None,
+            side => Some(side == 2),
         }
     }
 
@@ -125,6 +149,7 @@ impl Shared {
             match line.hear::<Wish>(None) {
                 Heard::Said(Wish::Recall) => self.recall.store(true, Ordering::Relaxed),
                 Heard::Said(Wish::Ours(ours)) => self.ours.store(ours, Ordering::Relaxed),
+                Heard::Said(Wish::Audio { desktop }) => self.audio.store(if desktop { 2 } else { 1 }, Ordering::Relaxed),
                 Heard::Quiet => {}
                 Heard::Ended => break,
             }
@@ -194,6 +219,10 @@ mod tests {
         }
         line.say(&Wish::Ours(true)).unwrap();
         while !shared.ours.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        line.say(&Wish::Audio { desktop: true }).unwrap();
+        while shared.audio.load(Ordering::Relaxed) != 2 {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(shared.exit());

@@ -247,7 +247,7 @@ fn there_is_one_launcher_and_it_knows_halcyon() {
 
     let mut line = Line::new(std::os::unix::net::UnixStream::connect(&b.socket).unwrap()).unwrap();
     line.say(&First::Halcyon { version: VERSION }).unwrap();
-    let now = Now { runtime: "Monado".into(), windows: 3, exit: false };
+    let now = Now { runtime: "Monado".into(), windows: 3, ..Now::default() };
     line.say(&now).unwrap();
     until("known", || b.host.now() == Some((std::process::id() as i32, now.clone())));
     b.host.recall();
