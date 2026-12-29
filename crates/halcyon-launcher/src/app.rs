@@ -235,8 +235,8 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
     let bridge = now.parts.get(&parts::bridge()).map_or(State::On, |l| l.state);
     let halcyon = Extra {
         id: HALCYON.into(),
-        name: "Halcyon".into(),
-        about: "VR dashboard".into(),
+        name: "Halcyon Dashboard".into(),
+        about: String::new(),
         icon: String::new(),
         // It may have been started elsewhere, or have ended.
         on: if matches!(vr, Vr::On(_)) || running { running } else { now.config.has(HALCYON) },

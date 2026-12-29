@@ -745,7 +745,7 @@ mod tests {
             notice: None,
             deviceless: false,
             devices: vec![],
-            plugins: vec![extra("halcyon", "Halcyon", true), extra("a.desktop", "OpenHouse", true), extra("b.desktop", "WayVR", false)],
+            plugins: vec![extra("halcyon", "Halcyon Dashboard", true), extra("a.desktop", "OpenHouse", true), extra("b.desktop", "WayVR", false)],
             modes: vec!["5088×2544, 75 Hz".into(), "3840×1920, 90 Hz".into()],
             stale: false,
             running: false,
