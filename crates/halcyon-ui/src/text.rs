@@ -17,6 +17,12 @@ use std::sync::LazyLock;
 #[cfg(feature = "embed-font")]
 pub static EMBEDDED_ADWAITA_SANS: &[u8] = include_bytes!("../fonts/AdwaitaSans-Regular.ttf");
 
+/// The family of the embedded font whose letters are all equally wide, for numbers in columns.
+pub const MONO: &str = "Adwaita Mono";
+
+#[cfg(feature = "embed-font")]
+static EMBEDDED_MONO: &[u8] = include_bytes!("../fonts/AdwaitaMono-Regular.ttf");
+
 #[cfg(feature = "embed-font")]
 static EMBEDDED_CJK: &[u8] = include_bytes!("../fonts/NotoSansCJKjp-Regular.otf");
 
@@ -24,7 +30,7 @@ static EMBEDDED_CJK: &[u8] = include_bytes!("../fonts/NotoSansCJKjp-Regular.otf"
 // host and in every module.
 #[cfg(feature = "embed-font")]
 static EMBEDDED: LazyLock<FontTable> =
-    LazyLock::new(|| FontTable::new(vec![Arc::new(EMBEDDED_ADWAITA_SANS), Arc::new(EMBEDDED_CJK)]));
+    LazyLock::new(|| FontTable::new(vec![Arc::new(EMBEDDED_ADWAITA_SANS), Arc::new(EMBEDDED_CJK), Arc::new(EMBEDDED_MONO)]));
 
 /// The bytes of a font file: read from somewhere, or part of the program.
 pub type FontBlob = Arc<dyn AsRef<[u8]> + Send + Sync>;

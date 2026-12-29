@@ -705,7 +705,7 @@ impl Maker for Scaffolds {
                     });
                 }
             }
-            Ask::Crop { .. } | Ask::Live { .. } => {}
+            Ask::Crop { .. } | Ask::Live { .. } | Ask::Bytes { .. } => {}
         }
     }
 

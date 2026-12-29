@@ -262,6 +262,81 @@ fn cropper_gizmo_pictures() {
     }
 }
 
+/// A file with some of everything: text in several scripts, zeros and noise.
+pub(super) fn mixture(path: &Path, parts: usize) {
+    let mut bytes = Vec::new();
+    let mut noise = 0x2F6E_2B1u32;
+    let lines = ["name: Grüße aus Köln, 12 °C\n", "title=北極光 (aurora) ✦ night 04\n", "label: Полярное сияние / north\n"];
+    for part in 0..parts {
+        match part % 7 {
+            1 | 2 => (0..220).for_each(|k| bytes.extend(lines[k % 3].bytes())),
+            5 => bytes.resize(bytes.len() + 6000, 0),
+            _ => bytes.extend((0..8000).map(|_| {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                noise as u8
+            })),
+        }
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn hex_viewer_pictures() {
+    use super::hex::{HEX, Reader};
+    let out = from("HALCYON_GIZMO_OUT");
+    let size = Vec2::new(860.0, 600.0);
+    let mut r = Rig::new();
+    r.files.add_maker(Box::new(Reader::new()));
+    std::fs::create_dir_all(&r.files.cache).unwrap();
+    let file = r.files.cache.join("aurora.pak");
+    mixture(&file, 28);
+    let id = r.taken(HEX, Vec3::new(0.0, 1.4, -0.8));
+    let shot = |r: &mut Rig, name: &str| {
+        let mut prims = vec![ground(size)];
+        put(r, id, size * 0.5, &mut prims);
+        save(prims, size, &r.files.icons.clone(), &out.join(format!("hex-{name}.png")));
+    };
+    let point = |r: &mut Rig, at: Vec3, frames: usize| {
+        for _ in 0..frames {
+            r.files.point(0, super::tests::front(at), 9.0);
+            r.run(&[], 1);
+        }
+        r.files.point(0, super::tests::front(at), 9.0);
+    };
+    shot(&mut r, "empty");
+    r.files.set_input(id, 0, Value::Files(vec![file]), None);
+    r.until(|f| f.hex_ready(id));
+    r.files.go_hex(id, 8000 + 40);
+    r.run(&[], 2);
+    shot(&mut r, "small");
+    let at = r.files.aim_byte(0, 22).unwrap();
+    point(&mut r, at, 3);
+    shot(&mut r, "small-pointed");
+    let at = r.files.aim_button(0, 60).unwrap();
+    point(&mut r, at, 2);
+    r.files.press(0);
+    point(&mut r, at, 2);
+    shot(&mut r, "small-scrubbing");
+    r.files.release_bar(0);
+    r.files.press_button(0, id, 0);
+    r.files.go_hex(id, 8000 + 48);
+    r.run(&[], 30);
+    shot(&mut r, "wide");
+    for (k, name) in [(83, "wide-pointed"), (6, "wide-start")] {
+        let at = r.files.aim_byte(0, k).unwrap();
+        point(&mut r, at, 3);
+        shot(&mut r, name);
+    }
+    let at = r.files.aim_button(0, 45).unwrap();
+    point(&mut r, at, 2);
+    r.files.press(0);
+    point(&mut r, at - Vec3::X * 0.09, 2);
+    shot(&mut r, "wide-scrubbing");
+}
+
 /// Only with `--release` it says something.
 #[test]
 #[ignore = "needs a GPU, and only measures"]

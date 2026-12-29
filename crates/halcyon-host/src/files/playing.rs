@@ -215,6 +215,7 @@ impl Files {
 
     /// The trigger of this hand went up.
     pub fn release_bar(&mut self, hand: usize) {
+        self.drop_scrub(hand);
         let Some((_, id)) = self.stage.bar.take_if(|b| b.0 == hand) else { return };
         let Some(show) = self.objects.get_mut(&id).and_then(|o| o.show.as_mut()) else { return };
         show.drop_bar();

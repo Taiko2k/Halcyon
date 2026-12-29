@@ -271,7 +271,7 @@ impl Keeper {
                 }
                 self.bars(object);
             }
-            Ask::Crop { .. } | Ask::Live { .. } | Ask::Spoken { .. } | Ask::Offers { .. } | Ask::Item { .. } | Ask::Task { .. } => {}
+            Ask::Crop { .. } | Ask::Live { .. } | Ask::Bytes { .. } | Ask::Spoken { .. } | Ask::Offers { .. } | Ask::Item { .. } | Ask::Task { .. } => {}
             Ask::Menu { job, .. } => self.tell(Say::Result { job, files: Vec::new(), text: String::new() }),
         }
     }

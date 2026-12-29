@@ -10,6 +10,7 @@ use super::super::gizmo::{Board, Gizmo, Goal, Takes};
 use super::super::name::TextBox;
 use super::super::object::{EM, NODE_DROP_EM, NODE_RADIUS_EM, Node};
 use super::crop::CropFace;
+use super::hex::HexFace;
 use super::{board, AMBER, CYAN, DARK, Glow, Look, PALE, PX, RED, WHITE, disc, plate, vertical};
 
 const WIDTH: f32 = 250.0;
@@ -49,6 +50,8 @@ pub struct Face {
     pub busy: Option<(Option<u8>, String)>,
     /// The crop gizmo.
     pub crop: Option<CropFace>,
+    /// The hex viewer with a file.
+    pub hex: Option<HexFace>,
     /// In place of its name and rows, with its picture.
     pub board: Option<(Board, Option<(String, (u32, u32))>)>,
     /// There is something to set, for one without a board.
@@ -78,6 +81,7 @@ impl Face {
             question: g.needs.as_ref().map(|n| n.text.clone()),
             busy: g.busy.clone(),
             crop,
+            hex: HexFace::new(g),
             board: g.board.clone().filter(|_| g.needs.is_none()).map(|b| (b, g.picture.clone())),
             options: g.board.is_none() && g.crop.is_none() && !g.settings().is_empty(),
             lit,
@@ -91,6 +95,9 @@ impl Face {
     fn size(&self) -> Vec2 {
         if let Some(c) = &self.crop {
             return c.sheet_px();
+        }
+        if let Some(h) = &self.hex {
+            return h.sheet_px();
         }
         if self.board.is_some() {
             return board::SIZE;
@@ -108,7 +115,7 @@ impl Face {
 
     /// The height of an input's node, px.
     fn port(&self, k: usize) -> f32 {
-        if self.board.is_some() { board::port(k, self.rows.len()) } else if self.crop.is_some() { self.size().y * 0.5 } else { self.row(k).y + ROW * 0.5 }
+        if self.board.is_some() { board::port(k, self.rows.len()) } else if self.crop.is_some() || self.hex.is_some() { self.size().y * 0.5 } else { self.row(k).y + ROW * 0.5 }
     }
 
     fn button(&self, i: usize) -> Rect {
@@ -166,6 +173,9 @@ impl Face {
             return None;
         }
         let p = Vec2::new(at.x, -at.y) / EM * PX + self.size() * 0.5;
+        if let Some(h) = &self.hex {
+            return h.button_at(p).then_some(0);
+        }
         if self.board.is_some() {
             return board::button_at(p);
         }
@@ -175,7 +185,17 @@ impl Face {
         })
     }
 
+    /// The bar of the hex viewer.
+    pub fn scrub_at(&self, at: Vec2) -> bool {
+        self.hex.as_ref().is_some_and(|h| h.bar_at(super::hex::layout::px(at, h.wide)))
+    }
+
     pub fn button_center(&self, i: usize) -> Option<Vec2> {
+        if let Some(h) = &self.hex {
+            // The others are places on its bar, in percent.
+            let p = if i == 0 { h.button_center() } else { h.bar_center(i) };
+            return Some(self.at(p.x, p.y));
+        }
         if self.board.is_some() {
             return board::button(i).map(|r| self.at(r.x + r.w * 0.5, r.y + r.h * 0.5));
         }
@@ -192,6 +212,10 @@ impl Look {
         let size = f.size();
         if let Some((b, picture)) = &f.board {
             self.board(b, picture.as_ref(), f.buttons.first().map_or("", |b| &b.0), f.lit == Some(0), origin, out);
+            return self.ports(f, origin, out);
+        }
+        if let Some(h) = &f.hex {
+            self.hex(h, f.lit == Some(0), origin, out);
             return self.ports(f, origin, out);
         }
         let sheet = Rect::new(origin.x, origin.y, size.x, size.y);

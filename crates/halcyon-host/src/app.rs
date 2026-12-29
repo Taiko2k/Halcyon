@@ -1026,6 +1026,7 @@ fn run_inner(
                 Aim::Node(n, action) => files.aim_point(n, Some(action)),
                 Aim::Menu(n, second, part) => files.aim_menu(n, second, part),
                 Aim::Button(n, i) => files.aim_button(n, i),
+                Aim::Byte(n, k) => files.aim_byte(n, k),
                 Aim::Crop(n, x, y) => files.aim_crop(n, x, y),
                 Aim::Bar(n, i) => files.aim_bar(n, i),
             });
@@ -4491,6 +4492,8 @@ enum Aim {
     Node(usize, crate::files::Node),
     /// A button on it, if it is a gizmo.
     Button(usize, usize),
+    /// Object, and a byte of those that a hex viewer shows.
+    Byte(usize, usize),
     /// A place in the picture of a crop gizmo, in parts of its width and height.
     Crop(usize, f32, f32),
     /// The button of a bar in the stack above it.
@@ -4515,6 +4518,7 @@ fn parse_aim(t: &str) -> Result<Aim, String> {
         ("contents", [n]) if *n >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Contents)),
         ("in", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Input(*i as usize))),
         ("out", [n]) if *n >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Output)),
+        ("byte", [n, k]) if *n >= 0.0 && *k >= 0.0 => Ok(Aim::Byte(*n as usize, *k as usize)),
         ("button", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Button(*n as usize, *i as usize)),
         ("crop", [n, x, y]) if *n >= 0.0 => Ok(Aim::Crop(*n as usize, *x as f32, *y as f32)),
         ("bar", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Bar(*n as usize, *i as usize)),

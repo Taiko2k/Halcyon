@@ -32,6 +32,9 @@ The embedded font table starts with Adwaita Sans and falls back to
 [Noto Sans CJK JP Regular 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004)
 for Japanese text in every UI language. The bundled OpenType file contains the Japanese
 face from the upstream Regular collection. See [the OFL](fonts/NotoSansCJK-LICENSE).
+Last in the table is [AdwaitaMono-Regular.ttf](fonts/AdwaitaMono-Regular.ttf) (`text::MONO`, 1.4 MB), whose
+letters are all equally wide, for numbers in columns. It is from the same package and under the same licence as
+Adwaita Sans. Its SHA-256 is `ffc549b7fc28057d624086111f1ba0b1f752d2d7ff7c5363dfa064e4dca17d47`.
 Rebuild the host and Wasm modules together after changing the table so that glyph IDs
 and the font-table fingerprint agree.
 

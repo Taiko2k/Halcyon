@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::crop;
+use super::{crop, hex};
 use super::look::Kind;
 pub use super::menu::Setting;
 use super::menu::{Choice, Item};
@@ -180,6 +180,8 @@ pub enum Ask {
     Crop { object: u32, number: u64, wish: crop::Wish },
     /// What would come of it, only to be looked at. `fine`: with all that can be seen.
     Live { object: u32, number: u64, wish: crop::Wish, fine: bool },
+    /// The hex viewer needs the bytes around this one.
+    Bytes { object: u32, number: u64, at: u64 },
 }
 
 /// What became of something that an agent was asked to do.
@@ -235,6 +237,8 @@ pub enum Say {
     Crop { object: u32, picture: Option<crop::Picture> },
     /// The answer to [`Ask::Live`].
     Live { object: u32, number: u64, pixels: Option<crop::Pixels> },
+    /// What a hex viewer has read.
+    Hex { object: u32, told: hex::Told },
 }
 
 /// A picture that isn't finished.
@@ -340,6 +344,8 @@ pub struct Gizmo {
     pub crop: Option<crop::Crop>,
     /// The crop gizmo's glass, with a picture or without.
     pub pane: Option<crop::Pane>,
+    /// The file of the hex viewer.
+    pub hex: Option<Box<hex::Hex>>,
     /// It is the sort gun.
     pub gun: Option<Box<super::gun::Gun>>,
     pub board: Option<Board>,
@@ -356,7 +362,7 @@ impl Gizmo {
     pub fn new(maker: usize, design: Design, extra: Extra) -> Self {
         let inputs = design.inputs.iter().map(|d| Input { design: d.clone(), value: Value::None, choices: Vec::new(), chosen: None, from: None, moves: false, flash: 0.0 }).collect();
         let pane = (design.id == crop::CROP).then(crop::Pane::default);
-        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, gun: None, board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
+        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, hex: None, gun: None, board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
     }
 
     /// The inputs that show, by their place.
