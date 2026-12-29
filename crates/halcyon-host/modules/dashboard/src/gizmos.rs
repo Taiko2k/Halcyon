@@ -173,10 +173,9 @@ impl Drawer {
         }
     }
 
-    /// Align the visible card's top with the first system icon.
+    /// Beside the system rail, their middles at the same height.
     fn pose(&self, mut rail_anchor: Pose, size: [f32; 2]) -> Pose {
         rail_anchor.pos[0] -= (size[0] * 0.5 + self.ui.dim("gizmo_drawer.clearance")) * MM;
-        rail_anchor.pos[1] -= (size[1] * 0.5 - self.ui.dim("gizmo_drawer.gutter")) * MM;
         rail_anchor
     }
 
@@ -235,8 +234,7 @@ mod tests {
         let [PanelUpdate::Set { id: PANEL, desc }] = &out.panels[..] else { panic!("{:?}", out.panels) };
         let Placement::Anchor(p) = desc.placement else { panic!() };
         assert!(p.pos[0] + desc.width_m * 0.5 < RAIL_ANCHOR.pos[0]);
-        let card_top = p.pos[1] + (desc.display.size[1] * 0.5 - d.ui.dim("gizmo_drawer.gutter")) * MM;
-        assert!((card_top - RAIL_ANCHOR.pos[1]).abs() < 1e-5);
+        assert!((p.pos[1] - RAIL_ANCHOR.pos[1]).abs() < 1e-5, "level with the rail");
         let (first_x, first_y) = d.center(0).unwrap();
         let (x, y) = d.center(1).unwrap();
         assert_eq!(x, first_x);

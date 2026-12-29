@@ -156,10 +156,6 @@ impl WindowControls {
         }
     }
 
-    fn height(&self) -> f32 {
-        self.ui.dim("controls.h")
-    }
-
     fn build(&mut self, scale: &Scale) {
         self.rebuild = false;
         let ui = &mut self.ui;
@@ -304,13 +300,7 @@ impl WindowControls {
     }
 
     /// The panel centred under the main window.
-    pub fn output(&mut self, frame: &crate::model::MainFrame, scale: &Scale, visible: bool, out: &mut Output) -> Option<(f32, f32)> {
-        if !visible {
-            if self.sent.take().is_some() {
-                out.panels.push(PanelUpdate::Remove { id: PANEL });
-            }
-            return None;
-        }
+    pub fn output(&mut self, frame: &crate::model::MainFrame, scale: &Scale, out: &mut Output) -> Option<(f32, f32)> {
         let width = (frame.size.x / MM).round();
         if width != self.width_px && !self.ui.dragging_slider() {
             self.width_px = width;
@@ -348,11 +338,6 @@ impl WindowControls {
         self.ui.pointer_up();
         self.hand = None;
         true
-    }
-
-    pub fn bottom(&self, frame: &crate::model::MainFrame) -> (f32, f32) {
-        let p = frame.point(0.0, -frame.top() - GAP_M - self.height() * MM);
-        (p.y, p.z)
     }
 
     pub fn resend(&mut self) {
@@ -401,7 +386,7 @@ mod tests {
         let scale = Scale::default();
         let mut out = Output::default();
         let frame = crate::model::MainFrame::default();
-        assert!(c.output(&frame, &scale, true, &mut out).is_some());
+        assert!(c.output(&frame, &scale, &mut out).is_some());
         let (x, y) = c.bar_centre().unwrap();
         c.pointer(Hand::Right, x, y, PointerKind::Enter);
         let e = c.pointer(Hand::Right, x, y, PointerKind::Down(Button::Primary));
@@ -425,7 +410,7 @@ mod tests {
         let (scale, frame) = (Scale::default(), crate::model::MainFrame::default());
         let show = |c: &mut WindowControls, docked| {
             c.set_docked(docked);
-            c.output(&frame, &scale, true, &mut Output::default());
+            c.output(&frame, &scale, &mut Output::default());
             c.ui.layout();
         };
         show(&mut c, false);

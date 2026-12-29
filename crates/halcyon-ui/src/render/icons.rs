@@ -123,6 +123,15 @@ fn body(id: &str) -> Option<&'static str> {
         "icon:record" => {
             "<circle cx='12' cy='12' r='9' fill='none' stroke='#fff' stroke-width='1.7'/><circle cx='12' cy='12' r='3.2' fill='none' stroke='#fff' stroke-width='1.7'/>"
         }
+        "icon:sliders" => {
+            "<path d='M4 7h9M18 7h2M4 17h2M11 17h9' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><circle cx='15.5' cy='7' r='2.4' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><circle cx='8.5' cy='17' r='2.4' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
+        }
+        "icon:sun" => {
+            "<circle cx='12' cy='12' r='4' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><path d='M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
+        }
+        "icon:flask" => {
+            "<path d='M9 3.5h6M10 3.5v6L4.8 18a1.7 1.7 0 001.5 2.5h11.4a1.7 1.7 0 001.5-2.5L14 9.5v-6M7.6 14.5h8.8' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
+        }
         "icon:patchbay" => {
             "<rect x='3' y='4' width='5.5' height='4.5' rx='1' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><rect x='3' y='15.5' width='5.5' height='4.5' rx='1' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><rect x='15.5' y='9.75' width='5.5' height='4.5' rx='1' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/><path d='M8.5 6.25h2.5a2 2 0 012 2v3.75h2.5M8.5 17.75h2.5a2 2 0 002-2V12' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
@@ -289,7 +298,7 @@ mod tests {
 
     #[test]
     fn window_button_glyphs_share_the_stroke_and_round_caps() {
-        for id in ["icon:close", "icon:minimize", "icon:arrow-left", "icon:volume", "icon:settings", "icon:power", "icon:check", "icon:hide-all", "icon:keyboard", "icon:play", "icon:pause", "icon:previous", "icon:next"] {
+        for id in ["icon:close", "icon:minimize", "icon:arrow-left", "icon:volume", "icon:settings", "icon:power", "icon:check", "icon:hide-all", "icon:keyboard", "icon:play", "icon:pause", "icon:previous", "icon:next", "icon:sliders", "icon:sun", "icon:flask"] {
             let svg = builtin(id).unwrap_or_else(|| panic!("{id}"));
             assert!(svg.contains("stroke-width='1.7'") && svg.contains("stroke-linecap='round'"), "{id}");
         }

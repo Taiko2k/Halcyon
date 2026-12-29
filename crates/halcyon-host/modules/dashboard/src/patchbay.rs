@@ -1,4 +1,7 @@
-//! The floating patch bay from the dashboard concept. All coordinates are in its 920 px design.
+//! The patch bay on the settings' Audio tab. All coordinates are in its 920 px design.
+//!
+//! Its panel lies over the whole settings page, though it only draws on the lower part: the host
+//! draws panels in the order of their middles' distance, so with the same middle it stays in front.
 use std::collections::{BTreeMap, BTreeSet};
 
 use halcyon_proto::display::{Fill, Primitive, Radii, Rect, Rgba};
@@ -12,7 +15,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const PANEL: PanelId = PanelId(21);
-const SIZE: [f32; 2] = [920.0, 560.0];
+const SIZE: [f32; 2] = [920.0, 348.0];
+/// Settings page px per px of this design.
+const UNIT: f32 = 1.15;
+/// Where the design's texts begin, and how high it is, in page px.
+pub const LEFT: f32 = 20.0 * UNIT;
+pub const HEIGHT: f32 = SIZE[1] * UNIT;
+/// In front of the settings page, m.
+const RISE_M: f32 = 0.006;
 const CARD: [f32; 2] = [172.0, 40.0];
 /// The title section of a card: the trigger drags the card from here.
 const TITLE_H: f32 = 21.0;
@@ -20,7 +30,7 @@ const TITLE_H: f32 = 21.0;
 const PORT_Y: f32 = CARD[1] * 0.5;
 const ARROW: f32 = 8.0;
 /// Left edges of the source, through and output columns, and the distance between their rows.
-const COLUMNS: [f32; 3] = [40.0, 374.0, 708.0];
+const COLUMNS: [f32; 3] = [20.0, 375.0, 731.0];
 const HEADINGS: [&str; 3] = ["Sources", "Through", "Outputs"];
 const ROW: f32 = 46.0;
 /// The scrolling part of the page, below the controls and the column headings.
@@ -28,9 +38,9 @@ const VIEW: Rect = Rect { x: 0.0, y: 90.0, w: SIZE[0], h: SIZE[1] - 90.0 };
 const FIRST_ROW: f32 = VIEW.y + 4.0;
 const BOTTOM_GAP: f32 = 12.0;
 /// The "Default input" label, its box, and the add button clear of the box's right edge.
-const INPUT_X: f32 = 495.0;
+const INPUT_X: f32 = 531.0;
 const INPUT_FIELD: f32 = 86.0;
-const DEVICE_W: f32 = 200.0;
+const DEVICE_W: f32 = 236.0;
 const ADD_X: f32 = INPUT_X + INPUT_FIELD + DEVICE_W + 14.0;
 const INK: Rgba = Rgba::new(233, 238, 245, 255);
 const CARD_FILL: Rgba = Rgba::new(20, 24, 32, 255);
@@ -268,7 +278,19 @@ pub struct Patchbay {
     cursor: Option<Vec2>,
     dirty: bool,
     redraw: bool,
+    /// The settings page's size and the design's corner on it, in design px.
+    page: Vec2,
+    origin: Vec2,
     sent: Option<(Pose, f32)>,
+}
+
+/// Where the settings page is, and where on it the patch bay goes (page px).
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub pose: Pose,
+    pub width_m: f32,
+    pub page: [f32; 2],
+    pub at: [f32; 2],
 }
 
 impl Patchbay {
@@ -295,6 +317,8 @@ impl Patchbay {
             cursor: None,
             dirty: true,
             redraw: true,
+            page: Vec2::from_array(SIZE),
+            origin: Vec2::ZERO,
             sent: None,
         }
     }
@@ -337,11 +361,6 @@ impl Patchbay {
         self.menu = None;
         self.hover = None;
         self.cursor = None;
-        self.dirty = true;
-    }
-
-    pub fn resend(&mut self) {
-        self.sent = None;
         self.dirty = true;
     }
 
@@ -448,7 +467,8 @@ impl Patchbay {
         self.ui.clear();
         self.targets.clear();
         let root = self.ui.root();
-        let canvas = self.ui.add(root, Div::new().size(SIZE[0], SIZE[1]).clip());
+        let page = self.ui.add(root, Div::new().size(self.page.x, self.page.y));
+        let canvas = self.ui.add(page, at(Rect::new(self.origin.x, self.origin.y, SIZE[0], SIZE[1])).clip());
         let cards = self.cards();
         let clip = self.ui.add(canvas, at(VIEW).clip());
         // Children of the clipped view are placed relative to it.
@@ -568,7 +588,7 @@ impl Patchbay {
         let profile = self.profile().to_string();
         label(&mut self.ui, canvas, "Profile", 20.0, 32.0, 48.0, 30.0, "patch_label");
         self.dropdown(canvas, Rect::new(67.0, 32.0, 89.0, 30.0), &profile, Target::Profile);
-        for (input, x, w, title) in [(0, 178.0, 200.0, "Default output"), (1, INPUT_X, DEVICE_W, "Default input")] {
+        for (input, x, w, title) in [(0, 178.0, DEVICE_W, "Default output"), (1, INPUT_X, DEVICE_W, "Default input")] {
             let id = self.graph.defaults[input];
             let name = id.and_then(|id| self.name(id)).unwrap_or("Unavailable").to_string();
             let field = if input == 0 { 95.0 } else { INPUT_FIELD };
@@ -636,7 +656,7 @@ impl Patchbay {
                     .filter(|n| n.kind == target)
                     .map(|n| (n.name.clone(), Target::PickDevice(kind, n.id)))
                     .collect();
-                (if kind == 0 { 273.0 } else { 581.0 }, 67.0, 270.0, rows)
+                (if kind == 0 { 273.0 } else { INPUT_X + INPUT_FIELD }, 67.0, 270.0, rows)
             }
             Menu::Add => {
                 let rows = self
@@ -646,12 +666,12 @@ impl Patchbay {
                     .filter(|n| !self.shown.contains(&n.key))
                     .map(|n| (n.name.clone(), Target::Reveal(n.id)))
                     .collect();
-                (670.0, 67.0, 250.0, rows)
+                (653.0, 67.0, 250.0, rows)
             }
             Menu::Boost(_) => return,
             Menu::Wire(out, input, p) => (
                 p.x.clamp(0.0, 750.0),
-                p.y.clamp(0.0, 510.0),
+                p.y.clamp(0.0, SIZE[1] - 50.0),
                 168.0,
                 vec![("Remove connection".into(), Target::Remove(out, input))],
             ),
@@ -812,7 +832,7 @@ impl Patchbay {
     }
 
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, next: &mut u64, out: &mut Output) {
-        let p = Vec2::new(x, y);
+        let p = Vec2::new(x, y) - self.origin;
         let target = self.at_point(p);
         if self.drag.is_some_and(|(owner, _, _)| hand != owner) || !self.lasers.admit(hand, kind, target, self.drag.is_some()) {
             return;
@@ -953,28 +973,27 @@ impl Patchbay {
         }
     }
 
-    pub fn output(&mut self, visible: bool, frame: &crate::model::MainFrame, out: &mut Output) {
-        if !visible {
+    pub fn output(&mut self, place: Option<Place>, out: &mut Output) {
+        let Some(place) = place else {
             if self.sent.take().is_some() {
                 out.panels.push(PanelUpdate::Remove { id: PANEL });
                 self.hidden();
             }
             return;
+        };
+        let (page, origin) = (Vec2::from_array(place.page) / UNIT, Vec2::from_array(place.at) / UNIT);
+        let resized = page != self.page;
+        if resized || origin != self.origin {
+            (self.page, self.origin, self.dirty) = (page, origin, true);
         }
         if self.dirty {
             self.build();
         }
-        let width = frame.size.x.max(0.75);
-        let scale = width / SIZE[0];
-        let pose = frame.attach(
-            frame.left() + 6.0 * scale,
-            frame.top() - 7.0 * scale,
-            Vec2::from_array(SIZE) * scale,
-            -1.0,
-            1.0,
-        );
+        let width = place.width_m;
+        let mut pose = place.pose;
+        pose.pos[2] += RISE_M;
         let placement = Placement::Anchor(pose);
-        let set = self.sent.is_none_or(|(_, w)| w != width);
+        let set = resized || self.sent.is_none_or(|(_, w)| w != width);
         let changed = self.ui.update().is_some();
         if set || changed || self.redraw {
             let Some(mut display) = self.ui.current().cloned() else {
@@ -1002,7 +1021,7 @@ impl Patchbay {
                 output_arrow(&mut wiring, *p + Vec2::new(CARD[0], PORT_Y), node.outs, self.graph.out_color(node.id));
             }
             wiring.push(Primitive::PopClip);
-            wiring.append(&mut display.prims);
+            let wires = wiring.len();
             wiring.extend(self.targets.iter().map(|(rect, _)| Primitive::InputRegion(*rect)));
             if self.scroll_max > 0.0 {
                 // The stick scrolls from anywhere on the graph, not only from cards and wires.
@@ -1016,7 +1035,9 @@ impl Patchbay {
                     (region.w > 0.0 && region.h > 0.0).then_some(Primitive::InputRegion(region))
                 }));
             }
-            display.prims = wiring;
+            // The toolkit has placed its part already.
+            wiring.iter_mut().for_each(|p| shift(p, self.origin));
+            display.prims = wiring.drain(..wires).collect::<Vec<_>>().into_iter().chain(display.prims).chain(wiring).collect();
             if set {
                 out.panels.push(PanelUpdate::Set {
                     id: PANEL,
@@ -1037,6 +1058,22 @@ impl Patchbay {
             out.panels.push(PanelUpdate::Place { id: PANEL, placement });
         }
         self.sent = Some((pose, width));
+    }
+}
+
+/// Moves what [`Patchbay::output`] draws by itself from the design to the panel.
+fn shift(prim: &mut Primitive, by: Vec2) {
+    match prim {
+        Primitive::Line { from, to, .. } => {
+            for p in [from, to] {
+                *p = (Vec2::from_array(*p) + by).to_array();
+            }
+        }
+        Primitive::PushClip { rect, .. } | Primitive::InputRegion(rect) => {
+            rect.x += by.x;
+            rect.y += by.y;
+        }
+        _ => {}
     }
 }
 
@@ -1096,6 +1133,11 @@ fn socket(ui: &mut Ui, root: Id, p: Vec2, channels: usize, color: Rgba) {
 mod tests {
     use super::*;
 
+    /// Without a page around it.
+    fn alone() -> Place {
+        Place { pose: Pose::default(), width_m: 1.0, page: SIZE.map(|v| v * UNIT), at: [0.0; 2] }
+    }
+
     fn graph(extra_active: bool) -> String {
         json!({
             "nodes": [
@@ -1127,9 +1169,8 @@ mod tests {
     fn glass_is_limited_to_the_translucent_node_cards() {
         let mut bay = Patchbay::new();
         bay.set_graph(&graph(false));
-        let frame = crate::model::MainFrame::default();
         let mut out = Output::default();
-        bay.output(true, &frame, &mut out);
+        bay.output(Some(alone()), &mut out);
         let PanelUpdate::Set { desc, .. } = &out.panels[0] else {
             panic!("patch bay must set its panel")
         };
@@ -1270,7 +1311,7 @@ mod tests {
     fn the_add_button_is_clear_of_the_default_input_box() {
         let mut bay = Patchbay::new();
         bay.set_graph(&graph(false));
-        bay.output(true, &crate::model::MainFrame::default(), &mut Output::default());
+        bay.output(Some(alone()), &mut Output::default());
         let rect = |t: Target| bay.targets.iter().find(|(_, x)| *x == t).unwrap().0;
         let (input, add) = (rect(Target::Devices(1)), rect(Target::AddNode));
         assert!(add.x >= input.x + input.w + 8.0 && add.x + add.w <= SIZE[0]);
@@ -1295,11 +1336,11 @@ mod tests {
     }
 
     #[test]
-    fn ten_nodes_fit_in_a_column_without_scrolling() {
-        let bay = crowded(10);
+    fn five_nodes_fit_in_a_column_without_scrolling() {
+        let bay = crowded(5);
         assert_eq!(bay.scroll_max, 0.0);
-        assert!((1..=10).all(|id| fully_visible(bay.placed(id).unwrap())));
-        assert!(crowded(11).scroll_max > 0.0);
+        assert!((1..=5).all(|id| fully_visible(bay.placed(id).unwrap())));
+        assert!(crowded(6).scroll_max > 0.0);
     }
 
     #[test]
@@ -1317,7 +1358,7 @@ mod tests {
         assert_eq!(bay.wires.len(), 16, "wires to scrolled-off cards stay");
         let graph_targets = |t: &Target| matches!(t, Target::Card(_) | Target::Output(_));
         assert!(bay.targets.iter().filter(|(_, t)| graph_targets(t)).all(|(r, _)| r.y >= VIEW.y));
-        bay.output(true, &crate::model::MainFrame::default(), &mut out);
+        bay.output(Some(alone()), &mut out);
         let PanelUpdate::Set { desc, .. } = &out.panels[0] else {
             panic!("patch bay must set its panel")
         };

@@ -107,6 +107,15 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Dictate into a window.** Point at a text field in a window, hold right B (about 0.3 s, then speak): the ring
       turns red, a panel near your right hand shows `Dictating -> <App> - <title>`, a level meter and the words as they
       are recognised (about once a second). Release: "Sent" and the final text; the window is focused and the text typed.
+- [ ] **Settings tabs.** The round tabs switch the sheet below them, and the open one is in a glass bubble. On Audio
+      the patch bay stays in front of the sheet from every side, also with the windows curved; its cards, wires and
+      menus take the laser where they are drawn, and the volume sliders above it still move. Monitor draws a new point
+      every second without a pulse in the hand.
+- [ ] **Rail and docks.** The rail is level with the window's middle, the app dock and the VR dock are centred under it.
+      The keyboard button at the dock's end opens and closes the keyboard. Pressing an open page's button, or an app,
+      leads back to the windows.
+- [ ] **Status row.** A bar per device and one for VRAM; an almost empty device shows its number. Pointing at the row
+      opens a card above it, in front of the media bars, and it closes when the laser leaves.
 - [ ] **Two lasers.** Point both at different icons of the dock, then of the side rail, settings and a page: the
   highlight stays with the one that moved to an icon last, without a flicker or a stream of clicks. Either can press.
 - [ ] **Close from the dock.** Hold the trigger on an app whose window is on the desktop: the menu has Close, which closes
@@ -127,7 +136,7 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
   on the window. The game keeps its controls all the while, also with "Block game input" on: is that right, or
   does a click in the window do too much in the game? With the dashboard shown nothing changes. Press the pin again:
   hidden, the window is gone. Also on SteamVR. (`tools/window-test.py pin` does this without a headset.)
-- [ ] **Microphone boost.** Audio routing, VR profile: the three dots on a microphone open a Boost slider, 0 to +30 dB.
+- [ ] **Microphone boost.** Settings, Audio, VR profile: the three dots on a microphone open a Boost slider, 0 to +30 dB.
   The voice gets louder in a recorder or a game, only from that microphone. It is gone after Halcyon exits
   (`pw-dump`: the node's `volume` is 1.0 again) and back after the next start, and also after unplugging the
   microphone and plugging it in again. The Desktop profile has no dots.
@@ -276,7 +285,7 @@ found, with GNOME Files. In the headset:
 - [ ] Grip a file in it: it is in your hand as an object of its own, the one in the folder is outlined while you hold it, and nothing changes on disk.
 - [ ] Thumbstick right while holding an object opens its menu; up, down, trigger and left work and don't move the object. The same with the laser on the three dots. The text is readable, and the path in "Move to trash?" too.
 - [ ] Open and Show in Files bring up the app and the file manager, on the desktop or in VR.
-- [ ] The gizmo drawer opens from the cube on the rail, below the dock's left end, and a press brings a gizmo to your hand. The VR keyboard doesn't hide it.
+- [ ] The gizmo drawer opens from the cube on the rail, level with the rail's middle, and a press brings a gizmo to your hand. The VR keyboard doesn't hide it.
 - [ ] Empty folder: bring a file close: both glow in cyan with a light tick, and letting go puts it in. The red border and the question mark are clear. Drag its left ring, then its red ring, into a folder in Files and in Dolphin: a folder with the files is there within a second or two, nothing else is left behind, and after the red ring the border is gone.
 - [ ] The same into a place that takes no files, such as a terminal: a note says that the folder wasn't found, and nothing is written.
 - [ ] Text: say something, type something, and drag its left ring into an editor, into a folder, and let go in the air: that one has a yellow border and a clock. Yellow is easy to tell from the amber of the laser.

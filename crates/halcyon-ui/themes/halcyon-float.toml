@@ -66,7 +66,9 @@ dock_hover = "#FFFFFF17"
 dock_press = "#FFFFFF33"
 rail_icon = "#CFD6E0"
 rail_icon_active = "primary"
-rail_separator = "rail_icon@0.45"   # nothing is behind it, so it has to do on a game too
+battery_track = "rail_icon@0.24"      # the empty part of a battery or of the memory bar
+battery_track_low = "battery_low@0.32"
+memory_track_full = "danger@0.32"
 battery_low = "primary"
 sheet.panel = "#1B1F28F5"
 sheet.popup = "#232833F7"
@@ -191,18 +193,22 @@ rail.icon = 42
 rail.gap = 10
 rail.gutter = 260
 rail.halo = 44
-rail.separator_w = 30
 app_dock.disc = 50
 app_dock.icon = 28
 app_dock.gap = 7
 app_dock.dot = 5
-# Status row
-status.gap = 44
-status.pad = 12
-status.icon = 32
-status.battery_w = 35
-status.battery_h = 20
-status.memory_w = 96
+# Status row: the clock, the date, a bar per device and the graphics memory
+status.gap = 18
+status.pad = 14
+status.bar_h = 26
+status.bar_w = 8           # a controller or tracker
+status.bar_head_w = 15     # the headset
+status.bar_gap = 4
+status.bar_group = 11      # before the controllers, and before the trackers
+status.bar_radius = 3
+status.memory_w = 48
+status.memory_h = 9
+status.card_w = 400        # what pointing at the row opens
 gizmo_drawer.w = 116
 gizmo_drawer.h = 78
 gizmo_drawer.icon = 36
@@ -253,8 +259,23 @@ agent_stop.size = 64
 agent_stop.icon = 20
 agent_stop.offset_x_m = -0.045
 agent_stop.offset_y_m = 0.105
-# Settings and System monitor are laid out this wide and scaled to the window's width.
+# Settings and All apps are laid out this wide and scaled to the window's width.
 page.width = 1100
+# Settings: round tabs over one sheet
+settings_page.margin = 10
+settings_page.tab_w = 104
+settings_page.tab_h = 86
+settings_page.tab_gap = 8
+settings_page.disc = 58
+settings_page.icon = 30
+settings_page.sheet_gap = 12
+settings_page.sheet_h = 490
+settings_page.radius = 26
+settings_page.pad_x = 32
+settings_page.pad_y = 24
+settings_page.column_gap = 56
+settings_page.section_gap = 28
+settings_page.graph_h = 112
 page.pad = 31
 page.gap = 22
 page.card_gap = 12
@@ -375,33 +396,33 @@ size = 16
 weight = 500
 color = "text"
 
+[text.settings_tab]
+size = 15
+weight = 500
+color = "text_variant"
+
 [text.status_clock]
-size = 58
+size = 36
 weight = 300
 color = "text"
 tabular = true
 [text.status_date]
-size = 24
+size = 19
 weight = 400
 color = "text_variant"
 [text.status_side]
-size = 18
+size = 13
 weight = 500
-color = "text_dim"
-[text.status_battery]
-size = 23
-weight = 400
 color = "secondary"
-tabular = true
-[text.status_battery_low]
-size = 22
+[text.status_low]          # the charge above a battery that is nearly empty
+size = 15
 weight = 600
 color = "battery_low"
 tabular = true
-[text.status_memory_full]
-size = 22
-weight = 600
-color = "danger"
+[text.status_card]
+size = 17
+weight = 400
+color = "secondary"
 tabular = true
 
 [text.media_title]

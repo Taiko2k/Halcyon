@@ -14,17 +14,10 @@ const TOP: f32 = LIFT + 5.0;
 /// The marker beside the current page's icon, px.
 const MARKER: [f32; 2] = [4.0, 22.0];
 
-/// Left edge of the buttons at the height of the first icon's top.
+/// Left edge of the buttons at the middle of the rail, which is the window's.
 pub fn drawer_anchor(frame: &MainFrame, theme: &Theme) -> Pose {
     let cell = theme.dim("rail.cell");
-    let icon = theme.dim("rail.icon");
-    frame.attach(
-        frame.left() - WINDOW_GAP_M - cell * METRES_PER_PX,
-        frame.top() - (cell - icon) * 0.5 * METRES_PER_PX,
-        glam::Vec2::ZERO,
-        0.0,
-        0.0,
-    )
+    frame.attach(frame.left() - WINDOW_GAP_M - cell * METRES_PER_PX, 0.0, glam::Vec2::ZERO, 0.0, 0.0)
 }
 
 pub struct SystemRail {
@@ -76,12 +69,6 @@ impl SystemRail {
                 .pad_ltrb(gutter, TOP, 0.0, cell * 0.5),
         );
         for (rail, active) in Rail::ALL.into_iter().zip(active) {
-            if rail == Rail::Settings {
-                ui.add(
-                    column,
-                    Div::new().size(ui.dim("rail.separator_w"), 1.5).fill(ui.fill("rail_separator")),
-                );
-            }
             let target = ui.add(
                 column,
                 Div::new()
@@ -215,13 +202,17 @@ impl SystemRail {
             return;
         };
         let size_m = glam::Vec2::from_array(size) * METRES_PER_PX;
-        let pose = frame.attach(frame.left() - WINDOW_GAP_M, frame.top() + TOP * METRES_PER_PX, size_m, 1.0, 1.0);
+        // The middle of the icons, not of the panel, is on the window's.
+        self.ui.layout();
+        let icons = crate::model::hull(self.targets.iter().map(|(id, _)| self.ui.rect(*id)));
+        let middle = icons.map_or(size[1] * 0.5, |r| r.y + r.h * 0.5);
+        let pose = frame.attach(frame.left() - WINDOW_GAP_M, middle * METRES_PER_PX, size_m, 1.0, 1.0);
         let placement = Placement::Anchor(pose);
         let set = full || self.sent.is_none_or(|(_, old)| old != size);
         if let Some(mut display) = dl {
             display
                 .prims
-                .extend(crate::model::hull(self.targets.iter().map(|(id, _)| self.ui.rect(*id))).map(Primitive::InputRegion));
+                .extend(icons.map(Primitive::InputRegion));
             if set {
                 out.panels.push(PanelUpdate::Set {
                     id: PANEL,

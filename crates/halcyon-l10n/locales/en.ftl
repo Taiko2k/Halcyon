@@ -1,10 +1,7 @@
-rail-windows = Windows
 rail-minimize = Minimize all
 rail-apps = All apps
 rail-desktop = Desktop mirroring
 rail-files = Files
-rail-audio = Audio routing
-rail-monitor = System monitor
 rail-keyboard = Keyboard
 rail-gizmos = Gizmos
 rail-settings = Settings
@@ -18,6 +15,11 @@ menu-close = Close
 
 settings-feedback = Feedback
 settings-tab-general = General
+settings-tab-audio = Audio
+settings-tab-monitor = Monitor
+settings-apps = Apps
+settings-about = About
+settings-who = Who you can talk to
 settings-agent = Agents
 settings-sky = Sky
 settings-controls = Controls
@@ -87,6 +89,10 @@ status-date =
     }
 status-am = { $time } AM
 status-pm = { $time } PM
+status-headset = Headset
+status-left = Left
+status-right = Right
+status-tracker = Tracker { $number }
 status-thu = Thu
 status-fri = Fri
 status-sat = Sat

@@ -1,4 +1,4 @@
-//! The VR dock: a second row under the app dock, in its style and in line with it. First the
+//! The VR dock: a second row under the app dock, in its style and centred like it. First the
 //! running VR games, from the host's `Games` signal (games/mod.rs in halcyon-host: Monado's
 //! active non-overlay sessions matched to Steam games), each on a glass disc with a dot, then the
 //! installed VR games played last, without one. Not shown without either.
@@ -427,12 +427,11 @@ impl SubDock {
         row.into_iter().chain(self.button.map(|b| self.ui.rect(b))).map(Primitive::InputRegion)
     }
 
-    /// The panel's pose: the first disc under the app dock's first, right below the launcher's
-    /// bottom, a hair in front of it.
+    /// The panel's pose: centred under the app dock, right below the launcher's bottom, a hair in
+    /// front of it.
     pub fn pose(l: &Launcher, size: [f32; 2]) -> Pose {
-        let x = l.left - SIDE * MM + size[0] * MM * 0.5;
         let y = l.bottom + PAD * MM - size[1] * MM * 0.5;
-        Pose { pos: [x, y, l.z + 0.002], rot: [0.0, 0.0, 0.0, 1.0] }
+        Pose { pos: [l.center_x, y, l.z + 0.002], rot: [0.0, 0.0, 0.0, 1.0] }
     }
 
     /// Per update: the menu's leave timer and the panel (removed without games).
@@ -580,11 +579,11 @@ mod tests {
         let mut out = Output::default();
         d.output(Some(launcher()), 0, &mut out);
         let size = panel_size(&out).expect("panel set");
-        // The first disc is under the app dock's first, which is at the launcher's left edge.
+        // The discs' middle is under the window's.
         let Some(PanelUpdate::Set { desc, .. }) = out.panels.first() else { panic!() };
         let Placement::Anchor(p) = desc.placement else { panic!() };
-        let r = d.ui.rect(d.cells[0]);
-        assert!((p.pos[0] + (r.x - size[0] * 0.5) * MM - -0.3).abs() < 1e-5);
+        let (r, last) = (d.ui.rect(d.cells[0]), d.ui.rect(*d.cells.last().unwrap()));
+        assert!((p.pos[0] + ((r.x + last.x + last.w) * 0.5 - size[0] * 0.5) * MM).abs() < 1e-5);
         assert!((p.pos[1] + (size[1] * 0.5 - r.y) * MM - -0.52).abs() < 1e-5);
 
         // Hover, menu and Quit: the panel stays as it is and where it is, and so do the discs.

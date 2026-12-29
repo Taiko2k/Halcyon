@@ -1,21 +1,27 @@
-//! The status row: a light clock and the date, then a battery for the headset, each
-//! controller and trackers, above the main window's top-left corner. No backing panel: the
-//! text floats on a soft shadow. Batteries come from the host (`system.batteries`, read
-//! through libmonado); a device that reports none is left out, and the row shows only the
-//! clock when nothing reports. A charge of 20% or less turns amber. Last comes a bar for the
-//! graphics memory in use (`system.gpu`), amber when it gets tight and red when nearly full; it
-//! is left out when the host has no figures.
+//! The status row above the main window's top-left corner: a light clock, the date, a bar per
+//! device that fills with its charge (the headset's is wide, then the controllers, then the
+//! trackers) and one for the graphics memory in use. No backing panel: it floats on a soft shadow.
+//! Pointing at it opens a card above with the names and numbers.
+//!
+//! Batteries come from the host (`system.batteries`, read through libmonado or SteamVR); a device
+//! that reports none is left out. A charge of 20% or less turns amber and shows its number. The
+//! memory (`system.gpu`) turns amber when it gets tight and red when nearly full, and is left out
+//! when the host has no figures.
 
 use halcyon_l10n::{FluentArgs, Language};
-use halcyon_proto::{Command, CommandId, CommandKind, Output, PanelDesc, PanelId, PanelUpdate, Placement, Pose};
+use halcyon_proto::display::{Primitive, Rect};
+use halcyon_proto::{Command, CommandId, CommandKind, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose};
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 use serde::Deserialize;
 
 pub const PANEL: PanelId = PanelId(4);
+/// The card with the numbers; the host draws it with the other small panels (panels/module_panels.rs).
+pub const CARD: PanelId = PanelId(11);
 /// Metres per panel px.
 const MM: f32 = 0.001;
-/// Logical px the small texts are raised so their baseline meets the clock's.
-const BASELINE_LIFT: f32 = 15.0;
+/// The card is so far above the row, and in front of the media bars, metres.
+const CARD_GAP_M: f32 = 0.014;
+const CARD_RISE_M: f32 = 0.03;
 /// Gap between the row's bottom and the main window's top, metres.
 pub const GAP_M: f32 = 0.020;
 /// How often the batteries are asked for.
@@ -44,12 +50,12 @@ impl Memory {
         Some(Memory { percent: (used.min(total) as u128 * 100 / total as u128) as u64, used_gb: gb(used), total_gb: gb(total) })
     }
 
-    /// Theme names of the bar's colour and the number's text.
+    /// Theme names of the bar's colour and of its empty part.
     fn look(&self) -> (&'static str, &'static str) {
         match self.percent {
-            FULL_PERCENT.. => ("danger", "status_memory_full"),
-            TIGHT_PERCENT.. => ("battery_low", "status_battery_low"),
-            _ => ("rail_icon", "status_battery"),
+            FULL_PERCENT.. => ("danger", "memory_track_full"),
+            TIGHT_PERCENT.. => ("battery_low", "battery_track_low"),
+            _ => ("rail_icon", "battery_track"),
         }
     }
 }
@@ -63,20 +69,16 @@ pub struct Battery {
 }
 
 impl Battery {
-    pub fn icon(&self) -> &'static str {
+    /// Headset, controllers, trackers: the order and the groups of the bars.
+    fn group(&self) -> u8 {
         match self.role.as_str() {
-            "head" => "icon:headset",
-            "left" | "right" => "icon:wand",
-            _ => "icon:tracker",
+            "head" => 0,
+            "left" | "right" => 1,
+            _ => 2,
         }
     }
-    /// "L" / "R" next to a controller.
-    pub fn side(&self) -> Option<&'static str> {
-        match self.role.as_str() {
-            "left" => Some("L"),
-            "right" => Some("R"),
-            _ => None,
-        }
+    fn look(&self) -> (&'static str, &'static str) {
+        if self.low() { ("battery_low", "battery_track_low") } else { ("rail_icon", "battery_track") }
     }
     pub fn low(&self) -> bool {
         self.percent <= LOW_PERCENT && !self.charging
@@ -84,7 +86,9 @@ impl Battery {
 }
 
 pub fn parse_batteries(json: &str) -> Vec<Battery> {
-    serde_json::from_str(json).unwrap_or_default()
+    let mut all: Vec<Battery> = serde_json::from_str(json).unwrap_or_default();
+    all.sort_by_key(|b| (b.group(), b.role == "right"));
+    all
 }
 
 /// The status strip’s date in local time.
@@ -110,6 +114,11 @@ fn date_text(language: Language, unix_s: i64, utc_offset_s: i32) -> String {
 
 pub struct Status {
     ui: Ui,
+    card: Ui,
+    /// The laser is on the row.
+    pointed: bool,
+    card_rebuild: bool,
+    card_sent: Option<(Pose, [f32; 2])>,
     clock: Option<Id>,
     date: Option<Id>,
     batteries: Vec<Battery>,
@@ -130,6 +139,10 @@ impl Status {
     pub fn new() -> Self {
         Status {
             ui: Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit),
+            card: Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit),
+            pointed: false,
+            card_rebuild: true,
+            card_sent: None,
             clock: None,
             date: None,
             batteries: Vec::new(),
@@ -153,6 +166,17 @@ impl Status {
             self.date = None;
             self.rebuild = true;
         }
+        let r = if toml.trim().is_empty() { Ok(self.card.set_theme(Theme::default())) } else { self.card.reload_theme(toml) };
+        self.card_rebuild |= r.unwrap_or(false);
+    }
+
+    /// The laser on [`PANEL`].
+    pub fn pointer(&mut self, kind: PointerKind) {
+        self.pointed = kind != PointerKind::Leave;
+    }
+
+    pub fn hidden(&mut self) {
+        self.pointed = false;
     }
 
     pub fn set_language(&mut self, language: Language) {
@@ -168,6 +192,7 @@ impl Status {
 
     pub fn set_time(&mut self, unix_s: i64, utc_offset_s: i32) {
         self.time = (unix_s, utc_offset_s);
+        self.card_rebuild = true;
         if let Some(c) = self.clock {
             self.ui.set_text(c, &crate::model::clock_text(self.language, self.twelve, unix_s, utc_offset_s));
         }
@@ -211,7 +236,7 @@ impl Status {
             let new = body.and_then(Memory::parse);
             if new != self.memory {
                 self.memory = new;
-                self.rebuild = true;
+                (self.rebuild, self.card_rebuild) = (true, true);
             }
             return true;
         }
@@ -222,7 +247,7 @@ impl Status {
         let new = body.map(parse_batteries).unwrap_or_default();
         if new != self.batteries {
             self.batteries = new;
-            self.rebuild = true;
+            (self.rebuild, self.card_rebuild) = (true, true);
         }
         true
     }
@@ -232,57 +257,131 @@ impl Status {
         let ui = &mut self.ui;
         ui.clear();
         let halo = ui.theme().shadow("status");
-        let root = ui.root();
-        let row = ui.add(root, Div::new().row().items(Align::FLEX_END).gap(ui.dim("status.gap")).pad(ui.dim("status.pad")));
-        let floating = |ui: &mut Ui, parent: Id| {
-            // The icon, outline and text share one horizontal middle.
-            let mut d = Div::new().row().items(Align::CENTER).gap(ui.dim("space.sm"));
-            if let Some(h) = halo {
-                d = d.shadow(h).radius(ui.dim("radius.md"));
-            }
-            ui.add(parent, d)
+        let floating = |div: Div| match halo {
+            Some(h) => div.shadow(h).radius(8.0),
+            None => div,
         };
-        let mut time = Div::new().row().items(Align::FLEX_END).gap(18.0);
-        if let Some(h) = halo {
-            time = time.shadow(h).radius(ui.dim("radius.lg"));
-        }
-        let time = ui.add(row, time);
+        let root = ui.root();
+        let row = ui.add(root, Div::new().row().items(Align::CENTER).gap(ui.dim("status.gap")).pad(ui.dim("status.pad")));
+        let time = ui.add(row, floating(Div::new()));
         self.clock = Some(ui.label(time, &crate::model::clock_text(self.language, self.twelve, self.time.0, self.time.1), "status_clock"));
-        // Boxes line up by their bottom edge, so the big clock's letters sit higher than the small texts'.
-        // Padding (not margin, which a bottom-aligned box ignores) raises the others by the difference.
-        let date = ui.add(time, Div::new().pad_ltrb(0.0, 0.0, 0.0, BASELINE_LIFT));
+        let date = ui.add(row, floating(Div::new()));
         self.date = Some(ui.label(date, &date_text(self.language, self.time.0, self.time.1), "status_date"));
-        for b in &self.batteries {
-            let group = ui.add(row, Div::new().pad_ltrb(0.0, 0.0, 0.0, BASELINE_LIFT));
-            let cell = floating(ui, group);
-            let colour = if b.low() { "battery_low" } else { "rail_icon" };
-            ui.icon(cell, b.icon(), ui.dim("status.icon"), Some(colour));
-            if let Some(side) = b.side() {
-                ui.label(cell, side, "status_side");
+        let [h, w, head_w, gap, group, radius] = ["bar_h", "bar_w", "bar_head_w", "bar_gap", "bar_group", "bar_radius"].map(|d| ui.dim(&format!("status.{d}")));
+        if !self.batteries.is_empty() {
+            let bars = ui.add(row, floating(Div::new().row().items(Align::CENTER)));
+            let mut before: Option<u8> = None;
+            for b in &self.batteries {
+                let (ink, track) = b.look();
+                let space = before.map_or(0.0, |g| if g == b.group() { gap } else { group });
+                before = Some(b.group());
+                let width = if b.group() == 0 { head_w } else { w };
+                let cell = ui.add(bars, Div::new().size(width, h).no_shrink().margin_ltrb(space, 0.0, 0.0, 0.0).radius(radius).fill(ui.fill(track)));
+                let full = (h * f32::from(b.percent.min(100)) / 100.0).max(radius);
+                ui.add(cell, Div::new().abs(Some(0.0), None, None, Some(0.0)).size(width, full).radius(radius).fill(ui.fill(ink)));
+                if b.low() {
+                    // Wider than its bar: centred above it, clear of the layout.
+                    let tag = ui.add(cell, Div::new().row().center().abs(Some(width * 0.5 - 22.0), None, None, Some(h)).size(44.0, 19.0));
+                    ui.label(tag, &format!("{}%", b.percent), "status_low");
+                }
             }
-            // The battery: an outline with a fill bar for the charge, and a small nub.
-            let (w, h) = (ui.dim("status.battery_w"), ui.dim("status.battery_h"));
-            let c = ui.color(colour);
-            let body = ui.add(cell, Div::new().row().items(Align::CENTER));
-            let outline = ui.add(body, Div::new().size(w, h).pad(3.0).radius(4.0).border(2.0, c));
-            let inner = (w - 6.0 - 4.0) * (b.percent as f32 / 100.0).clamp(0.05, 1.0);
-            ui.add(outline, Div::new().size(inner, h - 10.0).margin_xy(2.0, 2.0).radius(1.5).fill(halcyon_proto::display::Fill::Solid(c)));
-            ui.add(body, Div::new().size(3.0, h * 0.4).margin_ltrb(1.0, 0.0, 0.0, 0.0).radius(1.0).fill(halcyon_proto::display::Fill::Solid(c)));
-            let style = if b.low() { "status_battery_low" } else { "status_battery" };
-            ui.label(cell, &format!("{}%", b.percent), style);
         }
         if let Some(m) = &self.memory {
-            let group = ui.add(row, Div::new().pad_ltrb(0.0, 0.0, 0.0, BASELINE_LIFT));
-            let cell = floating(ui, group);
-            ui.label(cell, "VRAM", "status_side");
-            let (colour, style) = m.look();
-            let c = ui.color(colour);
-            let (w, h) = (ui.dim("status.memory_w"), ui.dim("status.battery_h"));
-            let outline = ui.add(cell, Div::new().size(w, h).pad(3.0).radius(4.0).border(2.0, c));
-            let inner = (w - 10.0) * (m.percent as f32 / 100.0).max(0.03);
-            ui.add(outline, Div::new().size(inner, h - 10.0).margin_xy(2.0, 2.0).radius(1.5).fill(halcyon_proto::display::Fill::Solid(c)));
-            ui.label(cell, &format!("{} / {} GB", m.used_gb, m.total_gb), style);
+            let (ink, track) = m.look();
+            let part = ui.add(row, floating(Div::new().col().gap(1.0)));
+            let mut name = ui.text_style("status_side");
+            name.color = ui.color(ink);
+            ui.label_styled(part, "VRAM", name, 0.0, false);
+            Self::memory_bar(ui, part, Div::new().w(ui.dim("status.memory_w")), m, ink, track);
         }
+    }
+
+    fn memory_bar(ui: &mut Ui, parent: Id, div: Div, m: &Memory, ink: &str, track: &str) {
+        let (h, radius) = (ui.dim("status.memory_h"), ui.dim("status.bar_radius"));
+        let bar = ui.add(parent, div.row().h(h).radius(radius).fill(ui.fill(track)));
+        ui.add(bar, Div::new().h(h).w_pct(m.percent.clamp(3, 100) as f32 / 100.0).radius(radius).fill(ui.fill(ink)));
+    }
+
+    /// The date, every device with its charge, and the graphics memory in numbers.
+    fn build_card(&mut self) {
+        self.card_rebuild = false;
+        let ui = &mut self.card;
+        ui.clear();
+        let width = ui.dim("status.card_w");
+        let margin = ui.dim("space.lg");
+        let root = ui.root();
+        let outer = ui.add(root, Div::new().pad(margin));
+        let card = ui.add(outer, Div::new().col().w(width).pad(ui.dim("space.lg")).gap(ui.dim("space.md")).card(ui.theme(), 0.0));
+        ui.label(card, &date_text(self.language, self.time.0, self.time.1), "card_title");
+        let column = (width - 2.0 * ui.dim("space.lg") - 28.0) * 0.5;
+        let line = |ui: &mut Ui, parent: Id, width: f32, b: &Battery, name: &str| {
+            let mut style = ui.text_style("status_card");
+            style.color = ui.color(b.look().0);
+            let row = ui.add(parent, Div::new().row().w(width));
+            let text = ui.add(row, Div::new().row().w(0.0).grow(1.0));
+            ui.label_styled(text, name, style.clone(), 0.0, false);
+            ui.label_styled(row, &format!("{}%", b.percent), style, 0.0, false);
+        };
+        let mut trackers = 0;
+        let mut names = self.batteries.iter().map(|b| match b.role.as_str() {
+            "head" => self.language.text("status-headset").into_owned(),
+            "left" => self.language.text("status-left").into_owned(),
+            "right" => self.language.text("status-right").into_owned(),
+            _ => {
+                trackers += 1;
+                let mut args = FluentArgs::new();
+                args.set("number", trackers);
+                self.language.message("status-tracker", Some(&args)).into_owned()
+            }
+        }).collect::<Vec<_>>().into_iter();
+        let (heads, rest) = self.batteries.split_at(self.batteries.iter().take_while(|b| b.group() == 0).count());
+        for b in heads {
+            line(ui, card, width - 2.0 * ui.dim("space.lg"), b, &names.next().unwrap_or_default());
+        }
+        for pair in rest.chunks(2) {
+            let row = ui.add(card, Div::new().row().gap(28.0));
+            for b in pair {
+                line(ui, row, column, b, &names.next().unwrap_or_default());
+            }
+        }
+        if let Some(m) = &self.memory {
+            if !self.batteries.is_empty() {
+                let rule = ui.fill("card_rule");
+                ui.add(card, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
+            }
+            let (ink, track) = m.look();
+            let mut style = ui.text_style("status_card");
+            style.color = ui.color(ink);
+            let row = ui.add(card, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.md")));
+            ui.label_styled(row, "VRAM", style.clone(), 0.0, false);
+            Self::memory_bar(ui, row, Div::new().w(0.0).grow(1.0), m, ink, track);
+            ui.label_styled(row, &format!("{} / {} GB", m.used_gb, m.total_gb), style, 0.0, false);
+        }
+    }
+
+    fn output_card(&mut self, frame: &crate::model::MainFrame, row_top: f32, visible: bool, out: &mut Output) {
+        if !visible || !self.pointed || self.batteries.is_empty() && self.memory.is_none() {
+            if self.card_sent.take().is_some() {
+                out.panels.push(PanelUpdate::Remove { id: CARD });
+            }
+            return;
+        }
+        if self.card_rebuild {
+            self.build_card();
+        }
+        let changed = self.card.update().is_some();
+        let Some(display) = self.card.current() else { return };
+        let size = display.size;
+        let margin = self.card.dim("space.lg") * MM;
+        let mut pose = frame.attach(frame.left() - margin, row_top + CARD_GAP_M - margin, glam::Vec2::from_array(size) * MM, -1.0, -1.0);
+        pose.pos[2] += CARD_RISE_M;
+        if changed || self.card_sent != Some((pose, size)) {
+            out.panels.push(PanelUpdate::Set {
+                id: CARD,
+                desc: PanelDesc { width_m: size[0] * MM, placement: Placement::Anchor(pose), display: display.clone(), interactive: false, accepts: Vec::new() },
+            });
+        }
+        self.card_sent = Some((pose, size));
     }
 
     /// The row's panel, its bottom-left corner over the main window's top-left corner.
@@ -291,6 +390,7 @@ impl Status {
             if self.sent.take().is_some() {
                 out.panels.push(PanelUpdate::Remove { id: PANEL });
             }
+            self.output_card(frame, 0.0, false, out);
             return;
         }
         if self.rebuild {
@@ -307,7 +407,7 @@ impl Status {
             Some(mut dl) => {
                 // An invisible backing over the row, so the laser stops at it rather than passing through.
                 let pad = self.ui.dim("status.pad");
-                dl.prims.push(halcyon_proto::display::Primitive::InputRegion(halcyon_proto::display::Rect::new(
+                dl.prims.push(Primitive::InputRegion(Rect::new(
                     pad,
                     pad,
                     (dl.size[0] - 2.0 * pad).max(0.0),
@@ -332,12 +432,13 @@ impl Status {
             }
         }
         self.sent = Some((pose, size));
+        self.output_card(frame, frame.top() + GAP_M - 2.0 * pad + m.y, visible, out);
     }
 
     /// Forget what was sent (after a host restart or state restore).
     pub fn resend(&mut self) {
-        self.sent = None;
-        self.rebuild = true;
+        (self.sent, self.card_sent) = (None, None);
+        (self.rebuild, self.card_rebuild) = (true, true);
     }
 }
 
@@ -365,7 +466,8 @@ mod tests {
         let v = parse_batteries(r#"[{"role":"head","percent":68,"charging":false},{"role":"right","percent":14,"charging":false}]"#);
         assert_eq!(v.len(), 2);
         assert!(v[1].low() && !v[0].low());
-        assert_eq!(v[1].side(), Some("R"));
+        let all = parse_batteries(r#"[{"role":"tracker","percent":50},{"role":"right","percent":50},{"role":"left","percent":50},{"role":"head","percent":50}]"#);
+        assert_eq!(all.iter().map(|b| b.role.as_str()).collect::<Vec<_>>(), ["head", "left", "right", "tracker"], "whatever order they connected in");
         let mut s = Status::new();
         let mut out = Output::default();
         assert!(s.poll(0, CommandId(7), true, &mut out));
@@ -381,6 +483,37 @@ mod tests {
         let frame = crate::model::MainFrame::default();
         s.output(&frame, true, &mut out);
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Set { id: PANEL, .. })));
+    }
+
+    #[test]
+    fn pointing_at_the_row_opens_a_card_with_the_numbers_above_it() {
+        let frame = crate::model::MainFrame::default();
+        let mut s = Status::new();
+        let mut out = Output::default();
+        s.pointer(PointerKind::Enter);
+        s.output(&frame, true, &mut out);
+        assert!(out.panels.iter().all(|p| !matches!(p, PanelUpdate::Set { id: CARD, .. })), "nothing to tell");
+        s.batteries = parse_batteries(r#"[{"role":"head","percent":82},{"role":"left","percent":64},{"role":"right","percent":18},{"role":"waist","percent":90}]"#);
+        s.memory = Memory::parse(r#"{"vram_used":50,"vram_total":100}"#);
+        s.resend();
+        let mut out = Output::default();
+        s.output(&frame, true, &mut out);
+        let bottom_and_top = |id: PanelId| out.panels.iter().find_map(|p| match p {
+            PanelUpdate::Set { id: i, desc } if *i == id => {
+                let Placement::Anchor(pose) = desc.placement else { panic!() };
+                let half = desc.display.size[1] * MM * 0.5;
+                Some((pose.pos[1] - half, pose.pos[1] + half, desc.interactive))
+            }
+            _ => None,
+        }).expect("both panels");
+        let (row, card) = (bottom_and_top(PANEL), bottom_and_top(CARD));
+        // Without the paddings around the texts and the card.
+        assert!(card.0 + s.card.dim("space.lg") * MM > row.1 - s.ui.dim("status.pad") * MM, "{card:?} above {row:?}");
+        assert!(row.2 && !card.2, "the laser stays on the row");
+        s.pointer(PointerKind::Leave);
+        let mut out = Output::default();
+        s.output(&frame, true, &mut out);
+        assert!(matches!(out.panels[..], [PanelUpdate::Remove { id: CARD }]));
     }
 
     #[test]

@@ -1,19 +1,22 @@
 //! The dashboard's settings page.
 //!
-//! The Settings rail button opens the page: one board of floating cards with every setting on
-//! show at once, no tabs and no backing panel. It takes the main window's place and width.
+//! The Settings rail button opens the page: a row of round tabs, the open one in a glass bubble,
+//! over one wide sheet with two columns. It takes the main window's place and width.
 //! The host saves these values in `$XDG_CONFIG_HOME/halcyon/settings.toml`. It sends the effective
 //! values in the `Settings` signal, and switches send changes through `halcyon_settings`.
 //!
-//! Audio devices and their restore on exit belong to the Patch Bay (audio routing) page.
+//! The Audio tab holds the patch bay (patchbay.rs, a panel of its own over the sheet) and the
+//! Monitor tab the system's graphs (monitor.rs); the host is asked for their data while they show.
 
 use halcyon_l10n::{FluentArgs, Language, Preference};
 use serde::Deserialize;
 use halcyon_proto::{Button, DEFAULT_MEDIA_VOLUME, DEFAULT_SYSTEM_VOLUME, Command, CommandId, CommandKind, Event, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
-use halcyon_ui::display::{Fill, Rgba, Stop};
+use halcyon_ui::display::{Fill, Radii, Rgba, Stop};
 
 use crate::LIFT;
 use crate::model::MainFrame;
+use crate::monitor::Monitor;
+use crate::patchbay::{Patchbay, Place};
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 
 
@@ -29,8 +32,11 @@ pub fn hover_haptics() -> bool {
 }
 pub const KEY: &str = "halcyon_settings";
 
-/// A sky's picture on its card, px.
-const SKY_H: f32 = 104.0;
+/// A sky's picture, px.
+const SKY_H: f32 = 140.0;
+/// How often the patch bay and the monitor are brought up to date.
+const GRAPH_POLL_NS: u64 = 500_000_000;
+const STATS_POLL_NS: u64 = 1_000_000_000;
 
 /// The host's `Settings` signal.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -109,9 +115,35 @@ pub struct Offer {
 enum Tab {
     #[default]
     General,
-    Agents,
     Display,
+    Audio,
+    Agents,
+    Monitor,
     Experiments,
+}
+
+impl Tab {
+    const ALL: [Tab; 6] = [Tab::General, Tab::Display, Tab::Audio, Tab::Agents, Tab::Monitor, Tab::Experiments];
+
+    fn look(self) -> (&'static str, &'static str) {
+        match self {
+            Tab::General => ("icon:sliders", "settings-tab-general"),
+            Tab::Display => ("icon:sun", "settings-display"),
+            Tab::Audio => ("icon:patchbay", "settings-tab-audio"),
+            Tab::Agents => ("icon:halcyon", "settings-agent"),
+            Tab::Monitor => ("icon:activity", "settings-tab-monitor"),
+            Tab::Experiments => ("icon:flask", "settings-experiments"),
+        }
+    }
+
+    /// What the host is asked for while the tab is open, and how often.
+    fn poll(self) -> Option<(&'static str, u64)> {
+        match self {
+            Tab::Audio => Some(("audio.graph", GRAPH_POLL_NS)),
+            Tab::Monitor => Some(("system.stats", STATS_POLL_NS)),
+            _ => None,
+        }
+    }
 }
 
 /// What a button of a suggested model does.
@@ -273,6 +305,18 @@ pub struct Page {
     get_buttons: Vec<(Id, Get)>,
     tab: Tab,
     tabs: Vec<(Id, Tab)>,
+    /// The discs of the tabs that are not open, to light under the laser.
+    discs: Vec<(Id, Id)>,
+    patchbay: Patchbay,
+    /// Where the patch bay goes on the sheet.
+    patch_slot: Option<Id>,
+    monitor: Monitor,
+    monitor_slot: Option<Id>,
+    /// What is on the sheet (tests).
+    board: Option<Id>,
+    /// What the host was asked for, for which tab.
+    pending: Option<(CommandId, Tab)>,
+    next_poll: u64,
     /// The suggested model that the user is asked about.
     asked: Option<String>,
     language_buttons: Vec<(Id, Preference)>,
@@ -312,6 +356,14 @@ impl Page {
             get_buttons: Vec::new(),
             tab: Tab::General,
             tabs: Vec::new(),
+            discs: Vec::new(),
+            patchbay: Patchbay::new(),
+            patch_slot: None,
+            monitor: Monitor::default(),
+            monitor_slot: None,
+            board: None,
+            pending: None,
+            next_poll: 0,
             asked: None,
             language_buttons: Vec::new(),
             volume_sliders: Vec::new(),
@@ -346,7 +398,49 @@ impl Page {
             self.close();
         } else {
             self.open = true;
-            self.rebuild = true;
+            self.fresh();
+        }
+    }
+
+    /// The open tab starts anew.
+    fn fresh(&mut self) {
+        self.monitor = Monitor::default();
+        self.next_poll = 0;
+        self.rebuild = true;
+    }
+
+    /// Asks the host for what the open tab shows, when due; true when it used the command id.
+    pub fn poll(&mut self, now_ns: u64, id: CommandId, out: &mut Output) -> bool {
+        let Some((name, every)) = self.tab.poll().filter(|_| self.open) else { return false };
+        if now_ns < self.next_poll || self.pending.is_some() {
+            return false;
+        }
+        self.next_poll = now_ns + every;
+        self.pending = Some((id, self.tab));
+        out.commands.push(Command { id, kind: CommandKind::Host { name: name.into(), args_json: "{}".into() } });
+        true
+    }
+
+    /// A command result; true when it was for this page.
+    pub fn result(&mut self, id: CommandId, body: Option<&str>) -> bool {
+        let Some((_, tab)) = self.pending.take_if(|(asked, _)| *asked == id) else { return false };
+        let Some(body) = body else { return true };
+        if tab == Tab::Audio {
+            self.patchbay.set_graph(body);
+        } else if self.tab == Tab::Monitor {
+            self.monitor.set_stats(body);
+            // Only the graphs are drawn anew: the tabs keep the laser's light.
+            if let Some(slot) = self.monitor_slot.filter(|_| !self.rebuild) {
+                self.ui.remove_children(slot);
+                self.build_monitor(slot);
+            }
+        }
+        true
+    }
+
+    pub fn patchbay_pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, next_id: &mut u64, out: &mut Output) {
+        if self.open && self.tab == Tab::Audio {
+            self.patchbay.pointer(hand, x, y, kind, next_id, out);
         }
     }
 
@@ -360,6 +454,7 @@ impl Page {
     }
 
     fn set_theme(&mut self, toml: &str) {
+        self.patchbay.set_theme(toml);
         let changed = if toml.trim().is_empty() { self.ui.set_theme(Theme::default()) } else { self.ui.reload_theme(toml).unwrap_or(false) };
         if changed {
             self.switches.clear();
@@ -368,6 +463,8 @@ impl Page {
             self.model_buttons.clear();
             self.get_buttons.clear();
             self.tabs.clear();
+            self.discs.clear();
+            (self.patch_slot, self.monitor_slot, self.board) = (None, None, None);
             self.language_buttons.clear();
             self.volume_sliders.clear();
             self.volume_drag = None;
@@ -513,6 +610,10 @@ impl Page {
         for e in events {
             match e {
                 halcyon_ui::Event::HoverChanged(h) => {
+                    for (tab, disc) in &self.discs {
+                        let light = (h == Some(*tab)).then(|| self.ui.fill("hover_fill"));
+                        self.ui.set_fill(*disc, light);
+                    }
                     if h.is_some_and(|id| self.interactive(id)) {
                         self.feedback(out, hand, false);
                     }
@@ -558,7 +659,8 @@ impl Page {
                     if let Some(&(_, tab)) = self.tabs.iter().find(|(i, _)| *i == id)
                         && self.tab != tab
                     {
-                        (self.tab, self.asked, self.rebuild) = (tab, None, true);
+                        (self.tab, self.asked) = (tab, None);
+                        self.fresh();
                         self.feedback(out, hand, true);
                     }
                     if let Some((_, get)) = self.get_buttons.iter().find(|(i, _)| *i == id).cloned() {
@@ -616,12 +718,11 @@ impl Page {
 
     // ------------------------------------------------------------ drawing
 
-    /// A glass card with its title.
-    fn card(ui: &mut Ui, column: Id, title: &str, smoke: f32) -> Id {
-        let card = Div::new().col().w_pct(1.0).pad(ui.dim("space.lg")).gap(ui.dim("page.card_gap")).card(ui.theme(), smoke);
-        let card = ui.add(column, card);
-        ui.label(card, title, "card_title");
-        card
+    /// A group in a column, with its title.
+    fn section(ui: &mut Ui, column: Id, title: &str) -> Id {
+        let section = ui.add(column, Div::new().col().w_pct(1.0).gap(ui.dim("page.card_gap")));
+        ui.label(section, title, "card_title");
+        section
     }
 
     fn switch_rows(&mut self, card: Id, fields: &[Field]) {
@@ -811,7 +912,6 @@ impl Page {
 
     fn language_choices(&mut self, card: Id) {
         let ui = &mut self.ui;
-        ui.label(card, &self.values.ui_language.text("settings-language"), "card_row");
         let row = ui.add(card, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.xs")));
         for preference in Preference::ALL {
             let button = Div::new().grow(1.0).h(40.0).pad_xy(ui.dim("space.xs"), 0.0).center().radius(ui.dim("radius.md"))
@@ -829,12 +929,11 @@ impl Page {
 
     fn volume_controls(&mut self, parent: Id) {
         let ui = &mut self.ui;
-        let row = ui.add(parent, Div::new().row().w_pct(1.0).gap(ui.dim("space.sm")));
+        let row = ui.add(parent, Div::new().row().w_pct(1.0).gap(ui.dim("settings_page.column_gap")));
         for field in [Volume::System, Volume::Media] {
             let value = *field.value(&mut self.values);
-            let column = ui.add(row, Div::new().col().w(0.0).grow(1.0));
-            ui.label(column, &self.values.ui_language.text(field.title()), "card_row");
-            let controls = ui.add(column, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.xs")));
+            let controls = ui.add(row, Div::new().row().items(Align::CENTER).w(0.0).grow(1.0).gap(ui.dim("space.md")));
+            ui.label(controls, &self.values.ui_language.text(field.title()), "card_row");
             let slider = ui.slider(controls, 0.0, 100.0, 1.0, f32::from(value));
             let readout_box = ui.add(controls, Div::new().w(54.0).no_shrink().row());
             let readout = ui.label(readout_box, &format!("{value}%"), "readout");
@@ -850,6 +949,8 @@ impl Page {
         self.model_buttons.clear();
         self.get_buttons.clear();
         self.tabs.clear();
+        self.discs.clear();
+        (self.patch_slot, self.monitor_slot, self.board) = (None, None, None);
         self.language_buttons.clear();
         self.volume_sliders.clear();
         self.volume_drag = None;
@@ -863,100 +964,150 @@ impl Page {
         let language = self.values.ui_language;
         let smoke = if self.over_game { 1.0 } else { 0.0 };
         let ui = &mut self.ui;
-        let (width, pad, gap) = (ui.dim("page.width"), ui.dim("page.pad"), ui.dim("page.gap"));
-        let column_w = ((width - 2.0 * pad - 2.0 * gap) / 3.0).floor();
-        let inner_w = column_w - 2.0 * ui.dim("space.lg");
+        let [margin, tab_w, tab_h, tab_gap, disc, icon, sheet_gap, sheet_h, radius, pad_x, pad_y] =
+            ["margin", "tab_w", "tab_h", "tab_gap", "disc", "icon", "sheet_gap", "sheet_h", "radius", "pad_x", "pad_y"].map(|d| ui.dim(&format!("settings_page.{d}")));
+        let width = ui.dim("page.width");
         let root = ui.root();
-        let page = ui.add(root, Div::new().col().w(width).pad(pad).gap(gap));
-        let tabs = ui.add(page, Div::new().row().gap(ui.dim("space.xs")));
-        for (tab, label) in [(Tab::General, "settings-tab-general"), (Tab::Agents, "settings-agent"), (Tab::Display, "settings-display"), (Tab::Experiments, "settings-experiments")] {
+        let page = ui.add(root, Div::new().col().items(Align::CENTER).w(width).pad(margin).gap(sheet_gap));
+        let row = ui.add(page, Div::new().row().gap(tab_gap));
+        let mut bubble = ui.theme().glass("dock_disc", smoke);
+        bubble.radii = Radii::all(disc * 0.5);
+        bubble.bevel_px = disc * 0.5;
+        for tab in Tab::ALL {
             if tab == Tab::Agents && !agents {
                 continue;
             }
-            let button = Div::new().h(44.0).pad_xy(ui.dim("space.lg"), 0.0).center().card(ui.theme(), smoke).radius(ui.dim("radius.md")).press(ui.fill("press_fill")).lift(LIFT);
-            let button = if self.tab == tab { button.fill(ui.fill("selected_fill")).border(2.0, ui.color("selected_border")) } else { button };
-            let id = ui.add(tabs, button);
-            ui.label(id, &language.text(label), "card_row");
-            self.tabs.push((id, tab));
+            let open = self.tab == tab;
+            let (picture, name) = tab.look();
+            let button = ui.add(row, Div::new().col().items(Align::CENTER).size(tab_w, tab_h).gap(ui.dim("space.xs")).lift(LIFT).interactive());
+            let round = Div::new().size(disc, disc).center().radius(disc * 0.5).no_shrink();
+            let round = ui.add(button, if open { round.glass(bubble.clone()) } else { round });
+            ui.icon(round, picture, icon, Some(if open { "primary" } else { "rail_icon" }));
+            let mut style = ui.text_style("settings_tab");
+            if open {
+                style.color = ui.color("text");
+            } else {
+                self.discs.push((button, round));
+            }
+            ui.label_styled(button, &language.text(name), style, 0.0, false);
+            self.tabs.push((button, tab));
         }
-        let board = ui.add(page, Div::new().row().items(Align::FLEX_START).gap(gap));
-        if self.tab == Tab::Agents {
-            let [first, second] = [column_w, 2.0 * column_w + gap].map(|w| ui.add(board, Div::new().col().w(w).gap(gap)));
-            let agent = Self::card(ui, first, &language.text("settings-agent"), smoke);
-            self.agent_choices(agent);
-            if self.agents.on("local") && self.agents.local_models.is_some() {
-                let models = Self::card(&mut self.ui, second, &language.text("settings-local-model"), smoke);
-                self.model_choices(models);
-                if !self.agents.local_offers.is_empty() && !self.agents.ollama_down {
-                    let offers = Self::card(&mut self.ui, second, &language.text("settings-suggested-models"), smoke);
-                    self.suggestions(offers);
+        let sheet = ui.add(page, Div::new().col().size(width - 2.0 * margin, sheet_h).no_shrink().pad_xy(pad_x, pad_y).card(ui.theme(), smoke).radius(radius));
+        let board = ui.add(sheet, Div::new().col().w_pct(1.0).no_shrink());
+        self.board = Some(board);
+        match self.tab {
+            Tab::General => {
+                let [left, right] = self.columns(board);
+                let feedback = Self::section(&mut self.ui, left, &language.text("settings-feedback"));
+                self.switch_rows(feedback, &FEEDBACK);
+                let choices = Self::section(&mut self.ui, left, &language.text("settings-language"));
+                self.language_choices(choices);
+                let controls = Self::section(&mut self.ui, right, &language.text("settings-controls"));
+                self.switch_rows(controls, &CONTROLS);
+            }
+            Tab::Display => {
+                let [left, right] = self.columns(board);
+                self.skies(left);
+                self.apps(right);
+                self.about(right);
+            }
+            Tab::Audio => {
+                self.volume_controls(board);
+                self.patch_slot = Some(self.ui.add(board, Div::new().w_pct(1.0).h(crate::patchbay::HEIGHT)));
+            }
+            Tab::Agents => {
+                let [left, right] = self.columns(board);
+                let who = Self::section(&mut self.ui, left, &language.text("settings-who"));
+                self.agent_choices(who);
+                if self.agents.on("local") && self.agents.local_models.is_some() {
+                    let models = Self::section(&mut self.ui, right, &language.text("settings-local-model"));
+                    self.model_choices(models);
+                    if !self.agents.local_offers.is_empty() && !self.agents.ollama_down {
+                        let offers = Self::section(&mut self.ui, left, &language.text("settings-suggested-models"));
+                        self.suggestions(offers);
+                    }
                 }
             }
-            return;
+            Tab::Monitor => {
+                self.monitor_slot = Some(board);
+                self.build_monitor(board);
+            }
+            Tab::Experiments => {
+                let rows = self.ui.add(board, Div::new().col().w_pct(1.0).gap(self.ui.dim("page.card_gap")));
+                self.switch_rows(rows, &EXPERIMENTS);
+            }
         }
-        if self.tab == Tab::Display {
-            let [first, second] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
-            self.display_card(first, smoke);
-            self.about_card(second, smoke);
-            return;
-        }
-        if self.tab == Tab::Experiments {
-            let column = ui.add(board, Div::new().col().w(2.0 * column_w + gap).gap(gap));
-            let experiments = Self::card(ui, column, &language.text("settings-experiments"), smoke);
-            self.switch_rows(experiments, &EXPERIMENTS);
-            return;
-        }
-        let [first, second, third] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
+    }
 
-        let feedback = Self::card(ui, first, &language.text("settings-feedback"), smoke);
-        self.switch_rows(feedback, &FEEDBACK);
+    /// The width of a column of the sheet and the space between the two.
+    fn column(&self) -> (f32, f32) {
+        let [margin, pad_x, gap] = ["margin", "pad_x", "column_gap"].map(|d| self.ui.dim(&format!("settings_page.{d}")));
+        (((self.ui.dim("page.width") - 2.0 * (margin + pad_x) - gap) * 0.5).floor(), gap)
+    }
 
-        let sky = Self::card(&mut self.ui, second, &language.text("settings-sky"), smoke);
-        self.sky(sky, false, "Aurora", "asset:sky-aurora", inner_w);
+    /// Two columns with a line between them.
+    fn columns(&mut self, board: Id) -> [Id; 2] {
+        let (width, gap) = self.column();
+        let ui = &mut self.ui;
+        let row = ui.add(board, Div::new().row());
+        let column = Div::new().col().w(width).no_shrink().gap(ui.dim("settings_page.section_gap"));
+        let left = ui.add(row, column.clone());
+        let hair = ui.dim("border.hair");
+        let rule = ui.fill("card_rule");
+        let side = (gap - hair) * 0.5;
+        ui.add(row, Div::new().w(hair).no_shrink().margin_xy(side, 0.0).fill(rule));
+        [left, ui.add(row, column)]
+    }
+
+    fn build_monitor(&mut self, slot: Id) {
+        let (width, gap) = self.column();
+        let rows = self.ui.add(slot, Div::new().col().gap(self.ui.dim("space.lg")));
+        self.monitor.build(&mut self.ui, rows, width, gap);
+    }
+
+    fn skies(&mut self, column: Id) {
+        let language = self.values.ui_language;
+        let sky = Self::section(&mut self.ui, column, &language.text("settings-sky"));
+        let gap = self.ui.dim("space.md");
+        let width = ((self.column().0 - gap) * 0.5).floor();
+        let row = self.ui.add(sky, Div::new().row().gap(gap));
+        self.sky(row, false, "Aurora", "asset:sky-aurora", width);
         if !self.values.afterglow_unavailable {
-            self.sky(sky, true, "Afterglow", "asset:sky-afterglow", inner_w);
+            self.sky(row, true, "Afterglow", "asset:sky-afterglow", width);
         } else {
             self.ui.label(sky, &language.text("settings-afterglow-unavailable"), "card_help");
         }
-
-        let controls = Self::card(&mut self.ui, third, &language.text("settings-controls"), smoke);
-        self.volume_controls(controls);
-        self.switch_rows(controls, &CONTROLS);
     }
 
-    fn display_card(&mut self, column: Id, smoke: f32) {
+    fn apps(&mut self, column: Id) {
         let language = self.values.ui_language;
-        let display = Self::card(&mut self.ui, column, &language.text("settings-display"), smoke);
-        self.switch_rows(display, &[Field::WebCovers]);
+        let apps = Self::section(&mut self.ui, column, &language.text("settings-apps"));
         if self.ui_scales.len() > 1 {
             let ui = &mut self.ui;
-            let rule = ui.fill("card_rule");
-            ui.add(display, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
-            let row = ui.add(display, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.md")));
+            let row = ui.add(apps, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.md")));
             let text = ui.add(row, Div::new().col().w(0.0).grow(1.0));
             ui.label(text, &language.text("settings-app-scale"), "card_row");
             let value = self.ui_scales.get(self.ui_index).map(|s| format!("{:.0}%", s * 100.0)).unwrap_or_default();
             self.ui_readout = Some(ui.label(row, &value, "readout"));
-            let track = ui.add(display, Div::new().row().items(Align::CENTER).w_pct(1.0));
+            let track = ui.add(apps, Div::new().row().items(Align::CENTER).w_pct(1.0));
             let last = (self.ui_scales.len() - 1) as f32;
             self.ui_slider = Some(ui.slider(track, 0.0, last, 1.0, self.ui_index as f32));
+            let rule = ui.fill("card_rule");
+            ui.add(apps, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
         }
-
+        self.switch_rows(apps, &[Field::WebCovers]);
     }
 
-    fn about_card(&mut self, column: Id, smoke: f32) {
+    fn about(&mut self, column: Id) {
         let language = self.values.ui_language;
         let ui = &mut self.ui;
-        let about = ui.add(column, Div::new().col().w_pct(1.0).pad(ui.dim("space.lg")).gap(ui.dim("page.card_gap")).card(ui.theme(), smoke));
+        let about = Self::section(ui, column, &language.text("settings-about"));
         let brand = ui.add(about, Div::new().row().items(Align::CENTER).gap(ui.dim("space.md")));
         ui.icon(brand, "asset:halcyon-icon", 64.0, None);
         let credits = ui.add(brand, Div::new().col());
         ui.label(credits, "Halcyon", "heading");
         ui.label(credits, &language.text("settings-author"), "card_help");
         ui.label(credits, &language.text("settings-license"), "card_help");
-        let rule = ui.fill("card_rule");
-        ui.add(about, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
-        self.language_choices(about);
     }
 
     pub fn output(&mut self, frame: &MainFrame, out: &mut Output) {
@@ -964,6 +1115,7 @@ impl Page {
             if self.sent.take().is_some() {
                 out.panels.push(PanelUpdate::Remove { id: PAGE });
             }
+            self.patchbay.output(None, out);
             return;
         }
         if self.rebuild {
@@ -991,6 +1143,18 @@ impl Page {
             });
         }
         self.sent = Some((size, pose, width_m));
+        let place = self.patch_slot.map(|slot| {
+            let r = self.ui.rect(slot);
+            Place { pose, width_m, page: size, at: [r.x - crate::patchbay::LEFT, r.y] }
+        });
+        self.patchbay.output(place, out);
+    }
+
+    /// Opens the tab with this icon.
+    #[cfg(test)]
+    pub fn turn_to(&mut self, icon: &str) {
+        self.tab = Tab::ALL.into_iter().find(|t| t.look().0 == icon).unwrap();
+        self.fresh();
     }
 
     #[cfg(test)]
@@ -1171,7 +1335,7 @@ mod tests {
     #[test]
     fn language_choice_sends_the_preference_and_japanese_fits_the_board() {
         let mut p = opened();
-        turn_to(&mut p, Tab::Display);
+        turn_to(&mut p, Tab::General);
         let (id, _) = p.page.language_buttons.iter().find(|(_, choice)| *choice == Preference::Ja).unwrap();
         let r = p.page.ui.rect(*id);
         let mut out = Output::default();
@@ -1179,15 +1343,24 @@ mod tests {
         assert_eq!(set_settings(&out), [r#"{"language":"ja"}"#]);
 
         p.event(&settings(r#"{"language":"ja","ui_language":"ja","cloud_agents":true,"agents":[{"id":"codex","name":"Codex","installed":true}]}"#), &mut out);
-        for tab in [Tab::Display, Tab::Experiments, Tab::Agents, Tab::General] {
+        for tab in Tab::ALL {
             turn_to(&mut p, tab);
             assert_eq!(p.page.tab, tab);
             let [w, h] = p.page.ui.current().unwrap().size;
             let frame = MainFrame::default().size;
             assert!(h / w <= frame.y / frame.x, "the Japanese {tab:?} board is {w} x {h} px");
+            assert_fits(&p, &format!("Japanese {tab:?}"));
         }
         let display = p.page.ui.current().unwrap();
         assert!(display.prims.iter().any(|p| matches!(p, halcyon_ui::display::Primitive::Text(run) if run.font.0 == 1)));
+    }
+
+    /// What is on the sheet stays inside its padding.
+    fn assert_fits(p: &Panels, what: &str) {
+        let (ui, board) = (&p.page.ui, p.page.ui.rect(p.page.board.unwrap()));
+        let [margin, tab_h, gap, sheet_h, pad] = ["margin", "tab_h", "sheet_gap", "sheet_h", "pad_y"].map(|d| ui.dim(&format!("settings_page.{d}")));
+        let end = margin + tab_h + gap + sheet_h - pad;
+        assert!(board.y + board.h <= end + 0.5, "{what}: ends at {}, the sheet's inside at {end}", board.y + board.h);
     }
 
     /// No text below the tabs reaches into the column of a switch.
@@ -1236,9 +1409,11 @@ mod tests {
         let frame = MainFrame::default().size;
         assert!(h / w <= frame.y / frame.x, "the board is {w} x {h} px, the window {frame} m");
         let display = p.page.ui.current().unwrap();
-        // Three tabs (no kind of agent is on), three cards and nothing behind them.
+        // The open tab's bubble and the sheet, and nothing behind them.
         let cards = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Glass { .. })).count();
-        assert_eq!(cards, 6);
+        assert_eq!(cards, 2);
+        assert_eq!(p.page.tabs.len(), 5, "no kind of agent is on");
+        assert_fits(&p, "General");
         assert!(display.prims.iter().all(|p| !matches!(p, halcyon_ui::display::Primitive::Rect { rect, fill, .. } if rect.w > w * 0.5 && *fill != Fill::None)));
     }
 
@@ -1269,12 +1444,63 @@ mod tests {
             p.page.ui.layout();
             let ([w, h], frame) = (p.page.ui.panel_size(), MainFrame::default().size);
             assert!(h / w <= frame.y / frame.x, "the board is {w} x {h} px, the window {frame} m");
+            assert_fits(&p, "Agents");
         }
+    }
+
+    #[test]
+    fn the_patch_bay_lies_on_the_audio_tab_only() {
+        let mut p = opened();
+        let set = |out: &Output, id: PanelId| out.panels.iter().find_map(|u| match u {
+            PanelUpdate::Set { id: i, desc } if *i == id => Some(desc.clone()),
+            _ => None,
+        });
+        assert!(set(&show(&mut p), crate::patchbay::PANEL).is_none());
+        (p.page.tab, p.page.sent) = (Tab::Audio, None);
+        p.page.fresh();
+        let mut out = Output::default();
+        assert!(p.page.poll(1, CommandId(5), &mut out) && !p.page.poll(2, CommandId(6), &mut out), "one question at a time");
+        assert!(matches!(&out.commands[..], [Command { kind: CommandKind::Host { name, .. }, .. }] if name == "audio.graph"));
+        assert!(!p.page.result(CommandId(4), Some("{}")) && p.page.result(CommandId(5), Some("{}")));
+        let out = show(&mut p);
+        let (sheet, bay) = (set(&out, PAGE).unwrap(), set(&out, crate::patchbay::PANEL).expect("the patch bay"));
+        assert_fits(&p, "Audio");
+        // The host sorts panels by the distance of their middles: the same middle, a little nearer.
+        let (Placement::Anchor(a), Placement::Anchor(b)) = (sheet.placement, bay.placement) else { panic!() };
+        assert_eq!((a.pos[0], a.pos[1], sheet.width_m), (b.pos[0], b.pos[1], bay.width_m));
+        assert!(b.pos[2] > a.pos[2]);
+        let height = |d: &PanelDesc| d.width_m * d.display.size[1] / d.display.size[0];
+        assert!((height(&sheet) - height(&bay)).abs() < 1e-3);
+        // Its buttons are below the volume sliders and on the sheet.
+        let scale = sheet.display.size[0] / bay.display.size[0];
+        let sliders = p.page.volume_sliders.iter().map(|(id, ..)| p.page.ui.rect(*id)).map(|r| r.y + r.h).fold(0.0, f32::max);
+        for prim in &bay.display.prims {
+            let halcyon_ui::display::Primitive::InputRegion(r) = prim else { continue };
+            assert!(r.y * scale > sliders && (r.y + r.h) * scale < sheet.display.size[1], "{r:?}");
+        }
+        p.page.close();
+        assert!(show(&mut p).panels.iter().any(|u| matches!(u, PanelUpdate::Remove { id: crate::patchbay::PANEL })), "closed with the page");
+    }
+
+    #[test]
+    fn the_monitor_is_redrawn_every_second_without_disturbing_the_tabs() {
+        let mut p = opened();
+        p.page.turn_to("icon:activity");
+        show(&mut p);
+        let tabs = p.page.tabs.clone();
+        let mut out = Output::default();
+        assert!(p.page.poll(5, CommandId(1), &mut out));
+        assert!(p.page.result(CommandId(1), Some(r#"{"cpu":12.5,"mem_used":1073741824,"mem_total":4294967296,"gpu":{"busy":40,"vram_used":1,"vram_total":4},"temps":[{"name":"k10temp","c":51.0}]}"#)));
+        assert!(!p.page.poll(STATS_POLL_NS, CommandId(2), &mut out) && p.page.poll(STATS_POLL_NS + 5, CommandId(2), &mut out));
+        assert!(!show(&mut p).panels.is_empty(), "drawn");
+        assert_eq!(p.page.tabs, tabs);
+        assert_fits(&p, "Monitor");
     }
 
     #[test]
     fn volume_sliders_have_separate_defaults_and_save_on_release() {
         let mut p = opened();
+        turn_to(&mut p, Tab::Audio);
         let slider_id = |p: &Panels, field| p.page.volume_sliders.iter()
             .find(|(_, _, candidate)| *candidate == field).unwrap().0;
         assert_eq!(p.page.ui.slider_value(slider_id(&p, Volume::System)), 100.0);
@@ -1318,9 +1544,11 @@ mod tests {
     #[test]
     fn sky_choices_send_only_changes_and_follow_host() {
         let mut p = opened();
+        turn_to(&mut p, Tab::Display);
+        assert_fits(&p, "Display");
         let mut out = Output::default();
         assert!(!p.page.values.afterglow);
-        assert!(p.page.sky_center(false).unwrap().1 < p.page.sky_center(true).unwrap().1, "Aurora is listed first");
+        assert!(p.page.sky_center(false).unwrap().0 < p.page.sky_center(true).unwrap().0, "Aurora is listed first");
         for afterglow in [true, true, false] {
             let xy = p.page.sky_center(afterglow).unwrap();
             click(&mut p, PAGE, xy, &mut out);
@@ -1428,15 +1656,5 @@ mod tests {
         p.event(&tell(None, Some("no space left")), &mut Output::default());
         p.page.build();
         assert_eq!(p.page.get_buttons.len(), 2);
-        if let Some(dir) = std::env::var_os("HALCYON_SETTINGS_OUT") {
-            p.page.asked = Some("gemma4:26b".into());
-            p.page.agents.local_models = Some([("gemma4:26b", true), ("hf.co/Someone/Qwen3.8-27B-Q4_K_M-GGUF:Q4_K_M", true), ("talks:7b", false)].map(|(n, sees)| LocalModel { name: n.into(), sees }).into());
-            p.page.agents.local_model = Some("gemma4:26b".into());
-            p.page.agents.agents = [("codex", "Codex"), ("claude", "Claude"), ("local", "Local")].map(|(id, name)| AgentChoice { id: id.into(), name: name.into(), installed: true }).into();
-            p.page.agents.local_offers[0].percent = Some(40);
-            p.page.build();
-            let _ = p.page.ui.update();
-            std::fs::write(std::path::Path::new(&dir).join("settings.json"), serde_json::to_string(p.page.ui.current().unwrap()).unwrap()).unwrap();
-        }
     }
 }

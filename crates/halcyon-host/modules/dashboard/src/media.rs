@@ -20,7 +20,7 @@ pub const SIGNAL: &str = "Media";
 
 const MM: f32 = 0.001;
 /// From the main window's top to the lowest bar, m: the status row fits between them.
-const CLEARANCE_M: f32 = 0.106;
+const CLEARANCE_M: f32 = 0.080;
 /// How long the bars above a closed one take to slide down one place.
 const SLIDE_NS: f32 = 160e6;
 

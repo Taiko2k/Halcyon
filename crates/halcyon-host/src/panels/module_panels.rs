@@ -48,7 +48,7 @@ const ICON_RASTER_MULTIPLIER: f32 = 1.4;
 const MIN_PANEL_SPAN: u32 = 64;
 const MAX_PANEL_EXTENT: u32 = 4096;
 const FILES_PAGE: PanelId = crate::files::browser::PANEL;
-/// The dashboard's page panels: apps and monitor, settings, audio, files.
+/// The dashboard's page panels: apps, settings, the patch bay on them, files.
 const PAGES: [PanelId; 4] = [PanelId(6), PanelId(20), PanelId(21), FILES_PAGE];
 /// The large preview of a file.
 const PREVIEW: PanelId = crate::files::browser::PREVIEW;
@@ -61,8 +61,10 @@ pub(super) const MEDIA: [PanelId; 3] = [PanelId(8), PanelId(9), PanelId(10)];
 /// The dashboard's keyboard button and the slider below the main window.
 const KEYBOARD_BUTTON: PanelId = PanelId(2);
 const WINDOW_SLIDER: PanelId = PanelId(5);
-/// The dashboard's small panels, which are there all the time.
-const SMALL: [PanelId; 5] = [APP_DOCK, KEYBOARD_BUTTON, STATUS_ROW, WINDOW_SLIDER, DASHBOARD_RAIL];
+/// What pointing at the status row opens.
+const STATUS_CARD: PanelId = PanelId(11);
+/// The dashboard's small panels, which are there nearly all the time.
+const SMALL: [PanelId; 6] = [APP_DOCK, KEYBOARD_BUTTON, STATUS_ROW, STATUS_CARD, WINDOW_SLIDER, DASHBOARD_RAIL];
 const FADE_IN: Duration = Duration::from_millis(160);
 const FADE_OUT: Duration = Duration::from_millis(100);
 /// Size of a page as it starts to appear.

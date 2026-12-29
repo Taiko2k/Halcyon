@@ -15,6 +15,7 @@ pub mod gizmos;
 pub mod keyboard;
 pub mod media;
 pub mod model;
+mod monitor;
 pub mod pages;
 mod patchbay;
 mod rail;
@@ -88,23 +89,18 @@ enum Target {
     Rail(Rail),
 }
 
-/// The system rail, top to bottom.
+/// The dashboard's own buttons: the system rail (`ALL`) and the small ones after the dock's icons (`DOCK`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rail {
-    /// The windows (closes any page).
-    Home,
-    /// Every window back to the desktop (`HideAll`): a small dock button after All apps, not on the rail (`ALL`).
+    /// Every window back to the desktop (`HideAll`).
     HideAll,
-    /// All apps: a small button after the dock's icons, not on the rail (`ALL`).
     Apps,
+    Keyboard,
     /// Desktop mirroring: not built yet, so it is left off the rail (`ALL`).
     #[allow(dead_code)]
     Desktop,
     /// The file manager (files.rs).
     Files,
-    Audio,
-    Monitor,
-    Keyboard,
     /// Opens the drawer beside the system rail (gizmos.rs).
     Gizmos,
     Settings,
@@ -113,16 +109,14 @@ pub enum Rail {
 }
 
 impl Rail {
-    pub const ALL: [Rail; 8] = [Rail::Home, Rail::Files, Rail::Audio, Rail::Monitor, Rail::Gizmos, Rail::Keyboard, Rail::Settings, Rail::Power];
+    pub const ALL: [Rail; 4] = [Rail::Files, Rail::Gizmos, Rail::Settings, Rail::Power];
+    pub const DOCK: [Rail; 3] = [Rail::Apps, Rail::HideAll, Rail::Keyboard];
     fn icon(self) -> &'static str {
         match self {
-            Rail::Home => "icon:home",
             Rail::HideAll => "icon:hide-all",
             Rail::Apps => "icon:grid",
             Rail::Desktop => "icon:desktop",
             Rail::Files => "file:manager",
-            Rail::Audio => "icon:volume",
-            Rail::Monitor => "icon:activity",
             Rail::Keyboard => "icon:keyboard",
             Rail::Gizmos => "file:gizmos",
             Rail::Settings => "icon:rail-settings",
@@ -131,13 +125,10 @@ impl Rail {
     }
     fn message(self) -> &'static str {
         match self {
-            Rail::Home => "rail-windows",
             Rail::HideAll => "rail-minimize",
             Rail::Apps => "rail-apps",
             Rail::Desktop => "rail-desktop",
             Rail::Files => "rail-files",
-            Rail::Audio => "rail-audio",
-            Rail::Monitor => "rail-monitor",
             Rail::Keyboard => "rail-keyboard",
             Rail::Gizmos => "rail-gizmos",
             Rail::Settings => "rail-settings",
@@ -146,13 +137,10 @@ impl Rail {
     }
     fn id(self) -> &'static str {
         match self {
-            Rail::Home => "rail-home",
             Rail::HideAll => "rail-minimize-all",
             Rail::Apps => "rail-apps",
             Rail::Desktop => "rail-desktop",
             Rail::Files => "rail-files",
-            Rail::Audio => "rail-audio",
-            Rail::Monitor => "rail-monitor",
             Rail::Keyboard => "rail-keyboard",
             Rail::Gizmos => "rail-gizmos",
             Rail::Settings => "rail-settings",
@@ -171,7 +159,7 @@ const DOCK_POPUP_GUTTER: f32 = 44.0;
 /// covers its top edge.
 const VR_DOCK_RISE_M: f32 = 0.012;
 /// A dock with few items gets this wide with clear space, so that the item menu fits below any.
-const DOCK_MIN_W: f32 = 340.0;
+const DOCK_MIN_W: f32 = 386.0;
 
 /// The open item menu.
 struct Menu {
@@ -202,9 +190,9 @@ pub struct Dashboard {
     dock_pose: Option<Pose>,
     /// Power was pressed once, at this time: the next press within the window quits.
     power_armed: Option<u64>,
-    /// What the rail shows as active (the open page, else Home), to rebuild on change.
+    /// What the buttons show as active, to rebuild on change.
     rail_state: (bool, bool, bool, Option<pages::Page>),
-    /// The open page in the main area (All apps, Audio routing, ...).
+    /// The open page in the main area (All apps, Files).
     pages: pages::Pages,
     now_ns: u64,
     tip: Option<(Target, Id)>,
@@ -221,7 +209,7 @@ pub struct Dashboard {
     /// The controls' bottom edge (y, z) in the anchor's frame: the keyboard hangs below it.
     controls_bottom: Option<(f32, f32)>,
     kb: keyboard::Keyboard,
-    /// Running VR games under the launcher's right end (games.rs).
+    /// The VR games, centred under the app dock (games.rs).
     games: games::SubDock,
     /// The gizmo drawer to the left of the system rail (gizmos.rs).
     gizmos: gizmos::Drawer,
@@ -316,18 +304,15 @@ impl Dashboard {
 
     // ------------------------------------------------------------ the dashboard controls
 
-    /// Whether a rail entry is lit: the open page, else Home.
+    /// Whether a button is lit: what it opens is open.
     fn rail_active(&self, r: Rail) -> bool {
         let (settings, keyboard, _, page) = self.rail_state;
         match r {
             Rail::Settings => settings,
             Rail::Keyboard => keyboard,
             Rail::Gizmos => self.gizmos.open,
-            Rail::Home => !settings && page.is_none(),
             Rail::Apps => page == Some(pages::Page::Apps),
             Rail::Files => page == Some(pages::Page::Files),
-            Rail::Audio => page == Some(pages::Page::Audio),
-            Rail::Monitor => page == Some(pages::Page::Monitor),
             _ => false,
         }
     }
@@ -354,11 +339,11 @@ impl Dashboard {
         let icon = ui.dim("app_dock.icon");
         let gap = ui.dim("app_dock.gap");
         let dot = ui.dim("app_dock.dot");
-        // The All apps button: a smaller disc floating after the last icon.
+        // The dashboard's own buttons: smaller discs floating after the last icon.
         let small = (disc * 0.78).round();
         let small_icon = (icon * 0.9).round();
         let apps_lead = 7.0;
-        let icons_width = (self.st.items.len() as f32 * (disc + gap) - gap).max(0.0) + (gap + small) * 2.0 + apps_lead;
+        let icons_width = (self.st.items.len() as f32 * (disc + gap) - gap).max(0.0) + (gap + small) * Rail::DOCK.len() as f32 + apps_lead;
         let side_pad = ((DOCK_MIN_W - icons_width) * 0.5).max(DOCK_PAD);
         let row = ui.add(ui.root(), Div::new().row().items(Align::CENTER)
             .gap(gap).pad_ltrb(side_pad, DOCK_PAD, side_pad, DOCK_POPUP_GUTTER));
@@ -390,16 +375,19 @@ impl Dashboard {
             }
             self.targets.push((c, Target::Item(i)));
         }
-        let apps_open = self.rail_state.3 == Some(pages::Page::Apps);
-        let apps = ui.add(row, Div::new().size(small, small).center().radius(small * 0.5)
-            .margin_ltrb(apps_lead, 0.0, 0.0, 0.0)
-            .hover(ui.fill("hover_fill")).press(ui.fill("press_fill")).interactive());
-        ui.icon(apps, Rail::Apps.icon(), small_icon, Some(if apps_open { "accent" } else { "text_variant" }));
-        self.targets.push((apps, Target::Rail(Rail::Apps)));
-        let hide = ui.add(row, Div::new().size(small, small).center().radius(small * 0.5)
-            .hover(ui.fill("hover_fill")).press(ui.fill("press_fill")).interactive());
-        ui.icon(hide, Rail::HideAll.icon(), small_icon, Some("text_variant"));
-        self.targets.push((hide, Target::Rail(Rail::HideAll)));
+        for rail in Rail::DOCK {
+            let lead = if rail == Rail::DOCK[0] { apps_lead } else { 0.0 };
+            let button = ui.add(row, Div::new().size(small, small).center().radius(small * 0.5)
+                .margin_ltrb(lead, 0.0, 0.0, 0.0)
+                .hover(ui.fill("hover_fill")).press(ui.fill("press_fill")).interactive());
+            let lit = match rail {
+                Rail::Apps => self.rail_state.3 == Some(pages::Page::Apps),
+                Rail::Keyboard => self.rail_state.1,
+                _ => false,
+            };
+            ui.icon(button, rail.icon(), small_icon, Some(if lit { "rail_icon_active" } else { "text_variant" }));
+            self.targets.push((button, Target::Rail(rail)));
+        }
         self.rebuild = false;
     }
 
@@ -590,12 +578,6 @@ impl Dashboard {
     fn rail_clicked(&mut self, r: Rail, out: &mut Output) {
         log_string(LOG_INFO, format!("dashboard: rail {}", r.id()));
         match r {
-            Rail::Home => {
-                if self.extra.page.is_open() {
-                    self.extra.page.toggle();
-                }
-                self.pages.close();
-            }
             Rail::HideAll => {
                 let c = self.command("HideAll", "[]".into());
                 out.commands.push(c);
@@ -620,17 +602,11 @@ impl Dashboard {
                 }
                 self.tip = None;
             }
-            Rail::Apps | Rail::Files | Rail::Audio | Rail::Monitor => {
+            Rail::Apps | Rail::Files => {
                 if self.extra.page.is_open() {
                     self.extra.page.toggle();
                 }
-                self.pages.toggle(match r {
-                    Rail::Apps => pages::Page::Apps,
-                    Rail::Files => pages::Page::Files,
-                    Rail::Audio => pages::Page::Audio,
-                    Rail::Monitor => pages::Page::Monitor,
-                    _ => unreachable!("only page buttons reach this arm"),
-                });
+                self.pages.toggle(if r == Rail::Apps { pages::Page::Apps } else { pages::Page::Files });
             }
             Rail::Desktop => {
                 let language = self.extra.page.values.ui_language;
@@ -800,30 +776,22 @@ impl Dashboard {
     /// Reserve space below the controls and app dock for the keyboard and games row.
     fn launcher(&mut self) -> Option<keyboard::Launcher> {
         let (mut bottom, z) = self.controls_bottom?;
-        if !self.st.items.is_empty() {
-            bottom -= DOCK_GAP_M + self.last_size[1] * METRES_PER_PX;
-        }
+        bottom -= DOCK_GAP_M + self.last_size[1] * METRES_PER_PX;
         let frame = self.frame;
         let left = frame.point(frame.left(), 0.0);
         Some(keyboard::Launcher { left: left.x, center_x: frame.point(0.0, 0.0).x, bottom, z })
     }
 
-    /// Align the first dock slot with the main window, excluding the variable tooltip gutter.
+    /// The dock's buttons centred under the main window, whatever tooltip or menu widens the panel.
     fn dock_pose(&self, size_px: [f32; 2], bottom: f32) -> Pose {
         let frame = self.frame;
         let m = glam::Vec2::from_array(size_px) * METRES_PER_PX;
-        let inset = self.ui.rect(self.targets[0].0).x * METRES_PER_PX;
-        frame.attach(frame.left() - inset, bottom - frame.point(0.0, 0.0).y - DOCK_GAP_M, m, -1.0, 1.0)
+        let buttons = crate::model::hull(self.targets.iter().map(|(id, _)| self.ui.rect(*id)));
+        let middle = buttons.map_or(size_px[0] * 0.5, |r| r.x + r.w * 0.5) * METRES_PER_PX;
+        frame.attach(-middle, bottom - frame.point(0.0, 0.0).y - DOCK_GAP_M, m, -1.0, 1.0)
     }
 
     fn output_dock(&mut self, bottom: f32, out: &mut Output) {
-        if self.st.items.is_empty() {
-            if self.dock_pose.take().is_some() {
-                out.panels.push(PanelUpdate::Remove { id: DOCK });
-            }
-            self.last_size = [0.0; 2];
-            return;
-        }
         self.sync_menu();
         self.sync_tooltip();
         let display = self.ui.update().cloned()
@@ -1081,6 +1049,7 @@ impl Module for Dashboard {
                             self.gizmos.hidden();
                             self.media.hidden();
                             self.pages.close();
+                            self.status.hidden();
                             self.ui.pointer_leave();
                             self.rail.hidden();
                             self.ui.pointer_up();
@@ -1126,11 +1095,8 @@ impl Module for Dashboard {
                     self.media.pointer(*panel, *hand, *x, *y, *kind, u.time_ns, &mut out)
                 }
                 Event::Pointer { panel: controls::PANEL, hand, x, y, kind } => self.controls_pointer(*hand, *x, *y, *kind, &mut out),
-                Event::Pointer { panel: pages::PANEL | patchbay::PANEL | files::PANEL, hand, x, y, kind } => {
-                    let mut next = self.next_cmd;
-                    let actions = self.pages.pointer(*hand, *x, *y, *kind, &mut next, &mut out);
-                    self.next_cmd = next;
-                    for a in actions {
+                Event::Pointer { panel: pages::PANEL | files::PANEL, hand, x, y, kind } => {
+                    for a in self.pages.pointer(*hand, *x, *y, *kind, &mut out) {
                         match a {
                             pages::Action::Launch(id) => {
                                 let c = self.command("ActivateItem", serde_json::json!([format!("app:{id}")]).to_string());
@@ -1146,17 +1112,21 @@ impl Module for Dashboard {
                         }
                     }
                 }
+                Event::Pointer { panel: patchbay::PANEL, hand, x, y, kind } => {
+                    self.extra.page.patchbay_pointer(*hand, *x, *y, *kind, &mut self.next_cmd, &mut out)
+                }
+                Event::Pointer { panel: status::PANEL, kind, .. } => self.status.pointer(*kind),
                 Event::Pointer { panel: keyboard::KEYBOARD, hand, x, y, kind } => {
                     self.kb.pointer_keys(*hand, (*x, *y), *kind, u.poses.as_ref(), u.time_ns, &mut out)
                 }
                 Event::CommandResult { id, result } => match result {
                     CommandResult::Ok(body) => {
-                        if !self.status.result(*id, Some(body)) {
+                        if !self.status.result(*id, Some(body)) && !self.extra.page.result(*id, Some(body)) {
                             self.pages.result(*id, Some(body));
                         }
                     }
                     CommandResult::Err(e) => {
-                        if !self.status.result(*id, None) && !self.pages.result(*id, None) {
+                        if !self.status.result(*id, None) && !self.extra.page.result(*id, None) && !self.pages.result(*id, None) {
                             log_string(LOG_WARN, format!("dashboard: command {} failed: {e}", id.0));
                         }
                     }
@@ -1189,6 +1159,9 @@ impl Module for Dashboard {
         while self.status.poll(self.now_ns, CommandId(self.next_cmd), self.st.visible, &mut out) {
             self.next_cmd += 1;
         }
+        if self.extra.page.poll(self.now_ns, CommandId(self.next_cmd), &mut out) {
+            self.next_cmd += 1;
+        }
         let mut next = self.next_cmd;
         self.pages.poll(self.now_ns, &mut next, &mut out);
         self.next_cmd = next;
@@ -1212,19 +1185,9 @@ impl Module for Dashboard {
         let frame = self.frame;
         self.status.output(&frame, true, &mut out);
         self.media.output(&frame, self.st.visible, u.time_ns, &mut out);
-        let patchbay_open = self.pages.current() == Some(pages::Page::Audio);
-        if patchbay_open {
-            if let Some(hand) = self.ctl.cancel() {
-                self.anchor_call("anchor.release", hand, &mut out);
-            }
-            if self.ctl.release_slider() {
-                self.scale.release(self.now_ns);
-            }
-        }
         let covered = self.extra.page.is_open() || self.pages.current().is_some();
         self.ctl.set_docked(self.docked && !covered);
-        self.controls_bottom = self.ctl.output(&frame, &self.scale, !patchbay_open, &mut out)
-            .or_else(|| patchbay_open.then(|| self.ctl.bottom(&frame)));
+        self.controls_bottom = self.ctl.output(&frame, &self.scale, &mut out);
         self.rail.output(&frame, self.extra.page.values.ui_language, self.power_armed.is_some(), self.extra.page.values.exits_vr, self.full, &mut out);
         if let Some((bottom, _)) = self.controls_bottom {
             self.output_dock(bottom, &mut out);
@@ -1233,8 +1196,7 @@ impl Module for Dashboard {
         self.kb.follow(u.poses.as_ref(), u.time_ns);
         let launcher = self.launcher();
         self.kb.output(launcher, &mut out);
-        let rise = if self.st.items.is_empty() { 0.0 } else { VR_DOCK_RISE_M };
-        let above = launcher.map(|l| keyboard::Launcher { bottom: l.bottom + rise, ..l });
+        let above = launcher.map(|l| keyboard::Launcher { bottom: l.bottom + VR_DOCK_RISE_M, ..l });
         self.games.output(above, u.time_ns, &mut out);
         let beside_rail = rail::drawer_anchor(&frame, self.rail.ui.theme());
         self.gizmos.output(beside_rail, &mut out);
@@ -1331,18 +1293,14 @@ mod tests {
     }
 
     #[test]
-    fn audio_panel_only_exists_while_the_patch_bay_is_open() {
-        let mut dashboard = Dashboard::new();
-        let initial = dashboard.update(&Update::default()).unwrap();
-        assert!(panel_set(&initial, patchbay::PANEL).is_none());
-
-        dashboard.rail_clicked(Rail::Audio, &mut Output::default());
-        let opened = dashboard.update(&Update::default()).unwrap();
-        assert!(panel_set(&opened, patchbay::PANEL).is_some());
-
-        dashboard.rail_clicked(Rail::Home, &mut Output::default());
-        let closed = dashboard.update(&Update::default()).unwrap();
-        assert!(closed.panels.iter().any(|update| matches!(update, PanelUpdate::Remove { id: patchbay::PANEL })));
+    fn unselecting_what_is_open_leads_back_to_the_windows() {
+        for rail in [Rail::Files, Rail::Settings, Rail::Apps] {
+            let mut d = Dashboard::new();
+            for open in [true, false] {
+                d.rail_clicked(rail, &mut Output::default());
+                assert_eq!(d.extra.page.is_open() || d.pages.current().is_some(), open, "{rail:?}");
+            }
+        }
     }
 
     #[test]
@@ -1375,25 +1333,21 @@ mod tests {
         assert_eq!(indicators, [&d.ui.fill("accent")]);
         let rail = panel_set(&out, rail::PANEL).unwrap();
         assert!(!rail.display.prims.iter().any(|p| matches!(p, Primitive::Glass { .. })));
-        for icon in ["icon:home", "icon:keyboard", "icon:power"] {
-            assert!(rail.display.prims.iter().any(|p| matches!(p, Primitive::Image(i) if i.id == icon)), "{icon}");
-            assert!(!dl.prims.iter().any(|p| matches!(p, Primitive::Image(i) if i.id == icon)), "{icon}");
+        let shows = |dl: &halcyon_proto::display::DisplayList, icon: &str| dl.prims.iter().any(|p| matches!(p, Primitive::Image(i) if i.id == icon));
+        for (icon, on_rail) in [("icon:rail-settings", true), ("icon:power", true), ("icon:keyboard", false), ("icon:hide-all", false)] {
+            assert_eq!((shows(&rail.display, icon), shows(dl, icon)), (on_rail, !on_rail), "{icon}");
         }
         let desc = panel_set(&out, DOCK).unwrap();
         let Placement::Anchor(pose) = desc.placement else { panic!() };
         let Placement::Anchor(rail_pose) = rail.placement else { panic!() };
-        let first = d.ui.rect(d.targets[0].0);
-        let slot_left = pose.pos[0] - desc.width_m * 0.5 + first.x * METRES_PER_PX;
-        assert!((slot_left - d.frame.left()).abs() < 1e-6);
         assert!((rail_pose.pos[0] + rail.width_m * 0.5) < -0.8);
         assert!(pose.pos[1] + desc.display.size[1] * METRES_PER_PX * 0.5 < d.controls_bottom.unwrap().0);
         assert_eq!(desc.width_m, dl.size[0] * METRES_PER_PX);
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Set { id: status::PANEL, .. })), "status row");
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Set { id: controls::PANEL, .. })), "window controls");
-        assert_eq!(out.objects.len(), 12, "eight rail entries, the All apps and Minimize all buttons and two items");
-        assert!(d.targets.iter().any(|(_, t)| *t == Target::Rail(Rail::Apps)), "All apps is in the dock");
-        assert!(d.targets.iter().any(|(_, t)| *t == Target::Rail(Rail::HideAll)), "so is Minimize all");
-        assert!(!d.rail.targets.iter().any(|(_, r)| matches!(r, Rail::Apps | Rail::HideAll)), "and neither is on the rail");
+        assert_eq!(out.objects.len(), 9, "four rail entries, the dock's three buttons and two items");
+        let small = d.targets[2..].iter().map(|(id, t)| (*t, d.ui.rect(*id).w)).collect::<Vec<_>>();
+        assert_eq!(small, Rail::DOCK.map(|r| (Target::Rail(r), small[0].1)), "the same size, after the apps");
         // Find the second item's rect from the offered objects and click it.
         let rect = out
             .objects
@@ -1543,9 +1497,16 @@ mod tests {
             assert!((frame.left() - rail_right - 0.055).abs() < 1e-5);
             let dock = panel_set(&out, DOCK).unwrap();
             let Placement::Anchor(dock_pose) = dock.placement else { panic!() };
-            let first = d.ui.rect(d.targets[0].0);
-            let disc_left = dock_pose.pos[0] - dock.width_m * 0.5 + first.x * METRES_PER_PX;
-            assert!((disc_left - frame.left()).abs() < 1e-5);
+            let middle = |rects: Vec<halcyon_proto::display::Rect>| {
+                let r = crate::model::hull(rects).unwrap();
+                [r.x + r.w * 0.5, r.y + r.h * 0.5]
+            };
+            let buttons = middle(d.targets.iter().map(|(id, _)| d.ui.rect(*id)).collect());
+            let dock_middle = dock_pose.pos[0] - dock.width_m * 0.5 + buttons[0] * METRES_PER_PX;
+            assert!((dock_middle - frame.point(0.0, 0.0).x).abs() < 1e-5, "centred under the window");
+            let icons = middle(d.rail.targets.iter().map(|(id, _)| d.rail.ui.rect(*id)).collect());
+            let rail_middle = pose.pos[1] + (rail.display.size[1] * 0.5 - icons[1]) * METRES_PER_PX;
+            assert!((rail_middle - frame.point(0.0, 0.0).y).abs() < 1e-5, "level with the window's middle");
 
             let windows = out.windows.unwrap();
             let mut right = frame.size.x * 0.5;
@@ -1797,20 +1758,20 @@ mod tests {
         })
     }
 
-    /// Presses and releases a rail entry.
-    fn click_rail(d: &mut Dashboard, id: &str) -> Output {
-        let [x, y, w, h] = out_rect(d, id);
+    /// Presses and releases the keyboard button in the dock.
+    fn click_keyboard(d: &mut Dashboard) -> Output {
+        let [x, y, w, h] = out_rect(d, "rail-keyboard");
         let (x, y) = (x + w / 2.0, y + h / 2.0);
-        d.update(&ev(vec![ptr(rail::PANEL, x, y, PointerKind::Down(Button::Primary)), ptr(rail::PANEL, x, y, PointerKind::Up(Button::Primary))])).unwrap()
+        d.update(&ev(vec![ptr(DOCK, x, y, PointerKind::Down(Button::Primary)), ptr(DOCK, x, y, PointerKind::Up(Button::Primary))])).unwrap()
     }
 
-    /// A dashboard with its dock built and the keyboard opened from the rail.
+    /// A dashboard with its dock built and the keyboard opened from there.
     fn open_keyboard() -> Dashboard {
         let (mut d, _) = Dashboard::init(&Init::default());
         let out = d.update(&ev(vec![Event::BusSignal { name: "ItemsChanged".into(), body: items_json() }])).unwrap();
         assert!(panel_set(&out, keyboard::BUTTON).is_none(), "no round keyboard button");
         assert!(panel_set(&out, keyboard::KEYBOARD).is_none(), "the keyboard starts closed");
-        let out = click_rail(&mut d, "rail-keyboard");
+        let out = click_keyboard(&mut d);
         let kb = panel_set(&out, keyboard::KEYBOARD).expect("the keyboard opens");
         // 7.2: under the window controls, leaning back 30°.
         let Placement::AnchorFlat(p) = kb.placement else { panic!() };
@@ -1860,8 +1821,8 @@ mod tests {
         let out = d2.update(&Update::default()).unwrap();
         assert!(panel_set(&out, keyboard::KEYBOARD).is_some(), "still open after the reload");
         assert!(d2.kb.key_center(86).is_some(), "keymap kept");
-        // Closing from the rail removes the panel.
-        let out = click_rail(&mut d2, "rail-keyboard");
+        // Closing from the dock removes the panel.
+        let out = click_keyboard(&mut d2);
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Remove { id } if *id == keyboard::KEYBOARD)));
     }
 
@@ -1887,8 +1848,8 @@ mod tests {
         u.poses = Some(poses(0.3));
         assert!(d.update(&u).is_none_or(|o| at(&o).is_none()), "let go: stays");
         // Close and open again: back under the launcher.
-        click_rail(&mut d, "rail-keyboard");
-        let out = click_rail(&mut d, "rail-keyboard");
+        click_keyboard(&mut d);
+        let out = click_keyboard(&mut d);
         let Placement::AnchorFlat(p) = panel_set(&out, keyboard::KEYBOARD).unwrap().placement else { panic!() };
         assert!((p.pos[0] - home[0]).abs() < 1e-4, "back at {:?}, home {home:?}, moved was {moved:?}", p.pos);
     }
@@ -2036,7 +1997,7 @@ mod tests {
 
     #[test]
     fn from_another_page_a_click_on_a_shown_window_does_not_hide_it() {
-        for rail in [Rail::Files, Rail::Audio, Rail::Settings] {
+        for rail in [Rail::Files, Rail::Apps, Rail::Settings] {
             let mut d = Dashboard::new();
             d.update(&at(1, vec![Event::BusSignal { name: "ItemsChanged".into(), body: items_json() }])).unwrap();
             d.rail_clicked(rail, &mut Output::default());
@@ -2171,19 +2132,22 @@ mod tests {
     /// ids from before the change, including for input that arrives in the same update.
     #[test]
     fn a_theme_change_with_everything_open_is_safe() {
-        for id in ["rail-settings", "rail-audio", "rail-monitor", "rail-files"] {
+        for (id, tab) in [("rail-settings", None), ("rail-settings", Some("icon:patchbay")), ("rail-settings", Some("icon:activity")), ("rail-files", None)] {
             let mut d = Dashboard::new();
             d.update(&Update::default()).unwrap();
             d.update(&ev(vec![Event::BusSignal { name: "ItemsChanged".into(), body: items_json() }, Event::Clock { unix_s: 1, utc_offset_s: 0 }]));
             let [x, y, w, h] = out_rect(&mut d, id);
             let (x, y) = (x + w / 2.0, y + h / 2.0);
             d.update(&ev(vec![ptr(rail::PANEL, x, y, PointerKind::Down(Button::Primary)), ptr(rail::PANEL, x, y, PointerKind::Up(Button::Primary))]));
+            if let Some(tab) = tab {
+                d.extra.page.turn_to(tab);
+            }
             d.kb.toggle(&mut Output::default());
-            d.update(&ev(vec![]));
+            d.update(&ev(vec![ptr(status::PANEL, 60.0, 20.0, PointerKind::Enter)]));
             for (i, sky) in ["afterglow", "aurora"].into_iter().enumerate() {
                 let theme = halcyon_ui::theme::for_sky("", sky).unwrap();
                 let mut events = vec![Event::Theme(theme), Event::Clock { unix_s: 100 + i as i64 * 60, utc_offset_s: 0 }];
-                for panel in [DOCK, rail::PANEL, controls::PANEL, pages::PANEL, patchbay::PANEL, settings::PAGE, keyboard::BUTTON, keyboard::KEYBOARD, games::PANEL, gizmos::PANEL, files::PANEL] {
+                for panel in [DOCK, rail::PANEL, status::PANEL, controls::PANEL, pages::PANEL, patchbay::PANEL, settings::PAGE, keyboard::BUTTON, keyboard::KEYBOARD, games::PANEL, gizmos::PANEL, files::PANEL] {
                     for kind in [PointerKind::Move, PointerKind::Down(Button::Primary), PointerKind::Up(Button::Primary), PointerKind::Leave] {
                         events.push(ptr(panel, 60.0, 60.0, kind));
                     }
@@ -2191,6 +2155,76 @@ mod tests {
                 assert!(d.update(&ev(events)).is_some(), "{id}: redrawn for {sky}");
                 d.update(&ev(vec![Event::Clock { unix_s: 1000, utc_offset_s: 0 }]));
             }
+        }
+    }
+
+    /// Writes every panel of the dashboard with its place, page by page, as JSON to the folder
+    /// `HALCYON_PANELS_OUT`, to be drawn and looked at. Does nothing without it.
+    #[test]
+    fn panels_for_a_picture() {
+        let Some(dir) = std::env::var_os("HALCYON_PANELS_OUT") else { return };
+        let settings = serde_json::json!({
+            "local_agents": true, "cloud_agents": true, "agents_on": ["local"], "local_model": "gemma4:12b",
+            "agents": ([("codex", "Codex"), ("claude", "Claude"), ("gemini", "Gemini"), ("local", "Local")].map(|(id, name)| serde_json::json!({ "id": id, "name": name, "installed": true }))),
+            "local_models": [{ "name": "gemma4:12b", "sees": true }, { "name": "talks:7b", "sees": false }],
+            "local_offers": [{ "name": "gemma4:12b", "gb": 8.1, "memory_gb": 10, "percent": 40, "problem": null }, { "name": "gemma4:26b", "gb": 17.0, "memory_gb": 20, "percent": null, "problem": null }]
+        });
+        let node = |id: u32, name: &str, kind: &str, ins: u32, outs: u32| serde_json::json!({ "id": id, "key": name, "name": name, "kind": kind, "active": true, "ins": ins, "outs": outs, "volume": 70 });
+        let graph = serde_json::json!({
+            "nodes": [node(1, "Browser", "app", 0, 2), node(2, "Music player", "app", 0, 2), node(3, "Headset mic", "mic", 0, 1), node(4, "Headset", "speaker", 2, 0), node(5, "Desktop speakers", "speaker", 2, 0)],
+            "links": [[1, 4], [2, 4], [2, 5]], "defaults": [4, 3], "profile": "VR", "profiles": ["VR", "Desktop"]
+        });
+        for (name, tab) in [("windows", None), ("files", None), ("gizmos", None), ("general", Some("icon:sliders")), ("display", Some("icon:sun")), ("audio", Some("icon:patchbay")), ("agents", Some("icon:halcyon")), ("monitor", Some("icon:activity")), ("experiments", Some("icon:flask"))] {
+            let mut d = Dashboard::new();
+            let signal = |name: &str, body: String| Event::BusSignal { name: name.into(), body };
+            let mut panels = BTreeMap::new();
+            let theme = halcyon_ui::theme::for_sky("", "aurora").unwrap();
+            let mut events = vec![
+                Event::Theme(theme), Event::Clock { unix_s: 1_798_639_740, utc_offset_s: 0 }, signal("ItemsChanged", items_json()), signal(settings::SIGNAL, settings.to_string()),
+                signal("LayoutChanged", r#"{"open":true,"view_open":true,"ready":true,"row_height":1080,"base_logical":[1920,1080],"tiles":[{"id":"win:7","x":16,"y":16,"width":1888,"height":1048}]}"#.into()),
+                signal(games::SIGNAL, serde_json::json!([{ "id": 7, "name": "Example", "state": "focused", "app_id": 1, "quit": true }, { "id": 9, "name": "Other", "state": "active", "app_id": 2, "quit": false }]).to_string()),
+                signal(gizmos::SIGNAL, serde_json::json!({ "gizmos": (["Folder", "Notes", "Ruler", "Camera", "Timer"].map(|n| serde_json::json!({ "id": n, "label": n, "icon": "icon:grid" }))) }).to_string()),
+            ];
+            match (name, tab) {
+                (_, Some(_)) => {
+                    d.extra.page.set_ui_scales(&[1.0, 1.5, 2.0, 2.5, 3.0], 2.5);
+                    d.extra.page.toggle();
+                }
+                ("files", _) => d.rail_clicked(Rail::Files, &mut Output::default()),
+                ("gizmos", _) => d.gizmos.toggle(),
+                _ => events.push(ptr(status::PANEL, 60.0, 20.0, PointerKind::Enter)),
+            }
+            for step in 1..70_u64 {
+                if let (2, Some(icon)) = (step, tab) {
+                    d.extra.page.turn_to(icon);
+                }
+                let out = d.update(&at(step * 1_000_000_000, std::mem::take(&mut events))).unwrap_or_default();
+                for c in &out.commands {
+                    let CommandKind::Host { name, .. } = &c.kind else { continue };
+                    let wave = |f: f32| 45.0 + 30.0 * (step as f32 * f).sin();
+                    let body = match name.as_str() {
+                        "audio.graph" => graph.to_string(),
+                        "system.batteries" => r#"[{"role":"head","percent":82},{"role":"left","percent":64},{"role":"right","percent":18},{"role":"waist","percent":90},{"role":"foot","percent":76},{"role":"foot","percent":88}]"#.into(),
+                        "system.gpu" => r#"{"vram_used":9663676416,"vram_total":17179869184}"#.into(),
+                        "system.stats" => serde_json::json!({ "cpu": wave(0.3), "mem_used": 14e9, "mem_total": 34e9, "gpu": { "busy": wave(0.7), "vram_used": 9.6e9, "vram_total": 17.1e9 }, "temps": [{ "name": "k10temp", "c": 61.0 }, { "name": "amdgpu", "c": 55.0 }, { "name": "nvme", "c": 41.0 }] }).to_string(),
+                        _ => continue,
+                    };
+                    events.push(Event::CommandResult { id: c.id, result: CommandResult::Ok(body) });
+                }
+                for p in out.panels {
+                    match p {
+                        PanelUpdate::Set { id, desc } => drop(panels.insert(id.0, desc)),
+                        PanelUpdate::Display { id, display } => panels.get_mut(&id.0).unwrap().display = display,
+                        PanelUpdate::Place { id, placement } => panels.get_mut(&id.0).unwrap().placement = placement,
+                        PanelUpdate::Remove { id } => drop(panels.remove(&id.0)),
+                    }
+                }
+            }
+            let list: Vec<_> = panels.iter().filter_map(|(id, p)| {
+                let Placement::Anchor(pose) = p.placement else { return None };
+                Some(serde_json::json!({ "id": id, "pos": pose.pos, "width_m": p.width_m, "display": p.display }))
+            }).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::json!({ "window": d.frame.size.to_array(), "panels": list }).to_string()).unwrap();
         }
     }
 }
