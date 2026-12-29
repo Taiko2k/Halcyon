@@ -167,8 +167,9 @@ const POWER_CONFIRM_NS: u64 = 4_000_000_000;
 const DOCK_GAP_M: f32 = 0.013;
 const DOCK_PAD: f32 = 6.0;
 const DOCK_POPUP_GUTTER: f32 = 44.0;
-/// How far the VR dock reaches up into that gutter: as far as the item menu leaves free.
-const VR_DOCK_RISE_M: f32 = (DOCK_POPUP_GUTTER - MENU_TOP - MENU_H) * METRES_PER_PX;
+/// How far the VR dock reaches up into that gutter. An open item menu or tooltip, which is nearer,
+/// covers its top edge.
+const VR_DOCK_RISE_M: f32 = 0.012;
 /// A dock with few items gets this wide with clear space, so that the item menu fits below any.
 const DOCK_MIN_W: f32 = 340.0;
 
