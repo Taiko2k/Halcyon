@@ -187,6 +187,8 @@ pub struct Dashboard {
     frame: MainFrame,
     /// A window is in the main slot.
     docked: bool,
+    /// The window in the main slot.
+    primary: String,
     dock_pose: Option<Pose>,
     /// Power was pressed once, at this time: the next press within the window quits.
     power_armed: Option<u64>,
@@ -247,6 +249,7 @@ impl Dashboard {
             media: media::MediaBars::default(),
             frame: MainFrame::default(),
             docked: false,
+            primary: String::new(),
             dock_pose: None,
             power_armed: None,
             rail_state: (false, false, false, None),
@@ -754,6 +757,13 @@ impl Dashboard {
                 CtlEvent::ScaleReleased => self.scale.release(self.now_ns),
                 CtlEvent::Grab(h) => self.anchor_call("anchor.grab", h, out),
                 CtlEvent::Release(h) => self.anchor_call("anchor.release", h, out),
+                CtlEvent::Minimize | CtlEvent::Close => {
+                    let method = if e == CtlEvent::Close { "CloseWindow" } else { "HideWindow" };
+                    let command = self.command(method, serde_json::json!([self.primary]).to_string());
+                    out.commands.push(command);
+                    Self::haptic(out, hand, 0.35, 25);
+                    Self::sound(out, hand, SoundCue::Click);
+                }
                 CtlEvent::GrabWindow(h) => self.anchor_call("anchor.grab_window", h, out),
                 CtlEvent::Hover(h) => {
                     if settings::hover_haptics() {
@@ -862,6 +872,7 @@ impl Dashboard {
         {
             size = (size * MIN_CHROME_FRACTION).max(glam::Vec2::from_array(tile.size_m));
             self.docked = true;
+            self.primary = primary.to_owned();
         } else {
             // No main window: follow the default rectangle at the slider's scale, as a window would.
             let scaled = size * settings.window_scale.clamp(halcyon_layout::spec::WINDOW_SCALE_MIN, halcyon_layout::spec::WINDOW_SCALE_MAX);

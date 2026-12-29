@@ -25,8 +25,7 @@ void main() {
         o_color = vec4(pc.color.rgb * a, a);   // premultiplied
     } else if (pc.mode == MODE_BUTTON) {
         // Dark glass disc (radius 16 mm) with a thin rim and a white glyph; amber when pointed at.
-        // The glyph is drawn in the 24-unit icon box of halcyon-ui's `icon:close` / `icon:minimize`
-        // (1.7-unit stroke, round caps), the box being 20 mm wide.
+        // The glyph is drawn in a 24-unit icon box (1.7-unit stroke, round caps) that is 25 mm wide.
         const float R = 0.020;   // keep equal to BUTTON_RADIUS (halcyon-layout spec)
         const float U = 0.025 / 24.0;
         vec2 p = v_local * pc.extra.w;
@@ -36,24 +35,11 @@ void main() {
         float disc = clamp((R - r) / aa + 0.5, 0.0, 1.0);
         float rim = disc * (1.0 - clamp((R - 0.0012 - r) / aa + 0.5, 0.0, 1.0));
         vec2 g = p / U;
-        float d;
-        if (pc.extra.x < 0.5) {
-            vec2 a = abs(g);
-            // both diagonals fold onto the one from the centre to (6, 6) in the first quadrant
-            vec2 q = vec2(a.x, a.y);
-            vec2 e = vec2(1.0, 1.0) / sqrt(2.0);
-            float t = clamp(dot(q, e), 0.0, 6.0 * sqrt(2.0));
-            d = length(q - e * t);
-        } else if (pc.extra.x > 1.5) {
-            // A chain: two halves of a long ring, open in the middle, and a bar between them, along
-            // the diagonal that rises to the right.
-            vec2 q = abs(vec2(g.x + g.y, g.y - g.x) / sqrt(2.0)) / 1.15;
-            float ring = q.x < 1.7 ? length(vec2(1.7 - q.x, q.y - 3.2)) : abs(length(vec2(max(q.x - 4.2, 0.0), q.y)) - 3.2);
-            d = min(ring, length(vec2(max(q.x - 2.8, 0.0), q.y))) * 1.15;
-        } else {
-            vec2 q = vec2(max(abs(g.x) - 6.0, 0.0), g.y);
-            d = length(q);
-        }
+        // A chain: two halves of a long ring, open in the middle, and a bar between them, along
+        // the diagonal that rises to the right.
+        vec2 q = abs(vec2(g.x + g.y, g.y - g.x) / sqrt(2.0)) / 1.15;
+        float ring = q.x < 1.7 ? length(vec2(1.7 - q.x, q.y - 3.2)) : abs(length(vec2(max(q.x - 4.2, 0.0), q.y)) - 3.2);
+        float d = min(ring, length(vec2(max(q.x - 2.8, 0.0), q.y))) * 1.15;
         float glyph = clamp(0.5 - (d - 0.85) * U / aa, 0.0, 1.0);
         float halo = hov * 0.45 * (1.0 - smoothstep(R, R + 0.009, r));
         vec3 amber = pc.color.rgb;

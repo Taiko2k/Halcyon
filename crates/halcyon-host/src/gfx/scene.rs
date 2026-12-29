@@ -67,8 +67,6 @@ pub struct ButtonDraw {
     pub model: Mat4,
     /// Half size of the quad (m).
     pub half: f32,
-    /// 0 close, 1 minimize.
-    pub glyph: u32,
     /// Pointed at, 0..1.
     pub hover: f32,
     /// Fade, 0..1.
@@ -395,7 +393,7 @@ impl LaserLayer {
             }
             for b in &scene.buttons {
                 let amber = Vec4::new(b.amber[0], b.amber[1], b.amber[2], b.alpha);
-                self.push_ex(cmd, b.model, amber, MODE_BUTTON, Vec4::new(b.glyph as f32, b.hover, 0.0, b.half));
+                self.push_ex(cmd, b.model, amber, MODE_BUTTON, Vec4::new(0.0, b.hover, 0.0, b.half));
                 d.cmd_draw(cmd, 6, 1, 0, 0);
             }
         }

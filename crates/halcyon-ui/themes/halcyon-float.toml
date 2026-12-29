@@ -261,6 +261,13 @@ controls.grab_hit_w = 260
 controls.window_grab_w = 44    # the docked window's own bar, cut from the right end of the grab bar
 controls.grab_split = 16       # the gap between the two
 controls.gap = 40
+# The signs right of a window's bar: their middles from the bar's right end, and the bar's target past it.
+controls.minimize_x = 48
+controls.close_x = 94
+controls.bar_margin = 20
+controls.sign = 25             # the icon's box
+controls.sign_lit = 34         # the disc under the laser
+controls.sign_hit = 44
 keyboard.key = 58     # key pitch, 1 mm per px
 keyboard.scale = 1.0  # keyboard_scale
 window_scale.h = 35

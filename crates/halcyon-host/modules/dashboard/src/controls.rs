@@ -69,7 +69,8 @@ impl Scale {
 /// The window controls under the main window the grab bar (the mover:
 /// hold the trigger on it to swing the whole dashboard around the head) and, right of
 /// centre, the window size slider. While a window is docked in the main slot, the right end of the
-/// grab bar is a short bar of its own, which pulls that window out. They float with no backing panel.
+/// grab bar is a short bar of its own, which pulls that window out, and right of it are the signs that
+/// minimize and close it. They float with no backing panel.
 pub const PANEL: PanelId = PanelId(5);
 const MM: f32 = 0.001;
 /// Gap between the main window's bottom and the controls, metres.
@@ -88,9 +89,24 @@ pub enum CtlEvent {
     Release(Hand),
     /// Trigger down on the docked window's own bar. The host carries the window from there.
     GrabWindow(Hand),
+    /// A press and release on one of the docked window's signs.
+    Minimize,
+    Close,
     /// The pointer moved onto a control (hover feedback).
     Hover(Hand),
 }
+
+/// A sign beside the docked window's bar: its target, the disc under the laser, and the icon.
+#[derive(Clone, Copy)]
+struct Sign {
+    hit: Id,
+    disc: Id,
+    icon: Id,
+    close: bool,
+}
+
+/// The shortest track of the size slider, in a narrow window.
+const TRACK_MIN: f32 = 110.0;
 
 pub struct WindowControls {
     pub ui: Ui,
@@ -98,6 +114,7 @@ pub struct WindowControls {
     bar: Option<(Id, Id)>,
     /// The docked window's own bar.
     window_bar: Option<(Id, Id)>,
+    signs: Option<[Sign; 2]>,
     /// A window is in the main slot (and no page covers it).
     docked: bool,
     /// The window's width in panel px (0 until known): the strip spans it.
@@ -110,6 +127,10 @@ pub struct WindowControls {
     sent: Option<(Pose, [f32; 2])>,
 }
 
+fn sign_icon(close: bool) -> &'static str {
+    if close { "icon:close" } else { "icon:minimize" }
+}
+
 impl WindowControls {
     pub fn new() -> Self {
         WindowControls {
@@ -117,6 +138,7 @@ impl WindowControls {
             slider: None,
             bar: None,
             window_bar: None,
+            signs: None,
             docked: false,
             width_px: 0.0,
             hand: None,
@@ -133,6 +155,7 @@ impl WindowControls {
             self.slider = None;
             self.bar = None;
             self.window_bar = None;
+            self.signs = None;
             self.rebuild = true;
         }
     }
@@ -161,18 +184,26 @@ impl WindowControls {
         let ui = &mut self.ui;
         ui.clear();
         let halo = ui.theme().shadow("float");
+        ui.set_halo(halo.as_ref().map(|s| (s.color, s.blur)));
         let root = ui.root();
         let h = ui.dim("controls.h");
         let hit_w = ui.dim("controls.grab_hit_w");
         let (short, split) = (ui.dim("controls.window_grab_w"), ui.dim("controls.grab_split"));
         let gap = ui.dim("controls.gap");
-        let track = ui.dim("window_scale.track_w");
         let small_square = 10.0;
         let large_square = 16.0;
         let icon_gap = ui.dim("window_scale.pad");
         let icon_color = ui.color("secondary");
         // Clear space after the larger square: the window's resize grip sits at this corner.
         let trailing = large_square + 2.0 * icon_gap + GRIP_CLEARANCE;
+        let [full, minimize_x, close_x, sign_hit, sign, sign_lit, bar_margin] =
+            ["grab_w", "minimize_x", "close_x", "sign_hit", "sign", "sign_lit", "bar_margin"].map(|d| ui.dim(&format!("controls.{d}")));
+        // The track gives way to what is right of the middle.
+        let taken = if self.docked { full * 0.5 + close_x + sign_hit * 0.5 } else { hit_w * 0.5 };
+        let mut track = ui.dim("window_scale.track_w");
+        if self.width_px > 0.0 {
+            track = track.min((self.width_px * 0.5 - taken - gap - trailing).max(TRACK_MIN));
+        }
         // The strip is as wide as the window: the grab bar sits on its centre line and the size
         // slider at its right edge (two equal halves on either side of the bar).
         let column = ui.add(root, Div::new().col());
@@ -182,7 +213,7 @@ impl WindowControls {
         }
         let row = ui.add(column, strip);
         ui.add(row, Div::new().w(0.0).grow(1.0).h(h));
-        let (full, thick) = (ui.dim("controls.grab_w"), ui.dim("controls.grab_h"));
+        let thick = ui.dim("controls.grab_h");
         let margin = (hit_w - full) * 0.5;
         // A bar in a hit area that is `hit_w` wide, `left` from its left edge.
         let mut add_bar = |hit_w: f32, left: f32, w: f32| {
@@ -198,7 +229,9 @@ impl WindowControls {
             // Both together are as long as the single bar, and take the same room.
             let long = full - short - split;
             self.bar = Some(add_bar(margin + long + split * 0.5, margin, long));
-            self.window_bar = Some(add_bar(split * 0.5 + short + margin, split * 0.5, short));
+            self.window_bar = Some(add_bar(split * 0.5 + short + bar_margin, split * 0.5, short));
+            // The signs begin where the target ends; the middle stays in the middle.
+            ui.add(row, Div::new().size(margin - bar_margin, h));
         } else {
             self.bar = Some(add_bar(hit_w, margin, full));
             self.window_bar = None;
@@ -215,6 +248,17 @@ impl WindowControls {
         ui.add(right_icon, Div::new().size(large_square, large_square).radius(4.0).border(1.7, icon_color)
             .abs(Some(icon_gap), Some((h - large_square) * 0.5), None, None));
         self.slider = Some(slider);
+        self.signs = self.docked.then(|| {
+            [(minimize_x, false), (close_x, true)].map(|(x, close)| {
+                let left = (self.width_px + full - sign_hit) * 0.5 + x;
+                let hit = ui.add(row, Div::new().size(sign_hit, h).abs(Some(left), Some(0.0), None, None).interactive());
+                let disc = Div::new().size(sign_lit, sign_lit).radius(sign_lit * 0.5).center()
+                    .abs(Some((sign_hit - sign_lit) * 0.5), Some((h - sign_lit) * 0.5), None, None);
+                let disc = ui.add(hit, disc);
+                let icon = ui.icon(disc, sign_icon(close), sign, None);
+                Sign { hit, disc, icon, close }
+            })
+        });
         self.paint_bar();
     }
 
@@ -230,6 +274,17 @@ impl WindowControls {
                 let f = if held || hovered { self.ui.fill("accent") } else { self.ui.fill("sheet.window_bar") };
                 self.ui.set_fill(id, Some(f));
             }
+        }
+        // They are gone while something is carried.
+        let carries = self.grabbing.is_some() || self.pulling.is_some();
+        for s in self.signs.into_iter().flatten() {
+            let lit = !carries && self.ui.hovered() == Some(s.hit);
+            let disc = lit.then(|| self.ui.fill(if s.close { "danger" } else { "accent" }));
+            self.ui.set_fill(s.disc, disc);
+            let shadow = self.ui.theme().shadow("float").filter(|_| lit);
+            self.ui.set_shadow(s.disc, shadow);
+            let tint = if carries { "secondary@0" } else if lit { "on_primary" } else { "secondary" };
+            self.ui.set_icon(s.icon, sign_icon(s.close), Some(tint));
         }
     }
 
@@ -283,6 +338,11 @@ impl WindowControls {
         for e in events {
             match e {
                 halcyon_ui::Event::SliderChanged(id, v) if self.slider == Some(id) => out.push(CtlEvent::Scale(v)),
+                halcyon_ui::Event::Click(id) => {
+                    if let Some(s) = self.signs.into_iter().flatten().find(|s| s.hit == id) {
+                        out.push(if s.close { CtlEvent::Close } else { CtlEvent::Minimize });
+                    }
+                }
                 halcyon_ui::Event::HoverChanged(Some(_)) => out.push(CtlEvent::Hover(hand)),
                 _ => {}
             }
@@ -402,6 +462,56 @@ mod tests {
         assert!(e.iter().any(|e| matches!(e, CtlEvent::Scale(v) if *v > 1.0)), "{e:?}");
         let e = c.pointer(Hand::Right, sx + sw - 2.0, cy, PointerKind::Up(Button::Primary));
         assert!(e.contains(&CtlEvent::ScaleReleased));
+    }
+
+    #[test]
+    fn a_docked_window_has_signs_that_act_on_the_release() {
+        let mut c = WindowControls::new();
+        let (scale, frame) = (Scale::default(), crate::model::MainFrame::default());
+        c.output(&frame, &scale, &mut Output::default());
+        assert!(c.signs.is_none(), "nothing to close");
+        c.set_docked(true);
+        c.output(&frame, &scale, &mut Output::default());
+        c.ui.layout();
+        let middle = |c: &WindowControls, id| {
+            let r = c.ui.rect(id);
+            (r.x + r.w * 0.5, r.y + r.h * 0.5)
+        };
+        let [minimize, close] = c.signs.unwrap();
+        let (bar, target) = (c.ui.rect(c.window_bar.unwrap().1), c.ui.rect(c.window_bar.unwrap().0));
+        for (s, x) in [(minimize, 48.0), (close, 94.0)] {
+            // The layout rounds to whole px.
+            assert!((middle(&c, s.icon).0 - bar.x - bar.w - x).abs() <= 1.0);
+        }
+        assert!(target.x + target.w < c.ui.rect(minimize.hit).x, "the bar's target ends before");
+        let (m, x) = (middle(&c, minimize.hit), middle(&c, close.hit));
+        c.pointer(Hand::Right, m.0, m.1, PointerKind::Enter);
+        assert!(c.pointer(Hand::Right, m.0, m.1, PointerKind::Down(Button::Primary)).is_empty(), "not yet");
+        assert_eq!(c.pointer(Hand::Right, m.0, m.1, PointerKind::Up(Button::Primary)), [CtlEvent::Minimize]);
+        c.pointer(Hand::Right, x.0, x.1, PointerKind::Move);
+        c.pointer(Hand::Right, x.0, x.1, PointerKind::Down(Button::Primary));
+        c.pointer(Hand::Right, m.0, m.1, PointerKind::Move);
+        let away = c.pointer(Hand::Right, m.0, m.1, PointerKind::Up(Button::Primary));
+        assert!(!away.contains(&CtlEvent::Close) && !away.contains(&CtlEvent::Minimize), "moved off it");
+        c.pointer(Hand::Right, x.0, x.1, PointerKind::Move);
+        c.pointer(Hand::Right, x.0, x.1, PointerKind::Down(Button::Primary));
+        assert!(c.pointer(Hand::Right, x.0, x.1, PointerKind::Up(Button::Primary)).contains(&CtlEvent::Close));
+    }
+
+    #[test]
+    fn the_slider_makes_room_in_the_narrowest_window() {
+        let mut c = WindowControls::new();
+        let mut frame = crate::model::MainFrame::default();
+        c.set_docked(true);
+        for part in [1.0, 0.8] {
+            frame.size *= part;
+            c.output(&frame, &Scale::default(), &mut Output::default());
+            let [x, _, w, _] = c.slider_rect().unwrap();
+            let close = c.ui.rect(c.signs.unwrap()[1].hit);
+            assert!(close.x + close.w + 20.0 < x && w >= TRACK_MIN, "{part}: {x} {w}");
+            let end = x + w;
+            assert!(end < c.width_px, "{end}");
+        }
     }
 
     #[test]

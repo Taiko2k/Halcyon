@@ -586,7 +586,7 @@ fn run_inner(
     let mut window_controls = WindowControls::default();
     window_controls.set_theme(&theme_text);
     // The window whose bar each hand's laser is on (hover pulse).
-    let mut last_bar_hover: [Option<(String, bool)>; 2] = [None, None];
+    let mut last_bar_hover: [Option<(String, u8)>; 2] = [None, None];
     let mut backdrop = 0.0f32;
     let debug_borders = std::env::var_os(border::DEBUG_ENV).is_some();
     let hold_cfg = HoldCfg { after_press: args.hold_press_ms as f64 / 1e3, after_release: args.hold_release_ms as f64 / 1e3, drag_deg: args.drag_deg };
@@ -1018,7 +1018,7 @@ fn run_inner(
                 Aim::Win(n, x, y) => win_panels.get(n).map(|p| p.px_to_world((x, y))),
                 Aim::Link(n) => win_panels.get(n).map(|p| {
                     let size = glam::Vec2::new(p.size.0, p.size.1);
-                    buttons::pose(p, halcyon_layout::interact::link_button(size).center).0
+                    buttons::pose(p, halcyon_layout::interact::link_button(size)).0
                 }),
                 Aim::Grab(n, pin) => win_panels.get(n).map(|p| window_controls.grab_at(p, pin)),
                 Aim::At(x, y, z) => Some(c + r * Vec3::new(x, y, z)),
@@ -1555,9 +1555,9 @@ fn run_inner(
                     }
                 }
             }
-            // A window button beats whatever is behind it, but not what is in front of it.
+            // A link button beats whatever is behind it, but not what is in front of it.
             if focused && windows_shown && !files.carries(h) {
-                if let Some(b) = buttons::pick(shown_panels, |k, kind| buttons.pickable(k, kind, hide_buttons), origin, dir).filter(|b| b.t < len) {
+                if let Some(b) = buttons::pick(shown_panels, |k| buttons.pickable(k, hide_buttons), origin, dir).filter(|b| b.t < len) {
                     len = b.t;
                     raw[h] = None;
                     mhit[h] = None;
@@ -1566,8 +1566,10 @@ fn run_inner(
             }
             if focused && windows_shown && !win_grab.holding(h) && !files.carries(h) {
                 if let Some((t, target)) = window_controls.pick(shown_panels, &layout_json, resize_preview.as_ref(), origin, dir).filter(|(t, _)| *t < len)
-                    // The bar of a window in a side slot can cross the buttons of a narrow one below it.
+                    // The bar of a window in a side slot can cross the link button of a narrow one below it.
                     .filter(|(_, target)| bhit[h].is_none() || !matches!(target, WindowControl::Move { .. }))
+                    // They aren't shown while a window is carried or gets another shape.
+                    .filter(|(_, target)| !hide_buttons || !matches!(target, WindowControl::Sign { .. }))
                 {
                     len = t;
                     raw[h] = None;
@@ -1789,6 +1791,7 @@ fn run_inner(
             resizer.cancel();
             buttons.cancel();
             window_controls.release();
+            window_controls.cancel_signs();
         }
         if let Some(h) = window_controls.dragging_hand() {
             window_controls.update_drag(rays[h]);
@@ -1973,25 +1976,28 @@ fn run_inner(
                 }
                 continue;
             }
-            // A trigger press on a window button is the button's: it sends its command, the window
-            // behind gets no click and no resize starts.
-            match buttons.route(&ev, bhit[hand].as_ref(), shown_panels) {
+            // A sign acts once the trigger is let go on it.
+            if src == Some(Source::Trigger) && !pressed
+                && let Some(done) = window_controls.release_sign(hand, control_hit[hand], shown_panels)
+            {
+                if let Some((method, window)) = done {
+                    send_bridge(cmd_tx.as_ref(), &mut stage, now, method, &serde_json::json!([window]).to_string());
+                    haptics.pulse(hand, Haptic::Click);
+                }
+                continue;
+            }
+            // A trigger press on a link button is the button's: the window behind gets no click and
+            // no resize starts.
+            match buttons.route(&ev, bhit[hand].as_ref()) {
                 buttons::Routed::Pass => {}
                 buttons::Routed::Swallow => continue,
-                buttons::Routed::Run { hand, cmds } => {
-                    for c in cmds {
-                        send_bridge(cmd_tx.as_ref(), &mut stage, now, c.method, &c.args_json);
-                    }
-                    haptics.pulse(hand, Haptic::Click);
-                    continue;
-                }
                 buttons::Routed::Link { hand, index } => {
                     let p = &shown_panels[index];
                     let title = link.as_ref().map(|l| window_title(&l.state().items.lock().unwrap(), &p.window)).unwrap_or_default();
                     haptics.pulse(hand, Haptic::Click);
                     if link_wanted.is_none() {
                         let size = glam::Vec2::new(p.size.0, p.size.1);
-                        let from = buttons::pose(p, halcyon_layout::interact::link_button(size).center).0;
+                        let from = buttons::pose(p, halcyon_layout::interact::link_button(size)).0;
                         link_wanted = Some(LinkWanted { reading: page::Reading::link(&title), title, hand, from });
                     }
                     continue;
@@ -2019,6 +2025,10 @@ fn run_inner(
                     let window = &shown_panels[index].window;
                     let on = window_controls.toggle_pin(window);
                     log::info!("[window-pin] {window} {}", if on { "stays when the dashboard is hidden" } else { "goes with the dashboard" });
+                    true
+                }
+                (Some(Source::Trigger), Some(WindowControl::Sign { index, close })) if can_start => {
+                    window_controls.press_sign(hand, &shown_panels[index].window, close);
                     true
                 }
                 _ => false,
@@ -2174,15 +2184,16 @@ fn run_inner(
             last_hover_obj[h] = obj;
             if !win_grab.holding(h) {
                 let on_bar = match control_hit[h] {
-                    Some(WindowControl::Move { index, .. }) => Some((shown_panels[index].window.as_str(), false)),
-                    Some(WindowControl::Pin { index }) => Some((shown_panels[index].window.as_str(), true)),
+                    Some(WindowControl::Move { index, .. }) => Some((shown_panels[index].window.as_str(), 0)),
+                    Some(WindowControl::Pin { index }) => Some((shown_panels[index].window.as_str(), 1)),
+                    Some(WindowControl::Sign { index, close }) => Some((shown_panels[index].window.as_str(), 2 + u8::from(close))),
                     _ => None,
                 };
-                if on_bar != last_bar_hover[h].as_ref().map(|(window, pin)| (window.as_str(), *pin)) {
+                if on_bar != last_bar_hover[h].as_ref().map(|(window, part)| (window.as_str(), *part)) {
                     if on_bar.is_some() {
                         haptics.pulse(h, Haptic::Hover);
                     }
-                    last_bar_hover[h] = on_bar.map(|(window, pin)| (window.to_owned(), pin));
+                    last_bar_hover[h] = on_bar.map(|(window, part)| (window.to_owned(), part));
                 }
             }
             let on_orb = orb_hit[h].is_some();
@@ -2420,22 +2431,11 @@ fn run_inner(
         }
 
         for h in 0..2 {
-            let Some((origin, dir)) = rays[h].filter(|_| !files.carries(h)) else { continue };
-            if resizer.dragging_hand() == Some(h) || window_controls.dragging_hand() == Some(h) {
+            if rays[h].is_none() || files.carries(h) || resizer.dragging_hand() == Some(h) || window_controls.dragging_hand() == Some(h) {
                 continue;
             }
             if let Some(button) = bhit[h] {
-                buttons.hover(&shown_panels[button.index].key, h, button.kind);
-                continue;
-            }
-            if mhit[h].is_some() || orb_hit[h].is_some() || control_hit[h].is_some() {
-                continue;
-            }
-            if let Some((i, _)) = buttons::zone_panel(shown_panels, |k| buttons.level(k) > 0.0, origin, dir) {
-                if raw[h].is_none_or(|(_, ri)| ri == i) {
-                    buttons.want(&shown_panels[i].key);
-                    halcyon_hit[h] = true;
-                }
+                buttons.hover(&shown_panels[button.index].key, h);
             }
         }
         borders.reshape(resizer.shown().as_ref());

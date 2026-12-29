@@ -103,79 +103,11 @@ pub fn glow_outline(size: Vec2) -> (Vec2, f32) {
 
 // ------------------------------------------------------------------ window buttons
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ButtonKind {
-    Close,
-    Minimize,
-    DockLeft,
-    DockRight,
-    Unlock,
-    Mover,
-    SendBack,
-    /// Makes a link object of the page in a browser window.
-    Link,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Button {
-    pub kind: ButtonKind,
-    pub center: Vec2,
-}
-
-/// Button centres for a window of `size` metres. `detached` swaps the dock/unlock set
-/// for mover + send-back.
-pub fn window_buttons(size: Vec2, detached: bool) -> Vec<Button> {
-    let h = size * 0.5;
-    let close = Vec2::new(h.x - CLOSE_INSET_X, h.y + CLOSE_UP);
-    let mut v = vec![
-        Button { kind: ButtonKind::Close, center: close },
-        Button { kind: ButtonKind::Minimize, center: close - Vec2::new(BUTTON_SPACING, 0.0) },
-    ];
-    let bottom = Vec2::new(0.0, -h.y - BOTTOM_BUTTON_DOWN);
-    if detached {
-        v.push(Button { kind: ButtonKind::Mover, center: bottom });
-        v.push(Button { kind: ButtonKind::SendBack, center: bottom + Vec2::new(BUTTON_SPACING, 0.0) });
-    } else {
-        v.push(Button { kind: ButtonKind::DockLeft, center: Vec2::new(-h.x - DOCK_BUTTON_OUT, -h.y - DOCK_BUTTON_OUT) });
-        v.push(Button { kind: ButtonKind::DockRight, center: Vec2::new(h.x + DOCK_BUTTON_OUT, -h.y - DOCK_BUTTON_OUT) });
-        v.push(Button { kind: ButtonKind::Unlock, center: bottom });
-    }
-    v
-}
-
-/// Nearest button whose 30 mm hit radius contains `local`; the nearest wins when two are in reach.
-pub fn pick_button(buttons: &[Button], local: Vec2) -> Option<ButtonKind> {
-    buttons
-        .iter()
-        .map(|b| (b.kind, b.center.distance(local)))
-        .filter(|(_, d)| *d <= BUTTON_HIT_RADIUS)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(k, _)| k)
-}
-
-/// The two buttons above a window's top edge: close, and minimize 52 mm to its left.
-pub fn top_buttons(size: Vec2) -> [Button; 2] {
-    let close = Vec2::new(size.x * 0.5 - CLOSE_INSET_X, size.y * 0.5 + CLOSE_UP);
-    [Button { kind: ButtonKind::Close, center: close }, Button { kind: ButtonKind::Minimize, center: close - Vec2::new(BUTTON_SPACING, 0.0) }]
-}
-
-/// The link button of a browser window: beside the left edge, a little higher than the resize grip on
+/// The middle of the link button of a browser window: beside the left edge, a little higher than the resize grip on
 /// the other side.
-pub fn link_button(size: Vec2) -> Button {
-    Button { kind: ButtonKind::Link, center: Vec2::new(-size.x * 0.5 - LINK_BUTTON_OUT, -size.y * 0.5 + LINK_BUTTON_UP) }
+pub fn link_button(size: Vec2) -> Vec2 {
+    Vec2::new(-size.x * 0.5 - LINK_BUTTON_OUT, -size.y * 0.5 + LINK_BUTTON_UP)
 }
-
-/// Where the laser must be for a window that has no resize glow (layout `limits` null) to show its
-/// buttons: its top band (60 mm inside the top edge) and the strip above it up to the glow's pick-up
-/// reach (80 mm; 120 mm once `showing`), as wide as the window plus 52 mm each side.
-pub fn button_zone(local: Vec2, size: Vec2, showing: bool) -> bool {
-    let half = size * 0.5;
-    let reach = if showing { GLOW_KEEP_REACH } else { GLOW_PICKUP_REACH };
-    local.x.abs() <= half.x + BUTTON_SPACING && local.y >= half.y - BUTTON_ZONE_BAND && local.y <= half.y + reach
-}
-
-/// Height of the top band inside a window that shows the buttons of a non-resizable window.
-pub const BUTTON_ZONE_BAND: f32 = 0.060;
 
 // ------------------------------------------------------------------ sliders
 

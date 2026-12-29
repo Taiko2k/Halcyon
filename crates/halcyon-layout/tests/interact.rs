@@ -106,30 +106,6 @@ fn glow_outline_numbers() {
 }
 
 #[test]
-fn window_buttons_positions_and_picking() {
-    let b = window_buttons(SIZE, false);
-    let get = |k| b.iter().find(|x| x.kind == k).unwrap().center;
-    approx(get(ButtonKind::Close).x, 0.4 - 0.004);
-    approx(get(ButtonKind::Close).y, 0.25 + 0.030);
-    approx(get(ButtonKind::Close).x - get(ButtonKind::Minimize).x, 0.052);
-    approx(get(ButtonKind::DockLeft).x, -0.418);
-    approx(get(ButtonKind::DockRight).y, -0.268);
-    approx(get(ButtonKind::Unlock).x, 0.0);
-    assert!(b.iter().all(|x| x.kind != ButtonKind::Mover));
-    let d = window_buttons(SIZE, true);
-    let dg = |k| d.iter().find(|x| x.kind == k).unwrap().center;
-    approx(dg(ButtonKind::SendBack).x - dg(ButtonKind::Mover).x, 0.052);
-    assert!(d.iter().all(|x| x.kind != ButtonKind::Unlock));
-    // hit radius 30 mm, nearest wins
-    assert_eq!(pick_button(&b, get(ButtonKind::Close) + v(0.02, 0.0)), Some(ButtonKind::Close));
-    assert_eq!(pick_button(&b, get(ButtonKind::Close) + v(0.0, 0.04)), None); // 40 mm: outside the 30 mm hit radius
-    // between close and minimize (centres 52 mm apart), a point 15 mm from minimize is closer to minimize
-    let mid = get(ButtonKind::Minimize) + v(0.015, 0.0);
-    assert_eq!(pick_button(&b, mid), Some(ButtonKind::Minimize));
-    assert_eq!(pick_button(&b, v(0.0, 0.0)), None);
-}
-
-#[test]
 fn scale_sliders() {
     approx(quantize_window_scale(1.02), 1.0);
     approx(quantize_window_scale(1.03), 1.05);
@@ -251,23 +227,4 @@ fn detached_swing_uses_the_current_distance() {
     let (y, p) = drag.update(hand, target(-0.5, 0.4)).unwrap();
     approx(y, -0.5);
     approx(p, 0.4);
-}
-
-#[test]
-fn top_buttons_match_the_full_set_and_the_zone_covers_them() {
-    let t = top_buttons(SIZE);
-    let all = window_buttons(SIZE, false);
-    for b in t {
-        assert_eq!(all.iter().find(|a| a.kind == b.kind).unwrap().center, b.center);
-        assert!(button_zone(b.center, SIZE, false), "{:?}", b.kind);
-    }
-    approx(t[0].center.x, 0.4 - 0.004);
-    approx(t[0].center.y, 0.25 + 0.03);
-    approx(t[0].center.x - t[1].center.x, 0.052);
-    // Top band inside the window, the strip above it, not the middle or far above.
-    assert!(button_zone(v(0.0, 0.25 - 0.05), SIZE, false));
-    assert!(!button_zone(v(0.0, 0.0), SIZE, false));
-    assert!(!button_zone(v(0.0, 0.25 + 0.1), SIZE, false));
-    assert!(button_zone(v(0.0, 0.25 + 0.1), SIZE, true)); // sticky: keep reach 120 mm
-    assert!(!button_zone(v(0.6, 0.3), SIZE, true));
 }

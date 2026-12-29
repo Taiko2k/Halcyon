@@ -616,6 +616,13 @@ impl Ui {
         self.halo = halo;
     }
 
+    pub fn set_shadow(&mut self, id: Id, shadow: Option<Shadow>) {
+        let n = self.node_mut(id);
+        if n.vis.shadow != shadow {
+            n.vis.shadow = shadow;
+            self.paint_dirty = true;
+        }
+    }
     pub fn set_fill(&mut self, id: Id, fill: Option<Fill>) {
         let n = self.node_mut(id);
         if n.vis.fill != fill {

@@ -70,20 +70,12 @@ pub const RESIZE_TAP_MAX_MOVE: f32 = 0.012;
 pub const RESIZE_MIN_LOGICAL: (f32, f32) = (320.0, 200.0);
 pub const RESIZE_MAX_WIDTH_FACTOR: f32 = 1.25;
 pub const RESIZE_MAX_HEIGHT_FACTOR: f32 = 1.4;
-/// Window buttons.
+/// The link button.
 pub const BUTTON_RADIUS: f32 = 0.020;
 /// Centre of a browser window's link button: this far left of the window, and above its lower edge.
 pub const LINK_BUTTON_OUT: f32 = 0.034;
 pub const LINK_BUTTON_UP: f32 = 0.040;
 pub const BUTTON_HIT_RADIUS: f32 = 0.030;
-pub const BUTTON_SPACING: f32 = 0.052;
-/// The close button.
-pub const CLOSE_INSET_X: f32 = 0.004;
-pub const CLOSE_UP: f32 = 0.030;
-/// The dock buttons, beside the window.
-pub const DOCK_BUTTON_OUT: f32 = 0.018;
-/// ASSUMED: unlock / mover distance below the bottom edge.
-pub const BOTTOM_BUTTON_DOWN: f32 = 0.018;
 
 /// Changing the anchor distance with the stick.
 pub const DISTANCE_DEAD_ZONE: f32 = 0.2;

@@ -85,8 +85,9 @@ fn body(id: &str) -> Option<&'static str> {
         "icon:close" => {
             "<path d='M6 6l12 12M18 6L6 18' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
+        // On the X's lower edge, and 1 px wider than it at the size of the window controls.
         "icon:minimize" => {
-            "<path d='M6 12h12' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
+            "<path d='M5.5 18h13' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
         }
         // Media bars
         "icon:play" => {
