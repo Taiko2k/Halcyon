@@ -79,7 +79,7 @@ impl SystemRail {
             if rail == Rail::Settings {
                 ui.add(
                     column,
-                    Div::new().size(ui.dim("rail.separator_w"), 1.5).fill(ui.fill("separator")),
+                    Div::new().size(ui.dim("rail.separator_w"), 1.5).fill(ui.fill("rail_separator")),
                 );
             }
             let target = ui.add(

@@ -66,6 +66,7 @@ dock_hover = "#FFFFFF17"
 dock_press = "#FFFFFF33"
 rail_icon = "#CFD6E0"
 rail_icon_active = "primary"
+rail_separator = "rail_icon@0.45"   # nothing is behind it, so it has to do on a game too
 battery_low = "primary"
 sheet.panel = "#1B1F28F5"
 sheet.popup = "#232833F7"
