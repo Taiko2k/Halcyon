@@ -10,17 +10,22 @@
 //!   "icon": "steam:424242", "icon_ok": true, "quit": true}]
 //! ```
 //!
+//! After the running ones come the VR games played last ([`recent`]), with id 0 and the state
+//! "recent", or "starting" once `games.launch {"app_id": 424242}` has had Steam start one in VR.
+//! They are ordered by [`history`], and by Steam's record where that knows nothing.
+//!
 //! `quit` is true only for a reliable match (the owning process is known and is a Steam game).
 //! The `games.quit {"id": 7}` host call then sends SIGTERM to that process (never Steam itself),
 //! after checking that it is still the same process. SteamVR uses the scene pid as session id.
 
+mod history;
 mod source;
 pub use source::{SessionSource, SourceSession};
 pub mod matching;
 pub mod procs;
 pub mod steam;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -41,14 +46,22 @@ const RESCAN: Duration = Duration::from_secs(5);
 const RECONNECT: Duration = Duration::from_secs(5);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 
-/// One running game, as the dashboard module gets it.
+/// So many games that don't run are offered.
+const RECENT: usize = 5;
+/// How often Steam's library is read for them.
+const REFRESH: Duration = Duration::from_secs(60);
+/// A launched game that is not in VR by then has not started, or not in VR. The first start of
+/// a game can take minutes.
+const START_LIMIT: Duration = Duration::from_secs(180);
+
+/// One game, as the dashboard module gets it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct GameSession {
-    /// The Monado client id or SteamVR scene pid.
+    /// The Monado client id or SteamVR scene pid; 0 if it doesn't run.
     pub id: u32,
     /// The Steam game's name, else the OpenXR application name.
     pub name: String,
-    /// "focused", "visible" or "active".
+    /// "focused", "visible" or "active"; "recent" or "starting" if it doesn't run.
     pub state: &'static str,
     pub app_id: Option<u32>,
     /// `steam:<app id>` for the host's icon resolver, or empty.
@@ -70,6 +83,39 @@ struct Snapshot {
     generation: u64,
     sessions: Vec<GameSession>,
     owners: HashMap<u32, Owner>,
+    /// Those that don't run.
+    recent: Vec<GameSession>,
+    /// What starts each game of `recent`, by app id.
+    links: HashMap<u32, String>,
+    /// Launched by us and not in VR yet.
+    starting: Option<(u32, Instant)>,
+}
+
+/// The games to offer, last played first, without those that run.
+fn recent(installed: &[steam::VrGame], playing: &BTreeSet<u32>, starting: Option<u32>, history: &history::History, lib: &mut steam::Library) -> Vec<GameSession> {
+    let mut games: Vec<_> = installed.iter().filter(|g| !playing.contains(&g.app_id)).map(|g| (history.get(g.app_id).unwrap_or(g.last_played), g)).collect();
+    games.sort_by(|(a, g), (b, h)| b.cmp(a).then_with(|| g.name.cmp(&h.name)));
+    games.truncate(RECENT);
+    games
+        .into_iter()
+        .map(|(_, g)| GameSession {
+            id: 0,
+            name: g.name.clone(),
+            state: if starting == Some(g.app_id) { "starting" } else { "recent" },
+            app_id: Some(g.app_id),
+            icon: format!("steam:{}", g.app_id),
+            icon_ok: lib.icon(g.app_id).is_some(),
+            quit: false,
+        })
+        .collect()
+}
+
+/// Has Steam open one of its links. Steam may not run yet, and must not end with us.
+fn open_link(link: &str) -> Result<(), String> {
+    let steam = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("steam")).find(|f| f.is_file()));
+    // The Flatpak has no such command, but handles the links.
+    let program = steam.unwrap_or_else(|| "xdg-open".into());
+    crate::launcher::outlive(&program, &[link], "Steam, for a game started from Halcyon").map(|_| ()).ok_or_else(|| "Steam can't be started".into())
 }
 
 /// The game sessions of Monado's clients: active, not overlays, not Halcyon or libmonado.
@@ -182,7 +228,8 @@ impl Games {
         let ids: Vec<u32> = s.sessions.iter().map(|g| g.id).collect();
         self.began |= ids.iter().any(|id| !self.known.contains(id));
         self.known = ids;
-        self.last_json = serde_json::to_string(&s.sessions).unwrap_or_else(|_| "[]".into());
+        let all: Vec<&GameSession> = s.sessions.iter().chain(&s.recent).collect();
+        self.last_json = serde_json::to_string(&all).unwrap_or_else(|_| "[]".into());
         Some(self.last_json.clone())
     }
 
@@ -194,6 +241,40 @@ impl Games {
     /// The last body sent (for a reloaded module).
     pub fn last_json(&self) -> &str {
         &self.last_json
+    }
+
+    /// The `games.launch` host call: `{"app_id": <Steam app id>}`, one of those offered. Returns
+    /// at once.
+    pub fn launch(&self, args_json: &str) -> Result<String, String> {
+        self.launch_with(args_json, open_link)
+    }
+
+    fn launch_with(&self, args_json: &str, open: impl FnOnce(&str) -> Result<(), String> + Send + 'static) -> Result<String, String> {
+        let v: serde_json::Value = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
+        let id = v["app_id"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or("missing app_id")?;
+        let mut s = self.shared.lock().map_err(|_| "games state poisoned")?;
+        let link = s.links.get(&id).cloned().ok_or("not one of the VR games on offer")?;
+        if s.starting.is_some_and(|(app, _)| app == id) {
+            return Err("it is starting already".into());
+        }
+        s.starting = Some((id, Instant::now()));
+        for g in &mut s.recent {
+            g.state = if g.app_id == Some(id) { "starting" } else { "recent" };
+        }
+        s.generation += 1;
+        drop(s);
+        let shared = self.shared.clone();
+        let work = move || match open(&link) {
+            Ok(()) => log::info!("[games] asked Steam to open {link}"),
+            Err(e) => {
+                log::warn!("[games] {link}: {e}");
+                if let Ok(mut s) = shared.lock() {
+                    s.starting.take_if(|(app, _)| *app == id);
+                }
+            }
+        };
+        std::thread::Builder::new().name("games-launch".into()).spawn(work).map_err(|e| e.to_string())?;
+        Ok(String::new())
     }
 
     /// The `games.quit` host call: `{"id": <client id>}`.
@@ -278,6 +359,13 @@ fn poll_loop(shared: &Mutex<Snapshot>, stop: &AtomicBool, mut source: Box<dyn Se
     let mut matches: Vec<Match> = Vec::new();
     let mut starts: HashMap<i32, u64> = HashMap::new();
     let mut last: Vec<GameSession> = Vec::new();
+    let mut last_recent: Vec<GameSession> = Vec::new();
+    let mut history = history::History::load();
+    // The games that run, by app id, and those that could.
+    let mut playing = BTreeSet::new();
+    let mut installed: Vec<steam::VrGame> = Vec::new();
+    let mut read: Option<Instant> = None;
+    let mut launched: Option<(u32, Instant)> = None;
     while !stop.load(Ordering::SeqCst) {
         let now = Instant::now();
         let rows = source.poll().unwrap_or_else(|e| {
@@ -312,7 +400,33 @@ fn poll_loop(shared: &Mutex<Snapshot>, stop: &AtomicBool, mut source: Box<dyn Se
             }
         }
         let list = describe(&rows, &sessions, &matches, &mut lib);
-        if list != last {
+        let play: BTreeSet<u32> = list.iter().filter_map(|g| g.app_id).collect();
+        let starting = shared.lock().ok().and_then(|mut s| {
+            if s.starting.is_some_and(|(id, _)| play.contains(&id)) {
+                s.starting = None;
+            } else if let Some((id, _)) = s.starting.take_if(|(_, at)| at.elapsed() >= START_LIMIT) {
+                log::warn!("[games] app {id} was started, but is not in VR");
+            }
+            s.starting
+        });
+        if starting != launched {
+            if let Some((id, _)) = starting {
+                history.note(id, history::now());
+            }
+            launched = starting;
+        }
+        if play != playing || read.is_none_or(|at| at.elapsed() >= REFRESH) {
+            // Both when it begins and when it ends.
+            for id in play.symmetric_difference(&playing) {
+                history.note(*id, history::now());
+            }
+            playing = play;
+            lib.forget_misses();
+            installed = lib.vr_games(history.ids());
+            read = Some(Instant::now());
+        }
+        let offered = recent(&installed, &playing, starting.map(|s| s.0), &history, &mut lib);
+        if list != last || offered != last_recent {
             let owners = sessions
                 .iter()
                 .zip(&matches)
@@ -326,8 +440,11 @@ fn poll_loop(shared: &Mutex<Snapshot>, stop: &AtomicBool, mut source: Box<dyn Se
                 sh.generation += 1;
                 sh.sessions = list.clone();
                 sh.owners = owners;
+                sh.recent = offered.clone();
+                sh.links = installed.iter().filter(|g| offered.iter().any(|o| o.app_id == Some(g.app_id))).map(|g| (g.app_id, g.link.clone())).collect();
             }
             last = list;
+            last_recent = offered;
         }
         // Woken when it is to stop.
         std::thread::park_timeout(POLL);
@@ -412,6 +529,54 @@ mod tests {
         assert!(now(&[7, 9], "focused"));
         assert!(!now(&[9], "focused") && !now(&[], "focused"));
         assert!(now(&[7], "focused"), "started again");
+    }
+
+    #[test]
+    fn the_last_played_come_first_and_running_ones_are_left_out() {
+        let g = |app_id, last_played| steam::VrGame { app_id, name: format!("Game {app_id}"), link: steam::plain_link(app_id), last_played };
+        let installed = [g(1, 0), g(2, 100), g(3, 300), g(4, 200), g(5, 0), g(6, 50), g(7, 40)];
+        let mut history = history::History::default();
+        // Played in VR long ago, though on the desktop since.
+        history.note(3, 60);
+        history.note(6, 250);
+        let mut lib = steam::Library::new(vec![]);
+        let r = recent(&installed, &BTreeSet::from([4]), Some(2), &history, &mut lib);
+        assert_eq!(r.iter().map(|g| g.app_id.unwrap()).collect::<Vec<_>>(), [6, 2, 3, 7, 1], "five at most, then by name");
+        assert_eq!((r[0].state, r[1].state), ("recent", "starting"));
+        assert!(r.iter().all(|g| g.id == 0 && !g.quit));
+    }
+
+    #[test]
+    fn only_offered_games_are_launched_and_once() {
+        let mut g = Games { shared: Arc::default(), stop: Arc::new(AtomicBool::new(true)), thread: None, sent: 0, last_json: String::new(), known: Vec::new(), began: false };
+        {
+            let mut s = g.shared.lock().unwrap();
+            let game = |id| GameSession { id: 0, name: "Example".into(), state: "recent", app_id: Some(id), icon: String::new(), icon_ok: false, quit: false };
+            s.recent = vec![game(10), game(11)];
+            s.links = HashMap::from([(10, "steam://launch/10/VR".into()), (11, "steam://launch/11/openxr".into())]);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let open = |tx: &std::sync::mpsc::Sender<String>, r: Result<(), String>| {
+            let tx = tx.clone();
+            move |l: &str| {
+                tx.send(l.to_string()).unwrap();
+                r
+            }
+        };
+        assert!(g.launch_with("{}", open(&tx, Ok(()))).is_err());
+        assert!(g.launch_with(r#"{"app_id": 12}"#, open(&tx, Ok(()))).is_err());
+        g.launch_with(r#"{"app_id": 10}"#, open(&tx, Ok(()))).unwrap();
+        assert_eq!(rx.recv().unwrap(), "steam://launch/10/VR");
+        assert!(g.launch_with(r#"{"app_id": 10}"#, open(&tx, Ok(()))).is_err(), "a second click");
+        let v: serde_json::Value = serde_json::from_str(&g.poll_json().unwrap()).unwrap();
+        assert_eq!((&v[0]["state"], &v[1]["state"]), (&"starting".into(), &"recent".into()));
+        assert!(!g.has_begun(), "it doesn't run yet");
+        // One that can't be started can be tried again.
+        g.launch_with(r#"{"app_id": 11}"#, open(&tx, Err("no".into()))).unwrap();
+        while g.shared.lock().unwrap().starting.is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(rx.try_iter().count(), 1);
     }
 
     #[test]

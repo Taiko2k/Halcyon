@@ -1,6 +1,7 @@
 //! Steam's local library, read-only: game names from `steamapps/appmanifest_<id>.acf` (in every
 //! library folder listed in `steamapps/libraryfolders.vdf`) and icons from Steam's image cache
-//! (`appcache/librarycache`). The Steam root is looked up from `$HOME/.steam/steam`,
+//! (`appcache/librarycache`), and the installed VR games with the links that start them in VR
+//! (`config/steamapps.vrmanifest`). The Steam root is looked up from `$HOME/.steam/steam`,
 //! `$HOME/.steam/root`, `$XDG_DATA_HOME/Steam` and the Flatpak's data folder; nothing is
 //! hardcoded and nothing is written.
 //!
@@ -211,6 +212,51 @@ pub fn icon_in(cache: &Path, app_id: u32) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// SteamVR is itself in Steam's library.
+const STEAMVR: u32 = 250820;
+
+/// An installed game that Steam can start in VR.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VrGame {
+    pub app_id: u32,
+    pub name: String,
+    /// Starts it in VR, without Steam's question about the mode.
+    pub link: String,
+    /// Unix time by Steam's own record, in VR or not; 0: never.
+    pub last_played: u64,
+}
+
+/// The link that starts a game as usual (Steam may ask for the mode).
+pub fn plain_link(app_id: u32) -> String {
+    format!("steam://rungameid/{app_id}")
+}
+
+/// `steam://launch/<app id>/<mode>`, and nothing else.
+fn is_vr_link(link: &str, app_id: u32) -> bool {
+    link.strip_prefix(&format!("steam://launch/{app_id}/"))
+        .is_some_and(|mode| !mode.is_empty() && mode.len() <= 32 && mode.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+}
+
+/// Games (not overlays) and their VR links from `config/steamapps.vrmanifest`, the list of VR
+/// apps that Steam keeps for SteamVR.
+pub fn vr_links(manifest: &str) -> Vec<(u32, String)> {
+    let v: serde_json::Value = serde_json::from_str(manifest).unwrap_or_default();
+    let apps = v["applications"].as_array().map_or(&[][..], Vec::as_slice);
+    apps.iter()
+        .filter(|a| !matches!(&a["is_dashboard_overlay"], serde_json::Value::Bool(true)) && a["is_dashboard_overlay"].as_i64().unwrap_or(0) == 0)
+        .filter_map(|a| {
+            let id = a["app_key"].as_str()?.strip_prefix("steam.app.")?.parse().ok().filter(|id| *id != STEAMVR)?;
+            let link = a["url"].as_str().filter(|l| is_vr_link(l, id))?;
+            Some((id, link.to_string()))
+        })
+        .collect()
+}
+
+/// `LastPlayed` of an `appmanifest_<id>.acf`.
+fn manifest_last_played(acf: &str) -> u64 {
+    parse_vdf(acf).and_then(|v| v.get("AppState")?.get("LastPlayed")?.str()?.parse().ok()).unwrap_or(0)
+}
+
 /// Name and icon lookups over every Steam root and library folder (names cached; a miss is
 /// cached too until [`Library::forget_misses`]).
 #[derive(Default)]
@@ -256,6 +302,27 @@ impl Library {
         let n = self.steamapps_dirs().into_iter().find_map(|d| std::fs::read_to_string(d.join(&file)).ok().and_then(|t| manifest_name(&t)));
         self.names.insert(app_id, n.clone());
         n
+    }
+
+    /// The installed VR games: those on Steam's VR list, and `also` (seen in VR before), which
+    /// start as usual if that list doesn't have them. Read anew each time.
+    pub fn vr_games(&self, also: impl IntoIterator<Item = u32>) -> Vec<VrGame> {
+        let mut links: Vec<(u32, String)> = Vec::new();
+        let listed = self.roots.iter().filter_map(|r| std::fs::read_to_string(r.join("config/steamapps.vrmanifest")).ok()).flat_map(|t| vr_links(&t));
+        for (id, link) in listed.chain(also.into_iter().filter(|id| *id != STEAMVR).map(|id| (id, plain_link(id)))) {
+            if !links.iter().any(|l| l.0 == id) {
+                links.push((id, link));
+            }
+        }
+        let dirs = self.steamapps_dirs();
+        links
+            .into_iter()
+            .filter_map(|(app_id, link)| {
+                let file = format!("appmanifest_{app_id}.acf");
+                let acf = dirs.iter().find_map(|d| std::fs::read_to_string(d.join(&file)).ok())?;
+                Some(VrGame { app_id, name: manifest_name(&acf)?, link, last_played: manifest_last_played(&acf) })
+            })
+            .collect()
     }
 
     pub fn forget_misses(&mut self) {
@@ -374,6 +441,46 @@ mod tests {
         assert!(lib.icon(77).is_some_and(|p| p.ends_with("77_header.jpg")), "older flat cache layout");
         assert_eq!(lib.icon(1), None);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn vr_links_are_only_for_games_and_only_steams() {
+        let list = serde_json::json!({"applications": [
+            {"app_key": "steam.app.10", "launch_type": "url", "url": "steam://launch/10/VR"},
+            {"app_key": "steam.app.11", "url": "steam://launch/11/openxr", "is_openxr": true},
+            {"app_key": "steam.app.12", "url": "steam://launch/12/VR", "is_dashboard_overlay": true},
+            {"app_key": "steam.app.16", "url": "steam://launch/16/VR", "is_dashboard_overlay": 1},
+            {"app_key": "steam.overlay.13", "url": "steam://launch/13/openvroverlay"},
+            {"app_key": "steam.app.14", "url": "steam://launch/99/VR"},
+            {"app_key": "steam.app.15", "url": "https://example.com/"},
+            {"app_key": "steam.app.17", "url": "steam://launch/17/VR/../x"},
+            {"app_key": "steam.app.250820", "url": "steam://launch/250820/VR"},
+            {"app_key": 3},
+        ]});
+        assert_eq!(vr_links(&list.to_string()), [(10, "steam://launch/10/VR".into()), (11, "steam://launch/11/openxr".into())]);
+        assert!(vr_links("{").is_empty() && vr_links("[]").is_empty());
+    }
+
+    #[test]
+    fn installed_vr_games() {
+        let root = tmp("vr");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        let app = |id: u32| serde_json::json!({"app_key": format!("steam.app.{id}"), "url": format!("steam://launch/{id}/VR")});
+        std::fs::write(root.join("config/steamapps.vrmanifest"), serde_json::json!({"applications": [app(10), app(11)]}).to_string()).unwrap();
+        let acf = |id: u32, played: &str| std::fs::write(root.join(format!("steamapps/appmanifest_{id}.acf")), format!("\"AppState\" {{ \"name\" \"Game {id}\" {played} }}")).unwrap();
+        acf(10, "\"LastPlayed\" \"1700000000\"");
+        acf(20, "");
+        // 11 and 21 aren't installed; 10 keeps its VR link.
+        let games = Library::new(vec![root.clone(), root.clone()]).vr_games([10, 20, 21]);
+        assert_eq!(
+            games,
+            [
+                VrGame { app_id: 10, name: "Game 10".into(), link: "steam://launch/10/VR".into(), last_played: 1_700_000_000 },
+                VrGame { app_id: 20, name: "Game 20".into(), link: "steam://rungameid/20".into(), last_played: 0 },
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

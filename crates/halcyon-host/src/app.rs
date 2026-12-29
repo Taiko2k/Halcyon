@@ -3172,6 +3172,8 @@ fn run_inner(
                                     media.call(name, args_json)
                                 } else if name == "games.quit" {
                                     games.as_ref().zip(rt.as_ref()).ok_or_else(|| "no games watcher in this mode".to_string()).and_then(|(g, r)| r.quit_game(g, args_json))
+                                } else if name == "games.launch" {
+                                    games.as_ref().ok_or_else(|| "no games watcher in this mode".to_string()).and_then(|g| g.launch(args_json))
                                 } else if name == "models.download" {
                                     let v: serde_json::Value = serde_json::from_str(args_json).unwrap_or_default();
                                     v["name"].as_str().ok_or("missing name".to_string()).and_then(|n| local_pulls.start(n)).map(|()| String::new())

@@ -1,17 +1,20 @@
 //! The games sub-dock (TODO "Running VR games in a sub-dock"): a small row under
 //! the launcher's right end (right edges aligned, mirroring the keyboard button at the left end,
 //! below the mover band) with one icon per running VR game, from the host's `Games` signal
-//! (games/mod.rs in halcyon-host: Monado's active non-overlay sessions matched to Steam games).
-//! Shown only while at least one game runs.
+//! (games/mod.rs in halcyon-host: Monado's active non-overlay sessions matched to Steam games),
+//! then, after a line, the installed VR games played last. Not shown without either.
 //!
-//! Hover: a tooltip with the game's name under the row. Click: when the host could identify the
-//! game's process reliably (`quit`), a small menu opens under the row with "Quit"; clicking it
+//! Hover: a tooltip with the game's name under the row. A click on a game that doesn't run (on the
+//! release) sends the host call `games.launch {"app_id": n}`, which starts it in VR; it is dim
+//! until it runs. A click or a long press on one that runs: when the host could identify the
+//! game's process reliably (`quit`), a small menu opens (on the press) under the row with "Quit"; clicking it
 //! asks "Quit <name>?", and only that second click sends the host call `games.quit {"id": n}`
 //! (the host sends SIGTERM to the game, never to Steam). The menu closes on a click elsewhere on
 //! the row, when the pointer stays off the row, when the overlay hides or when the game is gone.
 
 use serde::Deserialize;
 use halcyon_proto::{Button, Command, CommandId, CommandKind, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
+use halcyon_ui::display::{Fill, Rgba};
 use halcyon_ui::lasers::Lasers;
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 
@@ -20,6 +23,7 @@ use crate::keyboard::Launcher;
 pub const PANEL: PanelId = PanelId(31);
 pub const SIGNAL: &str = "Games";
 pub const QUIT_CALL: &str = "games.quit";
+pub const LAUNCH_CALL: &str = "games.launch";
 
 const MM: f32 = 0.001;
 /// The 3.5 cm mover band between the launcher and the row.
@@ -35,6 +39,9 @@ const GUTTER: f32 = 12.0;
 const LINE_GAP: f32 = 6.0;
 const LINE_H: f32 = 36.0;
 const MENU_PAD: f32 = 4.0;
+/// Between the games that run and those that don't.
+const LINE_W: f32 = 1.5;
+const LINE_LEN: f32 = 28.0;
 /// The menu closes when the pointer stays off the row this long.
 const LEAVE_GRACE_NS: u64 = 800_000_000;
 
@@ -65,7 +72,20 @@ impl Game {
         self.name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
     }
 
+    /// Launched, but not in VR yet.
+    pub fn starting(&self) -> bool {
+        self.state == "starting"
+    }
+
+    /// Offered to be launched, or launched just now.
+    pub fn idle(&self) -> bool {
+        self.state == "recent" || self.starting()
+    }
+
     pub fn tooltip(&self) -> String {
+        if self.starting() {
+            return format!("Starting {}", self.name);
+        }
         if self.name.trim().is_empty() { "VR app".into() } else { self.name.clone() }
     }
 }
@@ -163,6 +183,13 @@ pub fn quit_command(game: u32) -> Command {
     }
 }
 
+pub fn launch_command(app_id: u32) -> Command {
+    Command {
+        id: CommandId(0),
+        kind: CommandKind::Host { name: LAUNCH_CALL.into(), args_json: serde_json::json!({ "app_id": app_id }).to_string() },
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Game(usize),
@@ -176,6 +203,8 @@ pub struct SubDock {
     cells: Vec<Id>,
     button: Option<Id>,
     hovered: Option<Hit>,
+    /// The app id of the game that the trigger is held on, to launch it on the release.
+    pressed: Option<u32>,
     lasers: Lasers<Hit>,
     over_game: bool,
     rebuild: bool,
@@ -199,6 +228,7 @@ impl SubDock {
             cells: Vec::new(),
             button: None,
             hovered: None,
+            pressed: None,
             lasers: Lasers::default(),
             over_game: false,
             rebuild: true,
@@ -248,6 +278,7 @@ impl SubDock {
             self.hovered = None;
             self.rebuild = true;
         }
+        self.pressed = None;
         self.ui.pointer_leave();
     }
 
@@ -270,7 +301,7 @@ impl SubDock {
     /// Pointer events on [`PANEL`]. Clicks act on the press (like the keyboard button).
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, now: u64, out: &mut Output) {
         let hit = self.hit(x, y);
-        if !self.lasers.admit(hand, kind, hit, false) {
+        if !self.lasers.admit(hand, kind, hit, self.pressed.is_some()) {
             return;
         }
         match kind {
@@ -287,6 +318,7 @@ impl SubDock {
                 }
             }
             PointerKind::Leave => {
+                self.pressed = None;
                 self.state.pointer_left(now);
                 self.ui.pointer_leave();
                 if self.hovered.take().is_some() {
@@ -295,9 +327,16 @@ impl SubDock {
             }
             PointerKind::Down(Button::Primary) => {
                 self.state.pointer_back();
+                self.pressed = None;
                 match self.hit(x, y) {
                     Some(Hit::Game(i)) => {
                         if let Some(g) = self.games.get(i).cloned() {
+                            if g.idle() {
+                                self.state.close();
+                                self.pressed = g.app_id.filter(|_| !g.starting());
+                                self.rebuild = true;
+                                return;
+                            }
                             self.state.click_icon(&g);
                             if g.quit {
                                 Self::feedback(out, hand, 0.35, 20, SoundCue::Click);
@@ -313,6 +352,17 @@ impl SubDock {
                     None => self.state.close(),
                 }
                 self.rebuild = true;
+            }
+            PointerKind::Up(Button::Primary) => {
+                let Some(app) = self.pressed.take() else { return };
+                // The list may have changed meanwhile.
+                let on = |g: &Game| g.idle() && !g.starting() && g.app_id == Some(app);
+                if let Some(Hit::Game(i)) = self.hit(x, y)
+                    && self.games.get(i).is_some_and(on)
+                {
+                    Self::feedback(out, hand, 0.35, 20, SoundCue::Click);
+                    out.commands.push(launch_command(app));
+                }
             }
             _ => {}
         }
@@ -332,7 +382,11 @@ impl SubDock {
         let root = ui.root();
         let outer = ui.add(root, Div::new().col().items(Align::END).pad_ltrb(GUTTER, 0.0, GUTTER, GUTTER));
         let island = ui.add(outer, Div::new().row().items(Align::CENTER).h(ISLAND_H).pad_xy(PAD + 2.0, 0.0).gap(GAP).card(ui.theme(), smoke).radius(ISLAND_H / 2.0));
-        for g in &self.games {
+        for (i, g) in self.games.iter().enumerate() {
+            if i > 0 && g.idle() && !self.games[i - 1].idle() {
+                let line = Fill::Solid(ui.color("card_rule"));
+                ui.add(island, Div::new().size(LINE_W, LINE_LEN).no_shrink().fill(line));
+            }
             let hover = ui.fill("hover_fill");
             let mut cell = Div::new().size(CELL, CELL).center().radius(CELL / 2.0).hover(hover).interactive();
             if self.state.menu.as_ref().is_some_and(|m| m.game == g.id) {
@@ -354,12 +408,21 @@ impl SubDock {
                     ui.label(tile, &g.initial(), "app_initial");
                 }
             }
+            if g.starting() {
+                let dim = Fill::Solid(Rgba([0, 0, 0, 128]));
+                ui.add(c, Div::new().abs(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(dim).radius(CELL / 2.0));
+            }
             self.cells.push(c);
         }
         // The line under the row: the open menu, else the hovered game's tooltip.
-        let menu = self.state.menu.as_ref().and_then(|m| Some((m.step, self.games.iter().find(|g| g.id == m.game)?.tooltip())));
-        if let Some((step, name)) = menu {
-            let pop = ui.add(outer, Div::new().margin_ltrb(0.0, LINE_GAP, 0.0, 0.0).h(LINE_H).pad(MENU_PAD).row().items(Align::CENTER).card(ui.theme(), 1.0).radius(ui.dim("radius.md")));
+        let menu = self.state.menu.as_ref().and_then(|m| {
+            let i = self.games.iter().position(|g| g.id == m.game)?;
+            Some((m.step, i, self.games[i].tooltip()))
+        });
+        if let Some((step, i, name)) = menu {
+            // At the end of the row that its game is nearer to.
+            let side = if 2 * i + 1 < self.games.len() { Align::START } else { Align::END };
+            let pop = ui.add(outer, Div::new().align_self(side).margin_ltrb(0.0, LINE_GAP, 0.0, 0.0).h(LINE_H).pad(MENU_PAD).row().items(Align::CENTER).card(ui.theme(), 1.0).radius(ui.dim("radius.md")));
             let mut b = Div::new().h(LINE_H - 2.0 * MENU_PAD).pad_xy(ui.dim("space.md"), 0.0).center().radius(ui.dim("radius.sm"));
             if self.hovered == Some(Hit::Button) {
                 b = b.fill(ui.fill("hover_fill_strong"));
@@ -576,6 +639,67 @@ mod tests {
         let mut out = Output::default();
         d.output(Some(launcher()), 0, &mut out);
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Remove { id: PANEL })));
+    }
+
+    fn with_recent(state: &str) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(&games_json()).unwrap();
+        for (app, name) in [(10, "First"), (11, "Second")] {
+            v.as_array_mut().unwrap().push(serde_json::json!({"id": 0, "name": name, "state": if app == 10 { state } else { "recent" }, "app_id": app, "icon": "", "icon_ok": false, "quit": false}));
+        }
+        v.to_string()
+    }
+
+    fn act(d: &mut SubDock, at: (f32, f32), kind: PointerKind) -> Vec<CommandKind> {
+        let mut out = Output::default();
+        d.pointer(Hand::Right, at.0, at.1, kind, 0, &mut out);
+        d.output(Some(launcher()), 0, &mut out);
+        out.commands.into_iter().map(|c| c.kind).filter(|k| matches!(k, CommandKind::Host { .. })).collect()
+    }
+
+    #[test]
+    fn a_game_that_does_not_run_is_launched_on_the_release() {
+        use PointerKind::{Down, Leave, Up};
+        let mut d = SubDock::new();
+        d.set_games(&with_recent("recent")).unwrap();
+        d.output(Some(launcher()), 0, &mut Output::default());
+        let at = |d: &mut SubDock, i| d.center_of(Some(i)).unwrap();
+        let first = at(&mut d, 2);
+        assert!(act(&mut d, first, Down(Button::Primary)).is_empty());
+        assert!(d.state.menu.is_none());
+        assert_eq!(act(&mut d, first, Up(Button::Primary)), [launch_command(10).kind]);
+        assert!(act(&mut d, first, Up(Button::Primary)).is_empty(), "once");
+        // Let go elsewhere, or off the row: not meant.
+        let second = at(&mut d, 3);
+        act(&mut d, first, Down(Button::Primary));
+        assert!(act(&mut d, second, Up(Button::Primary)).is_empty());
+        act(&mut d, first, Down(Button::Primary));
+        act(&mut d, first, Leave);
+        assert!(act(&mut d, first, Up(Button::Primary)).is_empty());
+        // It is starting: not a second time.
+        d.set_games(&with_recent("starting")).unwrap();
+        d.output(Some(launcher()), 0, &mut Output::default());
+        assert_eq!(d.games[2].tooltip(), "Starting First");
+        let first = at(&mut d, 2);
+        act(&mut d, first, Down(Button::Primary));
+        assert!(act(&mut d, first, Up(Button::Primary)).is_empty());
+    }
+
+    #[test]
+    fn the_exit_menu_stays_after_a_click_and_after_a_long_press() {
+        for held in [50_000_000, 2_000_000_000] {
+            let mut d = SubDock::new();
+            d.set_games(&with_recent("recent")).unwrap();
+            d.output(Some(launcher()), 0, &mut Output::default());
+            let (x, y) = d.center_of(Some(0)).unwrap();
+            d.pointer(Hand::Right, x, y, PointerKind::Down(Button::Primary), 0, &mut Output::default());
+            d.output(Some(launcher()), held, &mut Output::default());
+            let (x, y) = d.center_of(Some(0)).unwrap();
+            let mut out = Output::default();
+            d.pointer(Hand::Right, x, y, PointerKind::Up(Button::Primary), held, &mut out);
+            d.output(Some(launcher()), held, &mut out);
+            assert_eq!(d.state.menu.as_ref().map(|m| (m.game, m.step)), Some((7, Step::Quit)));
+            assert!(!out.commands.iter().any(|c| matches!(c.kind, CommandKind::Host { .. })));
+        }
     }
 
     #[test]

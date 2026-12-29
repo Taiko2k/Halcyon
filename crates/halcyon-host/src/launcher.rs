@@ -136,25 +136,30 @@ impl Shared {
     }
 }
 
-/// It must outlive us, however we were started: Steam and Envision end all that belongs to us.
 fn spawn(program: &Path) {
+    match outlive(program, &["--hidden"], "Halcyon's launcher") {
+        Some(true) => log::info!("[launcher] started"),
+        Some(false) => log::info!("[launcher] started without systemd"),
+        None => log::warn!("[launcher] it can't be started"),
+    }
+}
+
+/// Starts a program that must outlive us, however we were started: Steam and Envision end all
+/// that belongs to us. Takes a moment. Some: whether systemd has it.
+pub(crate) fn outlive(program: &Path, args: &[&str], what: &str) -> Option<bool> {
     let set: Vec<(&str, String)> = PASSED.iter().filter_map(|k| Some((*k, std::env::var(k).ok()?))).collect();
     let quiet = |c: &mut Command| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     let mut unit = Command::new("systemd-run");
-    unit.args(["--user", "--collect", "--quiet", "--description=Halcyon's launcher", "-p", "KillMode=process"]);
-    unit.args(set.iter().map(|(k, v)| format!("--setenv={k}={v}"))).arg("--").arg(program).arg("--hidden");
+    unit.args(["--user", "--collect", "--quiet", "-p", "KillMode=process"]).arg(format!("--description={what}"));
+    unit.args(set.iter().map(|(k, v)| format!("--setenv={k}={v}"))).arg("--").arg(program).args(args);
     // Steam's own libraries are not for the rest of the system.
     unit.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
     if quiet(&mut unit) {
-        return log::info!("[launcher] started");
+        return Some(true);
     }
     let mut alone = Command::new("setsid");
-    alone.arg("-f").arg(program).arg("--hidden").env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD").process_group(0);
-    if quiet(&mut alone) {
-        log::info!("[launcher] started without systemd");
-    } else {
-        log::warn!("[launcher] it can't be started");
-    }
+    alone.arg("-f").arg(program).args(args).env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD").process_group(0);
+    quiet(&mut alone).then_some(false)
 }
 
 fn thread(name: &str, work: impl FnOnce() + Send + 'static) {
