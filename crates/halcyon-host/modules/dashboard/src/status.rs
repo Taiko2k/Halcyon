@@ -29,6 +29,8 @@ const POLL_NS: u64 = 20_000_000_000;
 pub const LOW_PERCENT: u8 = 20;
 /// How often the graphics memory is asked for.
 const MEMORY_POLL_NS: u64 = 2_000_000_000;
+/// How far the baseline of a line of text (Inter) lies below its middle, in text sizes.
+const BASELINE: f32 = 0.364;
 /// Percent of the graphics memory in use from which the bar is amber, then red.
 const TIGHT_PERCENT: u64 = 80;
 const FULL_PERCENT: u64 = 92;
@@ -265,7 +267,11 @@ impl Status {
         let row = ui.add(root, Div::new().row().items(Align::CENTER).gap(ui.dim("status.gap")).pad(ui.dim("status.pad")));
         let time = ui.add(row, floating(Div::new()));
         self.clock = Some(ui.label(time, &crate::model::clock_text(self.language, self.twelve, self.time.0, self.time.1), "status_clock"));
-        let date = ui.add(row, floating(Div::new()));
+        // The row centres its parts; the date goes lower, to stand on the clock's baseline.
+        // In whole pixels, as the layout rounds.
+        let drop = (ui.text_style("status_clock").size - ui.text_style("status_date").size) * BASELINE;
+        let lowered = ui.add(row, Div::new().pad_ltrb(0.0, (2.0 * drop).ceil(), 0.0, 0.0));
+        let date = ui.add(lowered, floating(Div::new()));
         self.date = Some(ui.label(date, &date_text(self.language, self.time.0, self.time.1), "status_date"));
         let [h, w, head_w, gap, group, radius] = ["bar_h", "bar_w", "bar_head_w", "bar_gap", "bar_group", "bar_radius"].map(|d| ui.dim(&format!("status.{d}")));
         if !self.batteries.is_empty() {
