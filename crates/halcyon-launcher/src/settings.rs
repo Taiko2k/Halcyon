@@ -7,7 +7,7 @@ use gtk::prelude::*;
 use gtk::{glib, pango};
 
 use crate::app::{self, Act, View, Vr};
-use crate::config::{Config, Kind, LIGHTHOUSE, OpenVr, Runtime, SETTINGS, Setting};
+use crate::config::{Config, Kind, LIGHTHOUSE, MODE, OpenVr, Runtime, SETTINGS, Setting};
 use crate::icon::{self, Icon};
 use crate::runtime;
 use crate::window::{button, label, round, set_class};
@@ -167,6 +167,8 @@ impl Row {
                 s.set_sensitive(!missing);
             }
             (Control::Choice(d, all), _) => {
+                let unknown = self.setting.key() == MODE && v.modes.is_empty();
+                self.about.set_text(if unknown { "Launch VR once to list modes" } else { self.setting.about });
                 let at = value.and_then(|v| all.borrow().iter().position(|(a, _)| a == v)).unwrap_or(0);
                 d.set_selected(at as u32);
             }

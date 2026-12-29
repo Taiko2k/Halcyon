@@ -806,7 +806,7 @@ mod tests {
         v.plugins[0].trouble = Some("Install the GNOME extension first".into());
         take("missing", MAIN, &v);
         take("settings-missing", SETTINGS, &v);
-        take("settings", SETTINGS, &off);
+        take("settings", SETTINGS, &View { modes: vec![], ..view(Vr::Off) });
         let mut v = view(Vr::On(true));
         v.stale = true;
         v.there.openvr = [true, false];
