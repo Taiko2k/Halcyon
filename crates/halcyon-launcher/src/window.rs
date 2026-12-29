@@ -335,7 +335,9 @@ impl Pages {
         self.go(if self.at() == ADVANCED { SETTINGS } else { MAIN });
     }
 
-    /// Makes the window as high as `parts` together, if that has changed since. The user can still change it.
+    /// Makes the window as high as `parts` together, if that has changed since. Nothing else
+    /// changes its size: Halcyon's dashboard shows a window that can't be resized as large as it is, and
+    /// stretches others to its own size, which this would undo each time.
     fn fit(&self, parts: &[&gtk::Box]) {
         let head = self.heads.measure(gtk::Orientation::Vertical, wide()).1;
         let high = parts.iter().map(|p| p.measure(gtk::Orientation::Vertical, wide()).1).sum::<i32>() + head;
@@ -421,7 +423,7 @@ impl Window {
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
         }
-        let window = gtk::Window::builder().title("Halcyon").default_width(wide()).default_height(px(490)).build();
+        let window = gtk::Window::builder().title("Halcyon").default_width(wide()).default_height(px(490)).resizable(false).build();
         window.add_css_class("launcher");
         let heads = gtk::Stack::builder().hhomogeneous(true).build();
         let stack = gtk::Stack::builder().vhomogeneous(false).build();
