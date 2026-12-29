@@ -3,8 +3,9 @@
 //!
 //! The offset used is the TRACKING ORIGIN offset (`mnd_root_{get,set}_tracking_origin_offset`):
 //! it moves every device relative to the world root, so all apps and the floor move together.
-//! The same translation is written to every tracking origin; each origin's rotation is kept.
-//! The final translation is saved to ~/.config/halcyon/playspace.json and re-applied at startup.
+//! Every origin moves by the same amount from where it is, so that devices of different tracking
+//! systems stay aligned with each other. The first origin's translation is saved to
+//! ~/.config/halcyon/playspace.json and restored at startup.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
@@ -31,19 +32,33 @@ pub struct PlaySpace {
     get: GetOff,
     set: SetOff,
     pub origins: u32,
-    /// Start of the current grab: located hand position (world), applied translation, per origin.
     grab: Option<Grab>,
-    /// Translation currently applied (what we last wrote).
-    pub current: [f32; 3],
     lib: *mut c_void,
     /// Clients whose inputs we blocked (undone on drop / unblock).
     blocked: Vec<u32>,
 }
 
 struct Grab {
+    /// Where the hand was located at the start.
     hand_world: [f32; 3],
-    start_t: Vec<[f32; 3]>,
-    start_cur: [f32; 3],
+    /// Every origin's offset at the start.
+    start: Vec<MndPose>,
+    /// How far they have been moved since.
+    shift: [f32; 3],
+}
+
+impl Grab {
+    /// The first origin's translation now.
+    fn translation(&self) -> [f32; 3] {
+        moved(self.start.first().copied().unwrap_or_default(), self.shift).p
+    }
+}
+
+fn moved(mut pose: MndPose, by: [f32; 3]) -> MndPose {
+    for (p, d) in pose.p.iter_mut().zip(by) {
+        *p += d;
+    }
+    pose
 }
 
 type UpdateClients = unsafe extern "C" fn(*mut c_void) -> i32;
@@ -134,10 +149,9 @@ impl PlaySpace {
             }
         }
         log::info!("[playspace] libmonado loaded from {used}; {n} tracking origin(s): {names:?}");
-        let mut ps = Self { root, destroy, get, set, origins: n, grab: None, current: [0.0; 3], lib: h, blocked: Vec::new() };
+        let ps = Self { root, destroy, get, set, origins: n, grab: None, lib: h, blocked: Vec::new() };
         if n > 0 {
             if let Ok(o) = ps.offsets() {
-                ps.current = o[0].p;
                 log::info!("[playspace] current tracking-origin offsets: {:?}", o.iter().map(|p| (p.p, p.q)).collect::<Vec<_>>());
             }
         } else {
@@ -203,49 +217,51 @@ impl PlaySpace {
         Ok(v)
     }
 
-    /// Sets this translation on every origin (rotation kept).
-    pub fn set_translation(&mut self, t: [f32; 3]) -> Result<()> {
-        let cur = self.offsets()?;
-        for (i, mut p) in cur.into_iter().enumerate() {
-            p.p = t;
-            let r = unsafe { (self.set)(self.root, i as u32, &p) };
+    /// Moves every origin by `by` from `start`.
+    fn shift(&self, start: &[MndPose], by: [f32; 3]) -> Result<()> {
+        for (i, pose) in start.iter().enumerate() {
+            let r = unsafe { (self.set)(self.root, i as u32, &moved(*pose, by)) };
             if r != 0 {
                 bail!("mnd_root_set_tracking_origin_offset({i}) failed ({r})");
             }
         }
-        self.current = t;
         Ok(())
+    }
+
+    /// Moves all origins so that the first one has this translation.
+    fn restore(&self, t: [f32; 3]) -> Result<()> {
+        let start = self.offsets()?;
+        let Some(first) = start.first() else { bail!("Monado reports no tracking origins") };
+        self.shift(&start, std::array::from_fn(|k| t[k] - first.p[k]))
     }
 
     pub fn begin_grab(&mut self, hand_world: [f32; 3]) -> Result<()> {
-        let start_t = self.offsets()?.iter().map(|p| p.p).collect();
-        self.grab = Some(Grab { hand_world, start_t, start_cur: self.current });
-        log::info!("[playspace] grab start: hand at {:?}, offset {:?}", hand_world, self.current);
+        // Another program may have changed the offsets since the last grab.
+        let grab = Grab { hand_world, start: self.offsets()?, shift: [0.0; 3] };
+        log::info!("[playspace] grab start: hand at {:?}, offset {:?}", hand_world, grab.translation());
+        self.grab = Some(grab);
         Ok(())
     }
 
-    /// The hand is at `hand_world` (located in the app's reference space, which includes the
-    /// offset we applied). Physical hand delta = (now - now_offset) - (start - start_offset);
-    /// the world follows the hand, so the origin offset moves by minus that delta.
+    /// The hand is at `hand_world`, located in the app's reference space, so the shift so far is
+    /// in it. The world follows the hand: the origins move against the hand's own movement.
     pub fn update_grab(&mut self, hand_world: [f32; 3]) -> Result<[f32; 3]> {
         let Some(g) = &self.grab else { bail!("no grab") };
-        let mut t = [0.0f32; 3];
-        for k in 0..3 {
-            let phys = (hand_world[k] - self.current[k]) - (g.hand_world[k] - g.start_cur[k]);
-            t[k] = g.start_t[0][k] - phys;
+        let by: [f32; 3] = std::array::from_fn(|k| g.hand_world[k] - (hand_world[k] - g.shift[k]));
+        if (0..3).any(|k| (by[k] - g.shift[k]).abs() > 0.0005) {
+            self.shift(&g.start, by)?;
+            if let Some(g) = &mut self.grab {
+                g.shift = by;
+            }
         }
-        let moved = (0..3).any(|k| (t[k] - self.current[k]).abs() > 0.0005);
-        if moved {
-            self.set_translation(t)?;
-        }
-        Ok(t)
+        Ok(self.grab.as_ref().map(Grab::translation).unwrap_or_default())
     }
 
     pub fn end_grab(&mut self) -> Option<[f32; 3]> {
-        self.grab.take().map(|_| self.current)
+        self.grab.take().map(|g| g.translation())
     }
 
-    /// Re-applies the saved offset (call at startup).
+    /// Restores the saved offset (call at startup).
     pub fn apply_saved(&mut self) {
         let path = config_path();
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -259,7 +275,7 @@ impl PlaySpace {
                     log::error!("[playspace] {} has no 3-element \"translation\"", path.display());
                     return;
                 }
-                match self.set_translation([a[0], a[1], a[2]]) {
+                match self.restore([a[0], a[1], a[2]]) {
                     Ok(()) => log::info!("[playspace] reapplied saved offset {:?} from {}", [a[0], a[1], a[2]], path.display()),
                     Err(e) => log::error!("[playspace] reapplying the saved offset FAILED: {e:#}"),
                 }
@@ -498,6 +514,70 @@ impl Batteries {
         }
         sort_batteries(&mut out);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod playspace_tests {
+    use super::*;
+
+    unsafe extern "C" fn get(root: *mut c_void, i: u32, out: *mut MndPose) -> i32 {
+        unsafe { *out = (&*root.cast::<Vec<MndPose>>())[i as usize] };
+        0
+    }
+
+    unsafe extern "C" fn set(root: *mut c_void, i: u32, pose: *const MndPose) -> i32 {
+        unsafe { (&mut *root.cast::<Vec<MndPose>>())[i as usize] = *pose };
+        0
+    }
+
+    unsafe extern "C" fn destroy(root: *mut *mut c_void) {
+        drop(unsafe { Box::from_raw((*root).cast::<Vec<MndPose>>()) });
+    }
+
+    fn space(origins: &[[f32; 3]]) -> PlaySpace {
+        let all: Vec<_> = origins.iter().map(|p| MndPose { q: [0.0, 0.6, 0.0, 0.8], p: *p }).collect();
+        let root = Box::into_raw(Box::new(all)).cast();
+        PlaySpace { root, destroy, get, set, origins: origins.len() as u32, grab: None, lib: std::ptr::null_mut(), blocked: Vec::new() }
+    }
+
+    fn at(s: &PlaySpace) -> Vec<[f32; 3]> {
+        let all = s.offsets().unwrap();
+        assert!(all.iter().all(|o| o.q == [0.0, 0.6, 0.0, 0.8]), "the rotation stays");
+        all.iter().map(|o| o.p).collect()
+    }
+
+    #[test]
+    fn a_drag_keeps_the_origins_aligned() {
+        let mut s = space(&[[0.0; 3], [2.0, 0.5, -1.0]]);
+        s.begin_grab([1.0, 1.0, 1.0]).unwrap();
+        // The hand moves by 0.5 and then rests. It is located with the shift so far.
+        for x in [1.5, 1.0, 1.0] {
+            assert_eq!(s.update_grab([x, 1.0, 1.0]).unwrap(), [-0.5, 0.0, 0.0]);
+        }
+        assert_eq!(at(&s), [[-0.5, 0.0, 0.0], [1.5, 0.5, -1.0]]);
+        assert_eq!(s.end_grab(), Some([-0.5, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_drag_starts_from_where_the_origins_are() {
+        let mut s = space(&[[0.0; 3]]);
+        s.begin_grab([0.0; 3]).unwrap();
+        s.end_grab();
+        // Another program moves it by 3 m.
+        unsafe { set(s.root, 0, &MndPose { q: [0.0, 0.6, 0.0, 0.8], p: [3.0, 0.0, 0.0] }) };
+        s.begin_grab([3.0, 0.0, 0.0]).unwrap();
+        assert_eq!(s.update_grab([3.25, 0.0, 0.0]).unwrap(), [2.75, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn restoring_keeps_the_origins_aligned() {
+        let s = space(&[[1.0, 0.0, 0.0], [3.0, 0.5, 0.0]]);
+        // The second time, nothing is left to do.
+        for _ in 0..2 {
+            s.restore([0.0, 0.25, 0.0]).unwrap();
+            assert_eq!(at(&s), [[0.0, 0.25, 0.0], [2.0, 0.75, 0.0]]);
+        }
     }
 }
 
