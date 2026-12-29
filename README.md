@@ -19,7 +19,7 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Dictation support
  - Audio device patchbay with auto switching
 
-Note: This is an experimental vibe-code project.
+Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible.
 
 ## Build and run
 
