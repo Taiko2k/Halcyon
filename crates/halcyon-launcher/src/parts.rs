@@ -12,6 +12,8 @@ use gtk::gio::prelude::*;
 use serde_json::{Value, json};
 use zbus::zvariant::OwnedValue;
 
+use crate::overlays::{self, Overlay};
+
 const UUID: &str = "halcyon@halcyon.local";
 const STEAMVR_KEY: &str = "org.halcyon.host";
 /// Of the shell's states of an extension.
@@ -150,10 +152,6 @@ impl Places {
         let list = read(&self.config.join("openvr/openvrpaths.vrpath"))?;
         list["config"].as_array()?.iter().filter_map(Value::as_str).map(PathBuf::from).find(|p| p.is_dir())
     }
-
-    fn autostart(&self) -> Option<PathBuf> {
-        Some(self.steamvr()?.join(format!("vrappconfig/{STEAMVR_KEY}.vrappconfig")))
-    }
 }
 
 pub fn read(file: &Path) -> Option<Value> {
@@ -215,6 +213,18 @@ impl Parts {
         !self.later.is_empty()
     }
 
+    /// SteamVR's other overlays.
+    pub fn overlays(&self) -> Vec<Overlay> {
+        self.places.steamvr().map(|f| overlays::find(&f, STEAMVR_KEY)).unwrap_or_default()
+    }
+
+    pub fn set_overlay(&self, key: &str, on: bool) -> Result<(), String> {
+        if Part::SteamVr.keeper().is_some_and(|k| !processes(k).is_empty()) {
+            return Err("Quit SteamVR first".into());
+        }
+        overlays::set(&self.places.steamvr().ok_or("Start SteamVR once first")?, key, on)
+    }
+
     pub fn look(&self, part: Part) -> Look {
         let state = if self.later.contains_key(&part) { State::Wait } else { self.state(part) };
         let old = part == Part::Gnome && state == State::On && self.old();
@@ -270,7 +280,7 @@ impl Parts {
                 if !same(Path::new(program), &p.programs.join("halcyon-host")) {
                     return State::Broken;
                 }
-                on(p.autostart().and_then(|f| read(&f)).is_some_and(|v| v["autolaunch"] == true))
+                on(overlays::starts(&folder, STEAMVR_KEY))
             }
         }
     }
@@ -440,10 +450,7 @@ impl Parts {
                 write(&file, &conf)
             }
             Part::SteamVr => {
-                let file = p.autostart().ok_or("Start SteamVR once first")?;
-                let mut conf = read(&file).filter(Value::is_object).unwrap_or_else(|| json!({"last_launch_time": "0"}));
-                conf["autolaunch"] = on.into();
-                write(&file, &conf)
+                overlays::set(&p.steamvr().ok_or("Start SteamVR once first")?, STEAMVR_KEY, on)
             }
         }
     }

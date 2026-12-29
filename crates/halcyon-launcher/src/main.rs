@@ -6,6 +6,7 @@ mod config;
 mod devices;
 mod icon;
 mod jobs;
+mod overlays;
 mod parts;
 mod plugins;
 mod runtime;

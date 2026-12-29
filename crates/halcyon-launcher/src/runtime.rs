@@ -273,7 +273,8 @@ impl Session {
         gone
     }
 
-    fn runtime(&self) -> Runtime {
+    /// What was started here last.
+    pub fn runtime(&self) -> Runtime {
         if self.note["runtime"] == Runtime::SteamVr.name() { Runtime::SteamVr } else { Runtime::Monado }
     }
 

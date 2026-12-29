@@ -17,6 +17,7 @@ use halcyon_jobs::temp::Temp;
 use crate::config::{Config, HALCYON, OpenVr, Runtime};
 use crate::devices::{self, Device, Link};
 use crate::jobs::{Jobs, Shown, State as Job, World, thread};
+use crate::overlays::Overlay;
 use crate::parts::{self, Look, Part, Parts, Places, State, Want};
 use crate::plugins::{self, Plugin};
 use crate::runtime::{self, STOP, STOPPED, Session, Started};
@@ -109,7 +110,10 @@ pub struct View {
     /// The runtime that runs doesn't say which devices there are.
     pub deviceless: bool,
     pub devices: Vec<Device>,
+    /// Halcyon, then what starts with the chosen runtime.
     pub plugins: Vec<Extra>,
+    /// All but Halcyon can't be changed while SteamVR runs.
+    pub locked: bool,
     /// The headset's display modes, once Monado has listed them.
     pub modes: Vec<String>,
     /// VR runs with other settings than these.
@@ -146,6 +150,14 @@ impl There {
     }
 }
 
+impl Now {
+    /// SteamVR is chosen and knows Halcyon: then SteamVR's setting says whether Halcyon starts.
+    fn registered(&self) -> Option<State> {
+        let state = self.parts.get(&Part::SteamVr)?.state;
+        (self.config.runtime == Runtime::SteamVr && matches!(state, State::On | State::Off)).then_some(state)
+    }
+}
+
 #[derive(Clone, Default)]
 struct Now {
     /// Halcyon's.
@@ -157,7 +169,9 @@ struct Now {
     devices: Vec<Device>,
     config: Config,
     there: There,
+    /// For Monado. SteamVR starts its overlays itself.
     plugins: Vec<Plugin>,
+    overlays: Vec<Overlay>,
     parts: BTreeMap<Part, Look>,
     working: Option<Part>,
     /// VR is being started or ended.
@@ -173,6 +187,8 @@ struct Now {
 enum Ask {
     Look,
     Set(Part, Want),
+    /// One of SteamVR's, by its key.
+    Overlay(String, bool),
 }
 
 pub struct App {
@@ -241,10 +257,14 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         icon: String::new(),
         there: true,
         // It may have been started elsewhere, or have ended.
-        on: if matches!(vr, Vr::On(_)) || running { running } else { now.config.has(HALCYON) },
-        trouble: now.troubles.get(HALCYON).cloned().filter(|_| !running).or_else(|| first(bridge)),
+        on: if matches!(vr, Vr::On(_)) || running { running } else { now.registered().map_or_else(|| now.config.has(HALCYON), |s| s == State::On) },
+        trouble: now.troubles.get(HALCYON).cloned().filter(|_| !running).or_else(|| first(bridge)).or_else(|| {
+            now.registered()?;
+            now.parts.get(&Part::SteamVr)?.trouble.clone()
+        }),
     };
-    let others = now.plugins.iter().map(|p| Extra {
+    let steamvr = now.config.runtime == Runtime::SteamVr;
+    let plugins = now.plugins.iter().map(|p| Extra {
         id: p.id.clone(),
         name: p.name.clone(),
         about: p.about.clone(),
@@ -254,12 +274,24 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         there: p.there,
         trouble: now.troubles.get(&p.id).cloned(),
     });
+    let overlays = now.overlays.iter().map(|o| Extra {
+        id: o.key.clone(),
+        name: o.name.clone(),
+        about: o.about.clone(),
+        // Few have a picture of their own, but the same program may be a plugin, too.
+        icon: Some(&o.icon).filter(|i| !i.is_empty()).or_else(|| Some(&now.plugins.iter().find(|p| p.name.eq_ignore_ascii_case(&o.name))?.icon)).cloned().unwrap_or_default(),
+        on: o.on,
+        there: true,
+        trouble: now.troubles.get(&o.key).cloned(),
+    });
+    let others: Vec<_> = if steamvr { overlays.collect() } else { plugins.collect() };
     View {
         vr,
         notice,
         deviceless: now.runtime == Some(Runtime::SteamVr),
         devices: now.devices.clone(),
         plugins: std::iter::once(halcyon).chain(others).collect(),
+        locked: steamvr && now.runtime == Some(Runtime::SteamVr),
         modes: now.modes.clone(),
         stale: now.busy.is_none() && now.started.as_ref().is_some_and(|s| s.runtime != now.config.runtime || (s.runtime == Runtime::Monado && s.with != now.config.environment())),
         config: now.config.clone(),
@@ -374,7 +406,8 @@ impl App {
             openvr: OpenVr::ALL.map(|o| runtime::openvr(o, &self.shared).is_some()),
         };
         let found = plugins::find(&plugins::folders(&self.shared));
-        self.set(|n| (n.parts, n.there, n.plugins) = (all, there, found));
+        let overlays = parts.overlays();
+        self.set(|n| (n.parts, n.there, n.plugins, n.overlays) = (all, there, found, overlays));
         // Something is being started or ended otherwise, and tells of it itself.
         match self.session.try_lock() {
             Ok(mut s) => self.check(&mut s),
@@ -385,7 +418,7 @@ impl App {
 
     /// How VR stands.
     fn check(&self, s: &mut Session) {
-        let ended = s.tidy(&self.after());
+        let ended = s.tidy(&self.after(s));
         s.learn();
         // SteamVR has its own ways to say so, and to be ended.
         let why = (ended == Some(Runtime::Monado)).then(|| s.why());
@@ -475,10 +508,10 @@ impl App {
         let (bridge, own, found) = {
             let mut n = self.now.lock().unwrap();
             n.troubles.clear();
-            let state = |p| n.parts.get(&p).map_or(State::None, |l| l.state);
-            // SteamVR starts Halcyon by itself then.
-            let own = config.runtime == Runtime::SteamVr && state(Part::SteamVr) == State::On;
-            (state(parts::bridge()), own, n.plugins.clone())
+            let bridge = n.parts.get(&parts::bridge()).map_or(State::None, |l| l.state);
+            // SteamVR starts Halcyon by itself then, or is not to; and its overlays.
+            let own = config.runtime == Runtime::SteamVr && n.registered().is_some();
+            (bridge, own, if config.runtime == Runtime::Monado { n.plugins.clone() } else { Vec::new() })
         };
         for p in found.iter().filter(|p| p.there && !p.after && config.has(&p.id)) {
             if let Err(why) = s.start_plugin(p, wait_for) {
@@ -493,14 +526,17 @@ impl App {
     }
 
     /// What starts when VR has ended.
-    fn after(&self) -> Vec<Plugin> {
+    fn after(&self, s: &Session) -> Vec<Plugin> {
+        if s.runtime() != Runtime::Monado {
+            return Vec::new();
+        }
         let n = self.now.lock().unwrap();
         n.plugins.iter().filter(|p| p.there && p.after && n.config.has(&p.id)).cloned().collect()
     }
 
     fn halt(&self, s: &mut Session) {
         self.end();
-        s.stop(&self.after());
+        s.stop(&self.after(s));
         self.now.lock().unwrap().ending = false;
     }
 
@@ -531,8 +567,20 @@ impl App {
     }
 
     fn plugin(self: &Arc<Self>, id: String, on: bool) {
-        self.choose(|c| c.plugin(&id, on));
         let n = self.now.lock().unwrap().clone();
+        if n.overlays.iter().any(|o| o.key == id) {
+            self.set(|n| n.overlays.iter_mut().filter(|o| o.key == id).for_each(|o| o.on = on));
+            let _ = self.asks.send(Ask::Overlay(id, on));
+            return;
+        }
+        if id != HALCYON || n.registered().is_none() {
+            self.choose(|c| c.plugin(&id, on));
+        } else if n.runtime.is_none() && n.pid.is_none() && self.host.now().is_none() {
+            // The same as in the setup. While VR runs, the switch is only for now.
+            self.set(|n| n.parts.entry(Part::SteamVr).or_default().state = if on { State::On } else { State::Off });
+            act(Act::Set(Part::SteamVr, if on { Want::On } else { Want::Off }));
+            return;
+        }
         if id == HALCYON {
             if on && n.runtime.is_some() && n.pid.is_none() {
                 self.work(None, |me, _| { me.begin(None); Ok(()) });
@@ -545,7 +593,7 @@ impl App {
         let Some(p) = n.plugins.into_iter().find(|p| p.id == id && p.there) else { return };
         if !on {
             self.work(None, move |_, s| { s.stop_plugin(&id); Ok(()) });
-        } else if n.runtime.is_some() && !p.after {
+        } else if n.runtime == Some(Runtime::Monado) && !p.after {
             self.work(None, move |me, s| {
                 if let Err(why) = s.start_plugin(&p, wait_for) {
                     me.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
@@ -864,6 +912,15 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
                 parts.set(part, want);
                 me.now.lock().unwrap().working = None;
             }
+            Ok(Ask::Overlay(key, on)) => {
+                let done = parts.set_overlay(&key, on);
+                let mut n = me.now.lock().unwrap();
+                n.troubles.remove(&key);
+                if let Err(why) = done {
+                    log::warn!("{key}: {why}");
+                    n.troubles.insert(key, why);
+                }
+            }
             Ok(Ask::Look) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -918,6 +975,32 @@ mod tests {
         assert!(!view(&n, None, vec![]).stale);
         n.config.runtime = Runtime::SteamVr;
         assert!(view(&n, None, vec![]).stale);
+    }
+
+    #[test]
+    fn each_runtime_has_its_own_list() {
+        let plugin = Plugin { id: "a.desktop".into(), name: "Same".into(), about: String::new(), icon: "/a.png".into(), run: vec![], after: false, there: true };
+        let overlay = |key: &str, name: &str, on| Overlay { key: key.into(), name: name.into(), about: String::new(), icon: String::new(), on };
+        let mut n = Now { plugins: vec![plugin], overlays: vec![overlay("x.other", "Other", true), overlay("x.same", "same", false)], ..now(State::On, None) };
+        n.config.plugins = vec![HALCYON.into(), "a.desktop".into()];
+        let list = |n: &Now| view(n, None, vec![]).plugins.into_iter().map(|p| (p.id, p.on)).collect::<Vec<_>>();
+        let is = |id: &str, on| (id.to_owned(), on);
+        assert_eq!(list(&n), [is(HALCYON, true), is("a.desktop", true)]);
+        n.config.runtime = Runtime::SteamVr;
+        assert_eq!(list(&n), [is(HALCYON, true), is("x.other", true), is("x.same", false)]);
+        assert_eq!(view(&n, None, vec![]).plugins[2].icon, "/a.png");
+        // Once SteamVR knows Halcyon, its setting counts; for Monado it doesn't.
+        n.parts.insert(Part::SteamVr, Look { state: State::Off, ..Look::default() });
+        assert_eq!(list(&n)[0], is(HALCYON, false));
+        n.config.runtime = Runtime::Monado;
+        assert_eq!(list(&n)[0], is(HALCYON, true));
+        // Only SteamVR's list is locked, and only while it runs.
+        n.runtime = Some(Runtime::SteamVr);
+        assert!(!view(&n, None, vec![]).locked);
+        n.config.runtime = Runtime::SteamVr;
+        assert!(view(&n, None, vec![]).locked);
+        n.runtime = Some(Runtime::Monado);
+        assert!(!view(&n, None, vec![]).locked);
     }
 
     #[test]

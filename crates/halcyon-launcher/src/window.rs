@@ -372,6 +372,7 @@ pub struct Window {
     grid: gtk::Grid,
     dials: RefCell<Vec<(Kind, Dial)>>,
     plugins: gtk::Box,
+    locked: gtk::Label,
     plugin_rows: RefCell<Vec<(Extra, PluginRow)>>,
     main: gtk::Box,
     settings: Page,
@@ -520,6 +521,9 @@ impl Window {
         let plugins = gtk::Box::new(gtk::Orientation::Vertical, 0);
         plugins.add_css_class("plugins");
         main.append(&plugins);
+        let locked = label("no-tray");
+        locked.set_text("Quit SteamVR to change its overlays");
+        main.append(&locked);
         let tray = gtk::Label::new(Some("No tray found"));
         tray.add_css_class("no-tray");
         main.append(&tray);
@@ -566,7 +570,7 @@ impl Window {
         });
         Self {
             window, pages, menu, launch, state, dot, running, elsewhere, stop, notice, none, why_none, grid, dials: RefCell::default(),
-            plugins, plugin_rows: RefCell::default(), main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
+            plugins, locked, plugin_rows: RefCell::default(), main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
         }
     }
 
@@ -674,7 +678,8 @@ impl Window {
             rows.iter().for_each(|(_, r)| self.plugins.append(&r.all));
         }
         let busy = matches!(v.vr, Vr::Starting | Vr::Stopping);
-        rows.iter().zip(&v.plugins).for_each(|((_, r), p)| r.show(p, busy));
+        rows.iter().zip(&v.plugins).enumerate().for_each(|(i, ((_, r), p))| r.show(p, busy || (v.locked && i > 0)));
+        self.locked.set_visible(v.locked && rows.len() > 1);
     }
 
     fn show_jobs(&self, jobs: &[Shown]) {
@@ -750,6 +755,7 @@ mod tests {
             deviceless: false,
             devices: vec![],
             plugins: vec![extra("halcyon", "Halcyon Dashboard", true), extra(OPENHOUSE, "openhouse", true), extra("b.desktop", "WayVR", false)],
+            locked: false,
             modes: vec!["5088×2544, 75 Hz".into(), "3840×1920, 90 Hz".into()],
             stale: false,
             running: false,
@@ -812,6 +818,11 @@ mod tests {
         take("missing", MAIN, &v);
         take("settings-missing", SETTINGS, &v);
         take("settings", SETTINGS, &View { modes: vec![], ..view(Vr::Off) });
+        let mut v = view(Vr::Off);
+        v.config.runtime = Runtime::SteamVr;
+        take("steamvr", MAIN, &v);
+        (v.vr, v.locked, v.deviceless) = (Vr::On(true), true, true);
+        take("steamvr-running", MAIN, &v);
         let mut v = view(Vr::On(true));
         v.stale = true;
         v.there.openvr = [true, false];
