@@ -250,7 +250,7 @@ def main():
         f.writelines(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in PREFS.items())
     spawn("firefox", ["firefox", "--new-instance", "--profile", TMP + "/profile", base + "/one"])
     spawn("editor", [sys.executable, "-c", EDITOR])
-    spawn("host", [BIN + "/halcyon-host", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "1920x1200"], cwd=ROOT)
+    spawn("host", [BIN + "/halcyon-host", "--dev", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "1920x1200"], cwd=ROOT)
     if PART == "gnome":
         time.sleep(0.5)
         subprocess.run(["gdbus", "call", "--session", "-d", "org.gnome.Shell", "-o", "/org/gnome/Shell", "-m", "org.gnome.Shell.Eval",

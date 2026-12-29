@@ -32,7 +32,7 @@ cannot find `libopenvr_api.so`. The client needs the interfaces listed in the
 Halcyon opens in front of you, wherever you are by then. If it is already open, its dashboard tab brings it there.
 
 Halcyon starts hidden on SteamVR. Select its dashboard tab and dismiss the SteamVR
-dashboard, press Enter in the host terminal, or run `target/host/release/halcyonctl toggle`.
+dashboard, or press Enter in the host terminal.
 The system button stays with SteamVR. Rebind **Toggle Halcyon** in SteamVR Input
 if the default is unsuitable. A short press toggles Halcyon. Holding for 0.8 seconds
 takes a screenshot when the shortcut is enabled and Halcyon is visible.
@@ -132,7 +132,7 @@ Every layer costs the runtime time in every frame. Monado gives itself 3 ms per 
 - `files/scaffolds.rs`: gizmos and menu items of scaffolds (`scaffolds/`, programs run by `halcyon-scaffold`; `HALCYON_SCAFFOLDS` names another folder of built-in ones). `files/errands.rs`: added menu items, tasks from gizmos to the chosen agent (only after the user's yes). `files/printer.rs`: the photo printer's 3D body, from `halcyon-models`: where its parts are, how they move, and how pictures leave it; `files/look/deck.rs`: what is written on it.
 - `haptics.rs`: an OpenXR haptic action per hand; hover on a new dock object, clicks, `CommandKind::Haptic` from modules; settings on the command line.
 - `modules/agent`: transcript widget, bubbles, stop button (halcyon-ui). The host feeds it `Voice`, `Agent` and `OrbPose` BusSignals (Topic::Bridge); it answers with `CommandKind::Host` (`agent.stop`, `agent.approve`) and haptics.
-- `halcyonctl voice ...` drives all of it without a headset (TESTING.md section 8).
+- `halcyonctl voice ...` drives all of it without a headset, with `--dev` (TESTING.md section 8).
 
 **Dashboard: module / host split.** The `dashboard` module owns the rules, the host owns the pixels and the input:
 - The host forwards the extension's state to modules subscribed to `Topic::Bridge` as `BusSignal`s: `ItemsChanged` (body: the `ListItems` JSON, each item with `"icon_ok"`: the host found an icon file) and `LayoutChanged` (the layout JSON). It also sends `Theme` (the theme TOML, at load and on change), `Clock` (once a second), `OverlayVisible` / `OverGame`. A (re)loaded module gets all of it again.
@@ -160,13 +160,13 @@ CARGO_TARGET_DIR=target/host cargo build --release -p halcyon-host
    cargo build --release --target wasm32-unknown-unknown)
 tools/halcyon-host-run.sh            # extension path (first run: GNOME consent dialog)
 tools/halcyon-host-run.sh --direct   # Mutter RecordVirtual, no extension, no input
-target/host/release/halcyon-host --fake-bridge --fake-aim  # XR, canned apps, test texture, no GNOME
-target/host/release/halcyon-host --headless --fake-bridge --fake-aim   # no XR at all (CI / dev)
+target/host/release/halcyon-host --dev --fake-bridge --fake-aim  # XR, canned apps, test texture, no GNOME
+target/host/release/halcyon-host --dev --headless --fake-bridge --fake-aim   # no XR at all (CI / dev)
 ```
 
 `--help` lists the options. `tools/install-envision-host-plugin.sh` registers tools/halcyon-host-run.sh in Envision as "Halcyon (host)" (`~/.local/share/applications/halcyon-host.desktop`). The log is appended to `$XDG_RUNTIME_DIR/halcyon-host.log`. The bridge token lives in `~/.config/halcyon/halcyon-host-token`.
 
-**`--fake-bridge`.** Replaces the extension: a canned app list (Files, Text Editor, Console, Calculator, Settings, and a running "Test App" without icon), an emulation of the extension's window handling and tiling rules, and a generated test texture as the stream (one coloured panel per tile with a grid, a centre cross and its number as blocks). Pointer calls are logged. With `--fake-aim`, `halcyonctl aim dock:X,Y | win:N,X,Y` and `halcyonctl click [left|right]` drive the fake right controller, which is how the dock was tested without a headset (TESTING.md).
+**`--fake-bridge`.** Replaces the extension: a canned app list (Files, Text Editor, Console, Calculator, Settings, and a running "Test App" without icon), an emulation of the extension's window handling and tiling rules, and a generated test texture as the stream (one coloured panel per tile with a grid, a centre cross and its number as blocks). Pointer calls are logged. With `--dev --fake-aim`, `halcyonctl aim dock:X,Y | win:N,X,Y` and `halcyonctl click [left|right]` drive the fake right controller, which is how the dock was tested without a headset (TESTING.md).
 
 **Hot reload.** It runs off the frame thread and watches:
 - `shaders/`, or `--shader-dir`. Shaders are recompiled on the watcher thread. If that fails, the old pipelines stay in use.
@@ -175,6 +175,8 @@ target/host/release/halcyon-host --headless --fake-bridge --fake-aim   # no XR a
 - the theme file.
 
 ## Dev control (`org.halcyon.Dev`, `halcyonctl`)
+
+Off unless the host is started with `--dev` (`tools/halcyon-host-run.sh --dev`): every program on the session bus can use it, without being asked about as by the bridge. `halcyonctl voice say` and `voice approve` also need `--fake-agent`, so that no agent can allow its own requests.
 
 | Method | halcyonctl | Returns |
 |---|---|---|

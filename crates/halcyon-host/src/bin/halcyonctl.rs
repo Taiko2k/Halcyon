@@ -1,4 +1,5 @@
-//! halcyonctl: command line for the host's dev control interface (org.halcyon.Dev).
+//! halcyonctl: command line for the host's dev control interface (org.halcyon.Dev), which it has
+//! only when started with `--dev`. `voice say` and `voice approve` also need `--fake-agent`.
 //!
 //!   halcyonctl capture [DIR]    CaptureEyes (default DIR: $XDG_RUNTIME_DIR/halcyon-capture)
 //!   halcyonctl screenshot       Screenshot: Halcyon's own view into $XDG_PICTURES_DIR/Halcyon, prints the path
@@ -30,6 +31,9 @@ fn main() {
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let conn = zbus::blocking::Connection::session().context("session bus")?;
+    if !zbus::blocking::fdo::DBusProxy::new(&conn)?.name_has_owner(BUS.try_into()?)? {
+        bail!("no dev control: halcyon-host is not running, or was started without --dev");
+    }
     let proxy = zbus::blocking::Proxy::new(&conn, BUS, PATH, IFACE)?;
     let s = |m: &str| -> Result<String> { Ok(proxy.call::<_, _, String>(m, &()).with_context(|| format!("{m} (is halcyon-host running?)"))?) };
     match args.first().map(String::as_str) {

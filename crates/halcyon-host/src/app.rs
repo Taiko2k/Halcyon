@@ -203,12 +203,13 @@ pub fn run(args: Args) -> Result<()> {
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let (dev_tx, dev_rx) = mpsc::channel::<Request>();
     let ctx = Recorder::default();
-    let _dev_conn = match dev::serve(dev_tx, snapshot.clone(), ctx.clone()) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            log::error!("[dev] cannot register {} ({e:#}); dev control is off", dev::BUS);
-            None
-        }
+    // Only when asked for: whatever is on the session bus can use it, without the bridge's consent.
+    let _dev_conn = if args.dev {
+        dev::serve(dev_tx, snapshot.clone(), ctx.clone())
+            .inspect_err(|e| log::error!("[dev] cannot register {} ({e:#}); dev control is off", dev::BUS))
+            .ok()
+    } else {
+        None
     };
     let mut modules = ModuleHost::new(args.modules.clone(), args.module_deadline_ms)?;
     log::info!("[modules] {} module(s), CPU limit {} ms per call", args.modules.len(), modules.deadline_ms);
@@ -637,7 +638,7 @@ fn run_inner(
         if args.smooth { "ON" } else { "off" }
     );
     if steamvr {
-        log::info!("running. Open Halcyon with the SteamVR dashboard tab, bound toggle, halcyonctl toggle or <Enter>. q<Enter> / Ctrl+C quits.");
+        log::info!("running. Open Halcyon with the SteamVR dashboard tab, bound toggle or <Enter>. q<Enter> / Ctrl+C quits.");
     } else {
         log::info!("running. Toggle with the menu/system button or <Enter> on stdin; q<Enter> / Ctrl+C quits.");
     }
@@ -826,6 +827,9 @@ fn run_inner(
                 } else {
                     Err("needs --headless".into())
                 }),
+                Request::Voice { action, reply, .. } if !dev::may_voice(&action, args.fake_agent) => {
+                    reply.send(Err(format!("voice {action} needs --fake-agent")));
+                }
                 Request::Voice { action, arg, reply } => {
                     if action == "say" && let Some(a) = team.current() {
                         let px = match ctx.current().lasers[1] {

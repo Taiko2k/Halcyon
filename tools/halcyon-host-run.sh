@@ -6,7 +6,7 @@
 # have `codex`); `--agent claude` runs Claude Code instead, `--fake-agent` replays a recording.
 # HALCYON_AGENT_RECORD=FILE records the agent process's raw output lines.
 # Log: $XDG_RUNTIME_DIR/halcyon-host.log (appended). In a terminal it is shown there, too; elsewhere
-# stderr is that file, which the host sees, so it does not open it a second time. Dev control: target/host/release/halcyonctl.
+# stderr is that file, which the host sees, so it does not open it a second time. Dev control: --dev, then target/host/release/halcyonctl.
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 LOG="${XDG_RUNTIME_DIR:-/tmp}/halcyon-host.log"
 BIN="$ROOT/target/host/release/halcyon-host"

@@ -1,5 +1,5 @@
 //! Dev control: `org.halcyon.Dev` on the session bus, own connection (not the
-//! bridge's). Methods:
+//! bridge's). Only with `--dev`, as every program on the bus can use it. Methods:
 //! - `CaptureEyes(s dir) -> (as paths)`: left/right PNGs of what we composite (debug composite
 //!   of this frame's layers), written into `dir`.
 //! - `Screenshot() -> s path`: Halcyon's own view as a 1920x1080 PNG in `$XDG_PICTURES_DIR/Halcyon`
@@ -16,6 +16,7 @@
 //!   `dictate-stop`, `agent-start`, `agent-stop` (as the B gestures, at the current fake aim),
 //!   `cancel` (A while recording), `stop` (A on the orb), `say TEXT` (send text to the agent as if
 //!   spoken), `phrase TEXT` (what `--fake-voice` "recognises"), `approve ID|any` / `deny ID|any`,
+//!   `say` and `approve` only with `--fake-agent` ([`may_voice`]),
 //!   `state` (JSON: voice phase, agent state, bubbles, orb offset, haptic count).
 //! - `SnapshotContext(s label) -> (t id)` / `GetSnapshot(t id) -> (s json)` (id 0 = latest):
 //!   the context frozen at a moment (the voice gesture snapshots at the B press).
@@ -37,6 +38,12 @@ use crate::stats::Snapshot;
 
 pub const BUS: &str = "org.halcyon.Dev";
 pub const PATH: &str = "/org/halcyon/Dev";
+
+/// Speaking to an agent and allowing what it asks are the user's alone: an agent that can run
+/// `halcyonctl` would otherwise answer its own Allow/Deny bubbles. A replayed one can do no harm.
+pub fn may_voice(action: &str, fake_agent: bool) -> bool {
+    fake_agent || !matches!(action, "say" | "approve")
+}
 
 /// A one-shot reply slot that can be awaited.
 pub struct Reply<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
@@ -180,4 +187,17 @@ pub fn serve(tx: Sender<Request>, stats: Arc<Mutex<Snapshot>>, context: Recorder
         .build()?;
     log::info!("[dev] {BUS} on {PATH} (halcyonctl capture|screenshot|reload|list|stats|context|snapshot|aim|click)");
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_agent_is_not_spoken_to_or_allowed_anything() {
+        for a in ["say", "approve"] {
+            assert!(!may_voice(a, false) && may_voice(a, true), "{a}");
+        }
+        assert!(may_voice("deny", false) && may_voice("stop", false) && may_voice("state", false));
+    }
 }

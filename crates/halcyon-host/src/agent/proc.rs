@@ -87,7 +87,11 @@ pub struct AgentCfg {
     pub model: Option<String>,
 }
 
-pub const DEFAULT_ALLOWED: &str = "Read,Glob,Grep,Bash(cargo *),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(halcyonctl *),Bash(target/host/release/halcyonctl *),Bash(ls *)";
+/// Of `halcyonctl` only what reads, each spelled out: no wildcard, which would also cover
+/// `voice`, `click` and `capture`.
+pub const DEFAULT_ALLOWED: &str = "Read,Glob,Grep,Bash(cargo *),Bash(git status*),Bash(git diff*),Bash(git log*),\
+Bash(halcyonctl list),Bash(halcyonctl stats),Bash(halcyonctl context),\
+Bash(target/host/release/halcyonctl list),Bash(target/host/release/halcyonctl stats),Bash(target/host/release/halcyonctl context),Bash(ls *)";
 
 pub const SYSTEM_PROMPT: &str = "You are the Halcyon in-VR agent. The user talks to you by voice from inside the headset; \
 each message is a speech transcript plus a compact snapshot of what they pointed at and what is on the dashboard. \
@@ -359,6 +363,8 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]));
         assert!(a.windows(2).any(|w| w == ["--resume", "abc"]));
         assert!(a.contains(&"--verbose".to_string()));
+        let ctl: Vec<_> = DEFAULT_ALLOWED.split(',').filter(|t| t.contains("halcyonctl")).collect();
+        assert!(ctl.len() == 6 && ctl.iter().all(|t| !t.contains('*')), "{ctl:?}");
     }
 }
 

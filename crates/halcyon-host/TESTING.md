@@ -7,6 +7,8 @@ on a shown window hides it, the Halcyon symbol sends `HideAll`, clicks into wind
 `FocusWindow` then `PointerButton`, B tap gives a right click, and a module hot reload keeps the
 state. What follows needs the real extension and a headset.
 
+`halcyonctl` needs a host started with `--dev` (`tools/halcyon-host-run.sh --dev`).
+
 ## 0. Build
 
 ```sh
@@ -23,14 +25,14 @@ The GNOME extension asks once per host binary (a consent dialog on the desktop).
 (Envision, without the plugin), then:
 
 ```sh
-tools/halcyon-host-run.sh &
+tools/halcyon-host-run.sh --dev &
 tail -f $XDG_RUNTIME_DIR/halcyon-host.log
 ```
 
 Approve the extension's dialog on the desktop. The log
 then shows `Hello` OK and `[dbus] ItemsChanged: N items`. The token is stored in
 `~/.config/halcyon/halcyon-host-token`, so later starts (also from Envision) don't ask again,
-until the binary changes. Quit with `pkill -INT halcyon-host` (or the menu button, see 6).
+until its path changes (a rebuild keeps it). Quit with `pkill -INT halcyon-host` (or the menu button, see 6).
 From now on Envision can start it: enable "Halcyon (host)" in the plugin list.
 
 ## 2. The dock looks right
@@ -183,9 +185,9 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 Codex specifics: a command that needs the session D-Bus (`halcyonctl`) or leaves the sandbox must show an
 Allow/Deny bubble (Deny: the agent carries on and tells you); stop mid-turn ends the turn and the next request continues the
 same thread; kill `codex app-server` during a turn: an error bubble, and the next request resumes the thread.
-A one-request check without a headset: `tools/halcyon-host-run.sh --headless --fake-bridge --fake-voice --seconds 60 &` then
-`halcyonctl voice say "This is a connection test. Reply with exactly: Halcyon agent connected. Do not use any tools."`
-and `halcyonctl voice state` (thinking, then an agent bubble, then done).
+A one-request check without a headset: `tools/halcyon-host-run.sh --dev --headless --fake-bridge --fake-voice --seconds 60 &` then
+`halcyonctl voice phrase "This is a connection test. Reply with exactly: Halcyon agent connected. Do not use any tools."`,
+`halcyonctl voice agent-start`, `halcyonctl voice agent-stop` and `halcyonctl voice state` (thinking, then an agent bubble, then done).
 
 ### Windows without a headset
 
@@ -199,7 +201,7 @@ minute, and does not touch the desktop session. `--keep` keeps the logs and eye 
 with `halcyonctl voice`:
 
 ```sh
-target/host/release/halcyon-host --headless --fake-bridge --fake-aim --fake-voice --fake-agent --seconds 120 &
+target/host/release/halcyon-host --dev --headless --fake-bridge --fake-aim --fake-voice --fake-agent --seconds 120 &
 V=target/host/release/halcyonctl
 $V voice agent-start; sleep 2; $V capture /tmp/halcyon-cap     # red ring, transcript widget, cyan orb
 $V voice agent-stop; sleep 7; $V capture /tmp/halcyon-cap      # bubbles, approval, amber orb, stop button
@@ -217,13 +219,13 @@ Dictation targets the current fake aim (`halcyonctl aim win:0,500,400` after ope
 
 ```sh
 XRT_NO_STDIN=1 SIMULATED_ENABLE=1 monado-service &     # only if no Monado is running
-target/host/release/halcyon-host --fake-bridge --fake-aim --seconds 60 &
+target/host/release/halcyon-host --dev --fake-bridge --fake-aim --seconds 60 &
 target/host/release/halcyonctl aim dock:111,90; target/host/release/halcyonctl click
 target/host/release/halcyonctl capture /tmp/halcyon-cap   # eye_left.png / eye_right.png
 target/host/release/halcyonctl context
 ```
 
-`--headless --fake-bridge --fake-aim` does the same without OpenXR. Dock item x positions:
+`--dev --headless --fake-bridge --fake-aim` does the same without OpenXR. Dock item x positions:
 read `lasers[1].widget` in `halcyonctl context` while moving the aim.
 
 ## Media bars
@@ -326,7 +328,7 @@ the room. `halcyonctl aim button:N,0` aims at play, `button:N,40` at 40 percent 
 
 ### The crop gizmo
 
-Without a headset or a desktop: a host with `--features test-gizmo` and `--headless --fake-bridge --fake-aim` brings
+Without a headset or a desktop: a host with `--features test-gizmo` and `--dev --headless --fake-bridge --fake-aim` brings
 objects for the files in `HALCYON_TEST_FILES` (separated by `:`). `aim dots:0`, `aim menu:0,3` and a click open the gizmo;
 `aim crop:1,X,Y` is a place in its picture (0 to 1), `aim button:1,N` one of its buttons: 0 the large one below, 1 to 4
 turn left, turn right and the two flips, 5 the switch. `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host
@@ -385,7 +387,7 @@ does, in every state and during a launch, and `cost_of_the_photo_printer -- --ig
 
 These checks need a headset and an already running SteamVR session. Build from
 the repository root with `tools/build-host.sh`. For the first pass use
-`target/host/release/halcyon-host --runtime openvr --fake-bridge`. Repeat with the
+`target/host/release/halcyon-host --dev --runtime openvr --fake-bridge`. Repeat with the
 real GNOME extension by omitting `--fake-bridge`.
 
 - [ ] Confirm the log identifies SteamVR, the headset GPU and the expected eye size. Start it with `HALCYON_VALIDATION=1` and check that the validation layer is enabled.

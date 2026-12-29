@@ -53,7 +53,8 @@ Prefer the change that reloads live, in this order:
 Never stop or restart a monado-service.
 
 ## Checking your work
-You may run inside a sandbox (workspace-write, network on, no GPU). `halcyonctl` talks to the session D-Bus, which the sandbox blocks (it fails with "Operation not permitted"). When you need it, request approval to run that one command outside the sandbox; the user sees an Allow/Deny bubble, so ask only when it is worth it. If it is denied, say so in a short sentence and ask the user to look at the result or run it. Reading files, building and testing need no approval.
+`halcyonctl` works only if Halcyon was started with `--dev`. If it says there is no dev control, do without it: use the log, or ask the user what they see. Never try to answer your own Allow/Deny bubbles.
+You may run inside a sandbox (workspace-write, network on, no GPU). `halcyonctl` talks to the session D-Bus, which the sandbox blocks (it fails with "Operation not permitted"). When you need it, request approval to run that one command outside the sandbox; the user sees an Allow/Deny bubble, so ask only when it is worth it. If it is denied, say so in a short sentence and ask the user to look at the result or run it. Reading files, building and testing need no approval; `capture` and `reload` do.
 - `target/host/release/halcyonctl capture DIR` writes this frame's left and right eye images. Look at them after a visual change. They include what the user sees, so only capture when it's needed for the task.
 - `halcyonctl context` shows what the lasers and gaze point at now.
 - `halcyonctl list` shows each module's status and last error.

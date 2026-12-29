@@ -379,7 +379,7 @@ def setup(moved_to=None):
     for title, f in files.items():
         spawn(title, [sys.executable, ROOT + "/tools/drag_window.py", title, f],
               env={**os.environ, **({"MOVE_TO": moved_to} if moved_to else {})})
-    spawn("host", [BIN + "/halcyon-host", "--headless-bridge", "--fake-aim", "--fake-voice", "--no-agent", "--size", "1920x1200"], cwd=ROOT,
+    spawn("host", [BIN + "/halcyon-host", "--dev", "--headless-bridge", "--fake-aim", "--fake-voice", "--no-agent", "--size", "1920x1200"], cwd=ROOT,
           # The trash of this session is on the drive of its files, as GLib only trusts that of the home folder.
           env={**os.environ, "HOME": TMP})
     spawn("files", [sys.executable, "-c", FILE_MANAGER])

@@ -14,7 +14,9 @@ halcyon-host [options]
   --direct               Mutter ScreenCast RecordVirtual (1920x1080, scale 1); no extension, no input
   --no-stream            XR without a dashboard stream (no extension, no Mutter): env, lasers, module panels
   --runtime auto|openxr|openvr  VR backend (default auto, overrides HALCYON_RUNTIME)
-  --headless             no VR runtime: standalone Vulkan, fixed head, no stream (dev control + modules only)
+  --headless             no VR runtime: standalone Vulkan, fixed head, no stream (modules, and dev control with --dev)
+  --dev                  dev control on the session bus for `halcyonctl` (default off): any program of yours can then
+                         take pictures of the view and read window titles and what was dictated
   --launcher | --no-launcher  start the launcher if it does not run (default: not with --headless);
                          one that runs already is used all the same
   --show APP_ID          ask the extension to show an app once the stream runs
@@ -43,7 +45,7 @@ halcyon-host [options]
   --voice-unload SECS    the speech model is loaded when you dictate and freed after so long without (300);
                          0 loads it at the start and keeps it
   --voice-model FILE  --voice-partial-model FILE|none  --voice-source NAME  --voice-cpu  --voice-lang CODE
-  --fake-voice           scripted recogniser (no microphone, no model); `halcyonctl voice ...` drives it
+  --fake-voice           scripted recogniser (no microphone, no model); `halcyonctl voice ...` drives it (--dev)
   --no-agent             no in-VR agent this session (voice dictation only); else settings.toml decides
   --fake-agent           replay testdata/fake-agent.jsonl instead of running an agent (no usage)
   --agent-script FILE    with --fake-agent: another recorded stream
@@ -52,7 +54,7 @@ halcyon-host [options]
   --agents LIST          which agents are on for this session, such as codex,claude (default: settings.toml)
   --agent-effort E       Codex reasoning effort (default medium)
   --claude PATH          the `claude` binary (default: PATH, else the newest ~/.config/Claude/claude-code/*/*/claude)
-  --agent-allow LIST     claude only: tools allowed without asking (default: read/search, cargo, read-only git, halcyonctl)
+  --agent-allow LIST     claude only: tools allowed without asking (default: read/search, cargo, read-only git, what `halcyonctl` only reads)
   --agent-model M        for the agent selected at start (codex default gpt-6.2-sol; local: a name from `ollama list`)
   --agent-cwd DIR        (default cwd: the Halcyon repo)
   --no-orb  --orb-dir DIR   the orb (default: crates/halcyon-orb, whose theme and shaders are watched)
@@ -66,13 +68,15 @@ halcyon-host [options]
                          override $XDG_CONFIG_HOME/halcyon/settings.toml for the session)
   --fake-aim             self-test: fixed right-hand ray towards the dashboard
   --aim-at TARGET        with --fake-aim: aim at `dock:X,Y` (dock panel px) or `win:N,X,Y`
-                         (window panel N, monitor px); changeable with halcyonctl
+                         (window panel N, monitor px); changeable with halcyonctl (--dev)
 ";
 
 pub struct Args {
     pub runtime: crate::runtime::select::Request,
     pub direct: bool,
     pub headless: bool,
+    /// Serve `org.halcyon.Dev` (dev/mod.rs).
+    pub dev: bool,
     pub headless_bridge: bool,
     pub no_stream: bool,
     /// Whether to start the launcher, if that was said.
@@ -171,6 +175,7 @@ pub fn parse() -> Result<Args> {
         runtime: crate::runtime::select::Request::Auto,
         direct,
         headless: false,
+        dev: false,
         headless_bridge: false,
         no_stream: false,
         launcher: None,
@@ -236,6 +241,7 @@ pub fn parse() -> Result<Args> {
             "--runtime" => runtime = val("auto|openxr|openvr")?,
             "--direct" => {}
             "--headless" => a.headless = true,
+            "--dev" => a.dev = true,
             "--headless-bridge" => {
                 a.headless = true;
                 a.headless_bridge = true;

@@ -364,7 +364,7 @@ def click(title, fx, fy, button="left"):
 
 def input_part():
     before = desk()
-    spawn("host", [BIN + "/halcyon-host", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
+    spawn("host", [BIN + "/halcyon-host", "--dev", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
                    "--scale", "2.5"], cwd=ROOT, env={**WAYLAND, "HALCYON_REST_AFTER": "2"})
     if not wait("the dashboard", 25, lambda: layout()["ready"]):
         return check("the host opens the dashboard", False)

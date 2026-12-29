@@ -342,7 +342,7 @@ def main():
     rect = "(t => { const r = win(t).get_frame_rect(); return [r.x, r.y, r.width, r.height]; })"
     before = {t: shell(f"{rect}('{t}')") for t in COLOURS}
 
-    spawn("host", [BIN + "/halcyon-host", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
+    spawn("host", [BIN + "/halcyon-host", "--dev", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
                    "--scale", "2.5"], cwd=ROOT, env={**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "info"), "HALCYON_REST_AFTER": "3" if PARTS in (["hidden"], ["pin"]) else "120"})
     if not wait("the dashboard monitor", 20, lambda: layout()["ready"]):
         return
