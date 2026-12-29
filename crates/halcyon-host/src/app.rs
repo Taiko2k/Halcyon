@@ -461,6 +461,8 @@ fn run_inner(
     };
     // Running VR games for the dashboard's games sub-dock.
     let mut games = rt.as_mut().filter(|_| !args.direct).map(Runtime::games);
+    // Those the bridge has been told of.
+    let mut told_games: Option<Vec<u32>> = None;
     // Device batteries for the dashboard's status row, read through libmonado.
     let batteries = libmonado.then(crate::input::monado::Batteries::start);
     // Data for the dashboard's pages (apps, patch bay, system monitor, files).
@@ -690,6 +692,7 @@ fn run_inner(
                 pointer_tx = Some(l.spawn_input_worker());
                 let (t, r) = l.spawn_command_worker();
                 cmd_tx = Some(t);
+                told_games = None;
                 cmd_rx = Some(r);
                 bridge = Some(b);
                 link = Some(l);
@@ -2902,6 +2905,15 @@ fn run_inner(
         }
         if let Some(j) = games.as_mut().and_then(|g| g.poll_json()) {
             modules.broadcast(Topic::Bridge, Event::BusSignal { name: "Games".into(), body: j });
+        }
+        // The desktop windows of VR games stay out of VR. Before a game has one: at its launch.
+        if let (Some(g), Some(tx)) = (&games, &cmd_tx) {
+            let now = g.in_vr();
+            if told_games.as_ref() != Some(&now) {
+                let args_json = serde_json::json!(now).to_string();
+                let _ = tx.send(CommandReq { module: halcyon_proto::ModuleId(u32::MAX), id: halcyon_proto::CommandId(0), method: "SetGames".into(), args_json });
+                told_games = Some(now);
+            }
         }
         if games.as_mut().is_some_and(|g| g.has_begun()) {
             log::info!("[games] a game has begun: models that aren't in use leave the graphics card");

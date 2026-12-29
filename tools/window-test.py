@@ -3,11 +3,12 @@
 (its own bus, settings and display; only PipeWire is shared) and halcyon-host --headless-bridge.
 Looks at the picture the host draws and at the clicks the windows get. About a minute.
 
-Four parts run at the same time, each in a GNOME of its own: `input` (pictures, clicks, menus, the
-overview), `life` (raising, sizes, closing), `hidden` (what goes on while a game is in front) and `pin`
+Five parts run at the same time, each in a GNOME of its own: `input` (pictures, clicks, menus, the
+overview), `life` (raising, sizes, closing), `new` (which
+new windows appear in VR), `hidden` (what goes on while a game is in front) and `pin`
 (a floating window that stays there).
 
-Usage: tools/window-test.py [--keep] [input|life|hidden|pin]    (build with tools/build-host.sh first)
+Usage: tools/window-test.py [--keep] [input|life|new|hidden|pin]    (build with tools/build-host.sh first)
 """
 import atexit
 import json
@@ -25,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, os.environ.get("HALCYON_TARGET_DIR", "target/host"), "release")
 UUID = "halcyon@halcyon.local"
 KEEP = "--keep" in sys.argv
-PARTS = [a for a in sys.argv[1:] if a in ("input", "life", "hidden", "pin")]
+PARTS = [a for a in sys.argv[1:] if a in ("input", "life", "new", "hidden", "pin")]
 
 
 def outside(part):
@@ -51,7 +52,7 @@ def outside(part):
 
 if "TEST_TMP" not in os.environ:
     with ThreadPoolExecutor() as pool:
-        sys.exit(max(pool.map(outside, PARTS or ["input", "life", "hidden", "pin"])))
+        sys.exit(max(pool.map(outside, PARTS or ["input", "life", "new", "hidden", "pin"])))
 
 import gi  # noqa: E402
 
@@ -365,7 +366,48 @@ def main():
     row("Red", "Green", "Blue")
     check("the monitor keeps its size", size() == [3840, 2160], str(size()))
 
-    if PARTS == ["hidden"]:
+    if PARTS == ["new"]:
+        print("-- new windows")
+        act("halcyon._showWindow(win('Pink'), true)")
+        time.sleep(0.6)
+
+        def launched(title, **env):
+            apps[title] = spawn(title, [sys.executable, ROOT + "/tools/test_window.py", title, "808080", "static"], env={**wayland, **env})
+            wait(title, 8, lambda: shell(f"!!win('{title}')"))
+            time.sleep(1)
+            return title in [q["title"] for q in layout()["tiles"]]
+
+        def desk_input():
+            act("globalThis.desk ??= global.stage.context.get_backend().get_default_seat().create_virtual_device("
+                "imports.gi.Clutter.InputDeviceType.POINTER_DEVICE);"
+                "desk.notify_relative_motion(imports.gi.GLib.get_monotonic_time(), 9, 9)")
+
+        click("Pink", 0.5, 0.5)
+        check("a window opened from VR appears there", launched("FromVr"))
+        act("halcyon._guard = (_, f) => f(); halcyon.SetGamesAsync([[42]], null); delete halcyon._guard")
+        click("Pink", 0.5, 0.5)
+        check("a VR game's window doesn't", not launched("Game", SteamAppId="42"))
+        monitors = shell("[win('Game').get_monitor(), halcyon._dashMonitorIndex()]")
+        check("but is on the desk", monitors[0] != monitors[1], str(monitors))
+        check("while another game's does", launched("OtherGame", SteamAppId="43"))
+        act("halcyon._activateItem('win:' + win('Game').get_id())")
+        check("and the dock can show it", wait("the game's window", 4, lambda: "Game" in [q["title"] for q in layout()["tiles"]]))
+        time.sleep(0.5)
+        desk_input()
+        time.sleep(0.2)
+        check("one opened at the desk stays there", not launched("FromDesk"))
+        monitors = shell("[win('FromDesk').get_monitor(), halcyon._dashMonitorIndex()]")
+        check("on one of the desk's monitors", monitors[0] != monitors[1], str(monitors))
+
+        def close(item):  # only the host may ask over D-Bus; the rest is the real thing
+            act(f"halcyon.CloseWindowAsync.call(Object.assign(Object.create(halcyon), {{_guard: (_, f) => f()}}), [{item}], null)")
+
+        for title in ("FromDesk", "FromVr", "Game", "OtherGame"):
+            close(f"'win:' + win('{title}').get_id()")
+            check(f"{title} can be closed", wait("it to close", 4, lambda: not shell(f"!!win('{title}')")))
+        close("'app:not.there.desktop'")
+        check("an unknown app is no trouble, and GNOME can ask one to quit", shell("typeof imports.gi.Shell.App.prototype.request_quit") == "function")
+    elif PARTS == ["hidden"]:
         hidden(apps)
     elif PARTS == ["pin"]:
         pin()
@@ -465,7 +507,7 @@ def main():
         print("   stats:", {k: v for k, v in stats.items() if re.search("copies|cpu|gpu|stream|fps|received", k)})
 
     if PARTS == ["life"]:
-        print("-- side slots and new windows")
+        print("-- side slots")
         act("for (const w of [...halcyon._tiles]) halcyon._returnWindow(w)")
         time.sleep(1)
         act("halcyon._showWindow(win('Red'), true); halcyon._showWindow(win('Green'), true, 0, true); halcyon._showWindow(win('Blue'), true, 0, true)")
@@ -489,38 +531,6 @@ def main():
         moved("also from the main slot", ["Green", "Blue", "Red"], carried("Green"), carried("Green"), ("_lockWindow", "Green", 0))
         p = picture("moved")
         check("and all of them are drawn", p.get("Green", 0) > 1500 and p.get("Blue", 0) > 100, str(p))
-        act("halcyon._showWindow(win('Pink'), true)")
-        time.sleep(0.6)
-
-        def launched(title):
-            apps[title] = spawn(title, [sys.executable, ROOT + "/tools/test_window.py", title, "808080", "static"], env=wayland)
-            wait(title, 8, lambda: shell(f"!!win('{title}')"))
-            time.sleep(1)
-            return title in [q["title"] for q in layout()["tiles"]]
-
-        def desk_input():
-            act("globalThis.desk ??= global.stage.context.get_backend().get_default_seat().create_virtual_device("
-                "imports.gi.Clutter.InputDeviceType.POINTER_DEVICE);"
-                "desk.notify_relative_motion(imports.gi.GLib.get_monotonic_time(), 9, 9)")
-
-        click("Pink", 0.5, 0.5)
-        check("a window opened from VR appears there", launched("FromVr"))
-        time.sleep(0.5)
-        desk_input()
-        time.sleep(0.2)
-        check("one opened at the desk stays there", not launched("FromDesk"))
-        monitors = shell("[win('FromDesk').get_monitor(), halcyon._dashMonitorIndex()]")
-        check("on one of the desk's monitors", monitors[0] != monitors[1], str(monitors))
-
-        def close(item):  # only the host may ask over D-Bus; the rest is the real thing
-            act(f"halcyon.CloseWindowAsync.call(Object.assign(Object.create(halcyon), {{_guard: (_, f) => f()}}), [{item}], null)")
-
-        for title in ("FromDesk", "FromVr"):
-            close(f"'win:' + win('{title}').get_id()")
-            check(f"{title} can be closed", wait("it to close", 4, lambda: not shell(f"!!win('{title}')")))
-        close("'app:not.there.desktop'")
-        check("an unknown app is no trouble, and GNOME can ask one to quit", shell("typeof imports.gi.Shell.App.prototype.request_quit") == "function")
-
         act("halcyon._showWindow(win('Bare'), true, 0, true); halcyon._showWindow(win('BareMax'), true, 0, true)")
         time.sleep(1.5)
 

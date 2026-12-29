@@ -238,6 +238,13 @@ impl Games {
         std::mem::take(&mut self.began)
     }
 
+    /// The Steam ids of the games that run or are being started, in order.
+    pub fn in_vr(&self) -> Vec<u32> {
+        let Ok(s) = self.shared.lock() else { return Vec::new() };
+        let ids: BTreeSet<u32> = s.sessions.iter().filter_map(|g| g.app_id).chain(s.starting.map(|(id, _)| id)).collect();
+        ids.into_iter().collect()
+    }
+
     /// The last body sent (for a reloaded module).
     pub fn last_json(&self) -> &str {
         &self.last_json
@@ -568,6 +575,7 @@ mod tests {
         g.launch_with(r#"{"app_id": 10}"#, open(&tx, Ok(()))).unwrap();
         assert_eq!(rx.recv().unwrap(), "steam://launch/10/VR");
         assert!(g.launch_with(r#"{"app_id": 10}"#, open(&tx, Ok(()))).is_err(), "a second click");
+        assert_eq!(g.in_vr(), [10], "before its window is there");
         let v: serde_json::Value = serde_json::from_str(&g.poll_json().unwrap()).unwrap();
         assert_eq!((&v[0]["state"], &v[1]["state"]), (&"starting".into(), &"recent".into()));
         assert!(!g.has_begun(), "it doesn't run yet");

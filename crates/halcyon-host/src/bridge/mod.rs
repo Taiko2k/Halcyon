@@ -324,6 +324,16 @@ impl Bridge {
             }
             "ResizeWindow" => unit(p.call_method(method, &(s(0)?, n(1)? as i32, n(2)? as i32))),
             "LockWindow" => unit(p.call_method(method, &(s(0)?, n(1)? as i32))),
+            // Which games' windows are to stay on the desktop.
+            "SetGames" => {
+                let ids: Vec<u32> = a.iter().filter_map(|v| v.as_u64()?.try_into().ok()).collect();
+                let r = p.call_method(method, &(ids,));
+                if r.as_ref().is_err_and(missing_method) {
+                    log::warn!("[bridge] the running extension is older: the windows of VR games may open in VR (log in again)");
+                    return Ok(String::new());
+                }
+                unit(r)
+            }
             "HideAll" | "PressEnter" => unit(p.call_method(method, &())),
             // The VR keyboard: evdev key code, pressed (the extension checks focus).
             "KeyCode" => {

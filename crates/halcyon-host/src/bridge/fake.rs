@@ -204,6 +204,7 @@ impl Model {
                     }
                 }
             }
+            "SetGames" => {}
             "HideAll" => {
                 self.shown.clear();
                 self.locked.clear();

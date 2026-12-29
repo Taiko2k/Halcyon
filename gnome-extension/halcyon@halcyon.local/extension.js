@@ -33,6 +33,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {CELL, desktopRestoreRect, dropInRow, fitsDesktopSize, fitsMonitor, freeCell, fromCell, monitorSize} from './windowLayout.js';
+import {steamGame} from './steamGames.js';
 import {WindowStreams} from './windowStreams.js';
 import {dashboardScales, parseState, planLayout, planRestore, snapshotLayout} from './displayLayout.js';
 
@@ -74,6 +75,9 @@ const IFACE_XML = `
       <arg type="t" direction="in" name="job"/>
     </method>
     <method name="HideAll"/>
+    <method name="SetGames">
+      <arg type="au" direction="in" name="app_ids"/>
+    </method>
     <method name="HideWindow">
       <arg type="s" direction="in" name="id"/>
     </method>
@@ -369,6 +373,7 @@ export default class HalcyonExtension extends Extension {
         this._fence = []; // Meta.Barriers around the dashboard monitor
         this._vrInputAt = this._vrPressAt = 0; // monotonic us: VR's last input, and last click or key
         this._openedFrom = new WeakMap(); // new MetaWindow -> {vr, pressed}: where the user was then
+        this._games = new Set(); // Steam ids of the VR games that run or are being started
         this._vrPointer = null; // {x, y, at (monotonic us), desk: [x, y]}: the last VR motion
         this._dragSurface = null; // the host's window for drags, once it is there
         this._dragSurfaceUp = false;
@@ -793,6 +798,12 @@ export default class HalcyonExtension extends Extension {
             this._closeDashboard(true);
         else
             this._retile();
+    }
+
+    SetGamesAsync([ids], invocation) {
+        this._guard(invocation, () => {
+            this._games = new Set(ids);
+        }, {owner: true});
     }
 
     HideAllAsync(_params, invocation) {
@@ -1386,10 +1397,11 @@ export default class HalcyonExtension extends Extension {
 
     // Where a new window that VR's launcher did not ask for goes: to VR if the user was working
     // there when it appeared and it was opened from there (just after a click or key press, or by
-    // an app VR shows), else to the desktop.
+    // an app VR shows), else to the desktop. So does the window of a VR game: what it shows is in
+    // VR already, and streaming it costs. The dock can still show it.
     _opensInVr(w) {
         const from = this._openedFrom.get(w);
-        if (!from?.vr)
+        if (!from?.vr || this._isVrGame(w))
             return false;
         if (from.pressed)
             return true;
@@ -1397,6 +1409,17 @@ export default class HalcyonExtension extends Extension {
         const app = tracker.get_window_app(w);
         return [...this._tiles, ...this._pins.keys()].some(shown =>
             (app && tracker.get_window_app(shown) === app) || (w.get_pid() > 0 && shown.get_pid() === w.get_pid()));
+    }
+
+    _isVrGame(w) {
+        if (this._games.size === 0)
+            return false;
+        let environ = '';
+        try {
+            if (w.get_pid() > 0)
+                environ = new TextDecoder().decode(GLib.file_get_contents(`/proc/${w.get_pid()}/environ`)[1]);
+        } catch {} // It has ended, or is not the user's.
+        return this._games.has(steamGame(w.get_wm_class(), environ));
     }
 
     _deskMouseMoved() {

@@ -355,6 +355,8 @@ pub struct Bridge {
     last_locked: Vec<u32>,
     pending_apps: HashMap<String, Instant>,
     opened_from: HashMap<u32, (bool, bool)>,
+    /// Steam ids of the VR games that run or are being started.
+    games: HashSet<u32>,
     streams: HashMap<u32, WindowStream>,
     next_stream: u64,
 
@@ -418,7 +420,7 @@ impl Bridge {
             cells: HashMap::new(), sizes: HashMap::new(), taken: HashSet::new(), fresh: HashMap::new(),
             corrections: HashMap::new(), pending_corrections: HashSet::new(), blocked: HashMap::new(), stuck: HashMap::new(),
             saved: HashMap::new(), desktop: HashMap::new(), natural: HashMap::new(), keep: HashMap::new(), keep_until: now, restoring: HashMap::new(),
-            last_shown: vec![], last_locked: vec![], pending_apps: HashMap::new(), opened_from: HashMap::new(),
+            last_shown: vec![], last_locked: vec![], pending_apps: HashMap::new(), opened_from: HashMap::new(), games: HashSet::new(),
             streams: HashMap::new(), next_stream: 1,
             held: HashSet::new(), typing: VecDeque::new(), pointer: None, drag_up: false, pointer_waits: None, desk: None,
             vr_input: None, vr_press: None, desk_input: None, desk_busy: false, quiet_until: now,
@@ -823,6 +825,7 @@ impl Bridge {
                 let (id, _job): (String, u64) = body.deserialize()?;
                 self.activate_item(&id)?;
             }
+            "SetGames" => self.games = body.deserialize::<Vec<u32>>()?.into_iter().collect(),
             "HideAll" => {
                 for w in self.tiles.clone() {
                     self.hide_window(w, false);
@@ -2195,15 +2198,23 @@ impl Bridge {
     }
 
     /// Whether a new window VR's launcher did not ask for belongs there: the user was working in
-    /// VR when it appeared, and a click there or an app shown there opened it.
+    /// VR when it appeared, and a click there or an app shown there opened it. Not a VR game's:
+    /// what it shows is in VR already, and streaming it costs. The dock can still show it.
     fn opens_in_vr(&self, n: u32) -> bool {
         let (vr, pressed) = self.opened_from.get(&n).copied().unwrap_or_default();
         let f = self.facts(n);
         let app = self.app_of(f);
-        vr && (pressed || self.tiles.iter().copied().chain(self.shelf()).any(|t| {
+        let game = || {
+            let environ = std::fs::read(format!("/proc/{}/environ", f.pid)).unwrap_or_default();
+            self.games.contains(&steam_game([&f.cls, &f.name, &f.app], &environ))
+        };
+        if !vr || (!self.games.is_empty() && game()) {
+            return false;
+        }
+        pressed || self.tiles.iter().copied().chain(self.shelf()).any(|t| {
             let shown = self.facts(t);
             (f.pid > 0 && shown.pid == f.pid) || self.app_of(shown) == app
-        }))
+        })
     }
 
     fn may_press(&mut self, what: Held, pressed: bool, allowed: bool) -> bool {
@@ -2453,6 +2464,7 @@ const INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS 
 <method name="ActivateItem"><arg type="s" direction="in" name="item_id"/></method>
 <method name="ActivateItemTraced"><arg type="s" direction="in" name="item_id"/><arg type="t" direction="in" name="job"/></method>
 <method name="HideAll"/>
+<method name="SetGames"><arg type="au" direction="in" name="app_ids"/></method>
 <method name="HideWindow"><arg type="s" direction="in" name="id"/></method>
 <method name="CloseWindow"><arg type="s" direction="in" name="id"/></method>
 <method name="LockWindow"><arg type="s" direction="in" name="id"/><arg type="i" direction="in" name="slot"/></method>
@@ -2474,9 +2486,30 @@ const INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS 
 <signal name="TextFocus"><arg type="b" name="focused"/><arg type="s" name="window_id"/><arg type="u" name="purpose"/></signal>
 </interface></node>"#;
 
+/// Which Steam game a window belongs to: Proton names its windows after the game, and Steam sets
+/// the id in the environment of all that it starts. 0: not a game's, as far as can be told.
+fn steam_game(names: [&String; 3], environ: &[u8]) -> u32 {
+    let id = |t: &str| t.parse().ok().filter(|n: &u32| *n > 0);
+    let value = |name: &str| environ.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok()).find_map(|v| v.strip_prefix(name)).and_then(id);
+    names.into_iter().find_map(|n| id(n.strip_prefix("steam_app_")?)).or_else(|| value("SteamAppId=")).or_else(|| value("SteamGameId=")).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_games_window_is_known_by_its_class_or_process() {
+        let names = |c: &str| [c.to_string(), String::new(), String::new()];
+        let game = |c: &str, env: &[u8]| {
+            let [a, b, c] = names(c);
+            steam_game([&a, &b, &c], env)
+        };
+        assert_eq!(game("steam_app_438100", b"SteamAppId=5\0"), 438100);
+        assert_eq!(game("example", b"HOME=/x\0SteamAppId=42\0SteamGameId=43\0"), 42);
+        assert_eq!(game("steam", b"HOME=/x\0NotSteamAppId=42\0"), 0);
+        assert_eq!(game("steam_app_0", b"SteamGameId=12345678901234567890"), 0);
+    }
 
     #[test]
     fn text_becomes_keysyms() {

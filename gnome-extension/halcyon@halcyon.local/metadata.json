@@ -2,8 +2,8 @@
   "uuid": "halcyon@halcyon.local",
   "name": "Halcyon Bridge",
   "description": "Moves app windows onto a high-resolution virtual monitor for the Halcyon VR dashboard, and back again.",
-  "version": 6,
-  "version-name": "0.2.3",
+  "version": 7,
+  "version-name": "0.2.4",
   "shell-version": [
     "49",
     "50",
