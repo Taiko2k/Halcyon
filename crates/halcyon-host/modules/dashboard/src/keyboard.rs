@@ -625,14 +625,14 @@ impl Keyboard {
     fn build_button(&mut self) {
         let ui = &mut self.btn_ui;
         ui.clear();
-        let glass = ui.theme().glass("card", if self.over_game { 1.0 } else { 0.0 });
         let root = ui.root();
         let outer = ui.add(root, Div::new().col().pad_ltrb(BTN_GUTTER, 0.0, BTN_GUTTER, BTN_GUTTER));
-        let mut island = Div::new().size(BTN, BTN).center().glass(glass).radius(BTN / 2.0).interactive();
-        if self.btn_hovered {
-            island = island.fill(ui.fill("hover_fill_strong"));
-        }
+        let island = Div::new().size(BTN, BTN).center().card(ui.theme(), if self.over_game { 1.0 } else { 0.0 }).radius(BTN / 2.0).interactive();
         let b = ui.add(outer, island);
+        if self.btn_hovered {
+            let lit = ui.fill("hover_fill_strong");
+            ui.add(b, Div::new().abs(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(lit).radius(BTN / 2.0));
+        }
         if self.saved.open {
             let glow = ui.fill("shown_glow");
             ui.add(b, Div::new().abs(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(glow).radius(BTN / 2.0));

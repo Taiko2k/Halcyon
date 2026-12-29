@@ -748,7 +748,7 @@ impl Page {
         }
     }
 
-    /// One sky: its picture, its name on a dark foot, and an amber outline and check when chosen.
+    /// One sky: its picture, its name on a dark foot, and a lilac outline and check when chosen.
     fn sky(&mut self, card: Id, afterglow: bool, title: &str, image: &str, width: f32) {
         let selected = self.values.afterglow == afterglow;
         let ui = &mut self.ui;
@@ -922,7 +922,9 @@ impl Page {
                 button.border(1.0, ui.color("card_rule"))
             };
             let id = ui.add(row, button);
-            ui.label(id, &preference.label(self.values.ui_language), "card_help");
+            let mut name = ui.text_style("card_help");
+            name.color = ui.color("text");
+            ui.label_styled(id, &preference.label(self.values.ui_language), name, 0.0, false);
             self.language_buttons.push((id, preference));
         }
     }
@@ -1409,12 +1411,13 @@ mod tests {
         let frame = MainFrame::default().size;
         assert!(h / w <= frame.y / frame.x, "the board is {w} x {h} px, the window {frame} m");
         let display = p.page.ui.current().unwrap();
-        // The open tab's bubble and the sheet, and nothing behind them.
-        let cards = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Glass { .. })).count();
-        assert_eq!(cards, 2);
+        // Only the open tab's bubble is glass, and nothing lies behind the flat sheet.
+        let bubbles = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Glass { .. })).count();
+        assert_eq!(bubbles, 1);
         assert_eq!(p.page.tabs.len(), 5, "no kind of agent is on");
         assert_fits(&p, "General");
-        assert!(display.prims.iter().all(|p| !matches!(p, halcyon_ui::display::Primitive::Rect { rect, fill, .. } if rect.w > w * 0.5 && *fill != Fill::None)));
+        let wide = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Rect { rect, fill, .. } if rect.w > w * 0.5 && *fill != Fill::None)).count();
+        assert_eq!(wide, 1);
     }
 
     #[test]

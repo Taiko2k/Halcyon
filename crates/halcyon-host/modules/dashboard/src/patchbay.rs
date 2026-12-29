@@ -474,7 +474,6 @@ impl Patchbay {
         // Children of the clipped view are placed relative to it.
         let origin = Vec2::new(VIEW.x, VIEW.y);
 
-        let glass = self.ui.theme().glass("patch_node", 0.0);
         let outline = self.ui.color("card_border");
         for (node, p) in &cards {
             let card_rect = Rect::new(p.x, p.y, CARD[0], CARD[1]);
@@ -487,7 +486,7 @@ impl Patchbay {
             let card = self.ui.add(
                 clip,
                 at(Rect::new(local.x, local.y, CARD[0], CARD[1]))
-                    .glass(glass.clone())
+                    .surface(self.ui.theme(), "patch_node")
                     .border(1.0, border),
             );
             // Without a volume row the title has the whole card.
@@ -723,13 +722,10 @@ impl Patchbay {
 
     /// A menu's box, with nothing under it left to aim at.
     fn menu_box(&mut self, root: Id, rect: Rect) -> Id {
-        // The cards' material, thicker: a menu lies over cards and wires.
-        let mut glass = self.ui.theme().glass("patch_node", 0.0);
-        glass.opacity_base = 0.94;
         let outline = self.ui.color("card_border");
         self.targets
             .retain(|(r, _)| r.intersect(&rect).w <= 0.0 || r.intersect(&rect).h <= 0.0);
-        self.ui.add(root, at(rect).glass(glass).border(1.0, outline))
+        self.ui.add(root, at(rect).surface(self.ui.theme(), "patch_node").border(1.0, outline))
     }
 
     fn build_boost(&mut self, root: Id, id: u32) {
@@ -1166,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn glass_is_limited_to_the_translucent_node_cards() {
+    fn the_node_cards_are_flat() {
         let mut bay = Patchbay::new();
         bay.set_graph(&graph(false));
         let mut out = Output::default();
@@ -1174,21 +1170,10 @@ mod tests {
         let PanelUpdate::Set { desc, .. } = &out.panels[0] else {
             panic!("patch bay must set its panel")
         };
-        let glass: Vec<_> = desc
-            .display
-            .prims
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::Glass { rect, params } => Some((rect, params)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(glass.len(), 2);
-        assert!(
-            glass
-                .iter()
-                .all(|(r, p)| [r.w, r.h] == CARD && (0.0..1.0).contains(&p.opacity_base))
-        );
+        let prims = &desc.display.prims;
+        assert!(prims.iter().all(|p| !matches!(p, Primitive::Glass { .. })));
+        let cards = prims.iter().filter(|p| matches!(p, Primitive::Rect { rect, border: Some(_), .. } if [rect.w, rect.h] == CARD));
+        assert_eq!(cards.count(), 2);
     }
 
     #[test]

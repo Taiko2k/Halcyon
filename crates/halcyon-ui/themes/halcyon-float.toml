@@ -1,86 +1,91 @@
 # Halcyon Float. Default theme; every other theme overrides tokens by name.
-# Flat slate surfaces with soft shadows, controls that float without a backing panel, amber
-# accent, blue running dots and clear glass app bubbles. Colours are final values for linear-light blending.
+# Flat, very dark charcoal surfaces with soft shadows, controls that float without a backing panel, a lilac
+# accent (the launcher's), blue running dots and clear glass app bubbles. Amber only warns. Colours are final values for linear-light blending.
 name = "Halcyon Float"
 font_family = "Adwaita Sans"
 scale = 2.0          # supersampling of every panel
 text_gamma = 1.0     # perceptual glyph coverage compensation
 
 [colors]
-primary = "#F0A35E"
-accent = "#E9EEF5"
-on_primary = "#1A1208"
-secondary = "#CFD6E0"
-icon = "#E9EEF5"
-tab_icon = "#9AA4B2"
+primary = "#B898FA"
+accent = "#F1EEF7"
+on_primary = "#141217"
+secondary = "#D2CED9"
+icon = "#F1EEF7"
+tab_icon = "#A5A2AB"
 tertiary = "#FFB36B"
 success = "#9BE7C4"
 danger = "#F2766B"
-bg = "#1B1F28"
+bg = "#1A1A1C"
 surface = "bg"
-raised = "#232833"
-text = "#E9EEF5"
-text_variant = "#B7C0CC"
-text_dim = "#8C96A3"
-bg_contrast = "#11141A"
-outline = "#2E3542"
-muted = "#8C96A3"
-separator = "#2B313D"
-dot_off = "#5B6472"
-row_text = "#CFD6E0"
+raised = "#232325"
+text = "#F1EEF7"
+text_variant = "#B9B5C1"
+text_dim = "#918D99"
+bg_contrast = "#111112"
+outline = "#302F34"
+muted = "#918D99"
+separator = "#2B2A2E"
+dot_off = "#625F69"
+row_text = "#D2CED9"
 page_bg = "#00000000"
-sidebar_tint = "#11141A66"
+sidebar_tint = "#11111266"
 hover_fill = "accent@0.08"
 hover_fill_strong = "accent@0.125"
-selected_fill = "primary@0.10"      # faint amber, with `selected_border` around it
+selected_fill = "primary@0.05"      # faint lilac, with `selected_border` around it
 selected_border = "primary@0.55"
 press_fill = "accent@0.2"
-switch_track_off = "#3A4250"
+switch_track_off = "#3F3D45"
 switch_track_on = "accent"
 switch_knob_off = "text"
-switch_knob_on = "#1B1F28"
+switch_knob_on = "#1A1A1C"
 switch_hover = "accent@0.13"
 switch_press = "accent@0.25"
-slider_track = "#3A4250"
+slider_track = "#3F3D45"
 slider_fill = "accent"
-slider_knob = "#F4F6F9"
-tile_bg = "#2A3140B3"
-button_bg = "#232833"
+slider_knob = "#F7F5FA"
+tile_bg = "#2D2C31B3"
+button_bg = "#232325"
 button_text = "text"
 glow = "#7CC4FF"
 transparent = "#00000000"
-scrollbar = "#CFD6E044"
-launcher_halcyon = "#1B1F28D9"
+scrollbar = "#D2CED944"
+launcher_halcyon = "#1A1A1CD9"
 window_mode_pane = "secondary"
 window_mode_selected = "accent@0.195"
 window_scale_tick = "secondary"
-list_bg = "#15192266"
-key_top = "#2E3542B8"
-key_bottom = "#232833B8"
-key_border = "#E9EEF524"
+list_bg = "#16161866"
+key_top = "#302F34B8"
+key_bottom = "#232325B8"
+key_border = "#F1EEF724"
 shadow.slider = "transparent"
 # New in Halcyon Float
 warning = "tertiary"
 running = "#7CC4FF"
 dock_hover = "#FFFFFF17"
 dock_press = "#FFFFFF33"
-rail_icon = "#CFD6E0"
+rail_icon = "#D2CED9"
 rail_icon_active = "primary"
 battery_track = "rail_icon@0.24"      # the empty part of a battery or of the memory bar
 battery_track_low = "battery_low@0.32"
 memory_track_full = "danger@0.32"
-battery_low = "primary"
-sheet.panel = "#1B1F28F5"
-sheet.popup = "#232833F7"
-sheet.window_bar = "#CFD6E0B3"
+battery_low = "warning"
+sheet.panel = "#1A1A1CF5"
+sheet.popup = "#232325F7"
+sheet.window_bar = "#D2CED9B3"
+sheet.card = "#141416EB"          # every floating card, menu, tooltip, notice and tray
+sheet.card_over_game = "#141416F7"
+sheet.patch_node = "#242427"      # the patch bay's cards lie on a card, so they are lighter
 shadow.sheet.panel = "#0000008C"
 shadow.sheet.popup = "#00000080"
+shadow.sheet.card = "#00000060"
+shadow.sheet.card_over_game = "#00000060"
+shadow.sheet.patch_node = "transparent"
 shadow.float = "#00000030"
 shadow.status = "#00000066"
 # The one floating material (glass.card)
-card = "#141820"
-card_border = "#E9EEF52D"
-card_rule = "#E9EEF52D"     # lines between the rows of a card, outlines inside it
+card_border = "#DACFF22D"
+card_rule = "#DACFF224"     # lines between the rows of a card, outlines inside it
 
 # The sheet behind the file manager: barely there, a little lighter at its top (the last two digits
 # are the opacity). Colours are mixed in linear light, where a pale colour shows far more over the
@@ -131,6 +136,14 @@ shadow.sheet.popup.dx = 0
 shadow.sheet.popup.dy = 12
 shadow.sheet.popup.blur = 20
 shadow.sheet.popup.spread = -4
+shadow.sheet.card.dx = 0
+shadow.sheet.card.dy = 8
+shadow.sheet.card.blur = 14
+shadow.sheet.card.spread = -1
+shadow.sheet.card_over_game.dx = 0
+shadow.sheet.card_over_game.dy = 8
+shadow.sheet.card_over_game.blur = 14
+shadow.sheet.card_over_game.spread = -1
 # Soft dark halo under floating icons and text (no backing panel).
 shadow.float.dx = 0
 shadow.float.dy = 2
@@ -187,6 +200,9 @@ window_mode.pane_stroke = 1.2
 window_mode.pane_radius = 1.4
 sheet.panel.radius = 16
 sheet.popup.radius = 12
+sheet.card.radius = 16
+sheet.card_over_game.radius = 16
+sheet.patch_node.radius = 8
 # Dashboard system rail and app dock, 1 mm per px
 rail.cell = 76
 rail.icon = 42
@@ -531,51 +547,6 @@ shadow_dy = 2
 shadow_blur = 4
 shadow_spread = -1
 
-[glass.card]               # every floating card, menu, tooltip, notice and tray
-radius = 16
-tint = "card"
-opacity_base = 0.66
-opacity_smoke = 0.22
-env_gain = [0.08, 0.09, 0.11]
-env_smoke_falloff = 0.0
-top_light = "#BDD4EF12"
-top_light_rx = 0.9
-top_light_ry = 0.75
-top_light_fade = 0.7
-pool = "transparent"
-highlight = "#E9EEF52C"
-highlight_px = 1.0
-bevel_px = 2.0
-reflect_gain = 0.14
-saturation = 0.88
-shadow_color = "#00000048"
-shadow_dy = 8
-shadow_blur = 14
-shadow_spread = -1
-
-# The same material in the patch bay's own drawing scale, where 10 px comes out as 16 mm (a compact card takes a tighter corner).
-[glass.patch_node]
-radius = 8
-tint = "card"
-opacity_base = 0.66
-opacity_smoke = 0.0
-env_gain = [0.08, 0.09, 0.11]
-env_smoke_falloff = 0.0
-top_light = "#BDD4EF12"
-top_light_rx = 0.9
-top_light_ry = 0.75
-top_light_fade = 0.7
-pool = "transparent"
-highlight = "#E9EEF52C"
-highlight_px = 1.0
-bevel_px = 2.0
-reflect_gain = 0.14
-saturation = 0.88
-shadow_color = "#00000048"
-shadow_dy = 8
-shadow_blur = 14
-shadow_spread = -1
-
 [text.card_title]
 size = 20
 weight = 600
@@ -623,88 +594,5 @@ size = 11
 weight = 500
 color = "#E9EEF5"
 
-# ---- Glass per sky -----------------------------------------------------------------------
-# `[sky.<name>]` holds the same tables as this file and is applied over it while that sky is
-# chosen (see `theme::for_sky`).
-
-# Halcyon glass: warm smoked glass, lit as if standing over coals.
-[sky.afterglow.colors]
-card = "#181515"
-card_border = "transparent"
-card_rule = "#E9EEF51F"
-key_top = "#FFE2C409"
-key_bottom = "#FFB87A03"
-key_border = "#FFC58A1C"
-
-[sky.afterglow.glass.card]
-opacity_base = 0.9
-opacity_smoke = 0.04
-env_gain = [0.22, 0.22, 0.22]
-glow = "#FFAA5D"
-glow_edge = "#FFAA5D"
-glow_near = 0.07
-glow_far = 0.01
-body_lift = 0.0
-highlight = "#EFF6FF29"
-bevel_px = 14.0
-shadow_color = "#00000070"
-shadow_dy = 10
-shadow_blur = 20
-shadow_spread = -2
-
-[sky.afterglow.glass.patch_node]
-opacity_base = 0.9
-opacity_smoke = 0.04
-env_gain = [0.22, 0.22, 0.22]
-glow = "#FFAA5D"
-glow_edge = "#FFAA5D"
-glow_near = 0.07
-glow_far = 0.01
-body_lift = 0.0
-highlight = "#EFF6FF29"
-bevel_px = 14.0
-shadow_color = "#00000070"
-shadow_dy = 10
-shadow_blur = 20
-shadow_spread = -2
-
-# Violet glass: the same glass with a violet light.
-[sky.aurora.colors]
-card = "#1A1326"
-card_border = "transparent"
-card_rule = "#E9EEF51F"
-key_top = "#DCC8FF0A"
-key_bottom = "#A880FF04"
-key_border = "#BC9CFF20"
-
-[sky.aurora.glass.card]
-opacity_base = 0.91
-opacity_smoke = 0.04
-env_gain = [0.16, 0.16, 0.16]
-glow = "#AE73FF"
-glow_edge = "#BF8EFF"
-glow_near = 0.085
-glow_far = 0.014
-body_lift = 0.9
-highlight = "#EFF6FF2E"
-bevel_px = 14.0
-shadow_color = "#00000070"
-shadow_dy = 10
-shadow_blur = 20
-shadow_spread = -2
-
-[sky.aurora.glass.patch_node]
-opacity_base = 0.91
-opacity_smoke = 0.04
-env_gain = [0.16, 0.16, 0.16]
-glow = "#AE73FF"
-glow_edge = "#BF8EFF"
-glow_near = 0.085
-glow_far = 0.014
-body_lift = 0.9
-highlight = "#EFF6FF2E"
-bevel_px = 14.0
-shadow_color = "#00000070"
-shadow_dy = 10
-shadow_blur = 20
-shadow_spread = -2
+# A theme can look different under each sky: `[sky.<name>]` holds the same tables as this file and
+# is applied over it while that sky is chosen (see `theme::for_sky`). This one is the same under all.

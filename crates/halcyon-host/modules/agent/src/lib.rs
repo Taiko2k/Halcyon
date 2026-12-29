@@ -415,7 +415,7 @@ impl AgentModule {
                     ui.label_styled(chip, &bub.text, st, 0.0, false);
                 }
                 "approval" => {
-                    let amber = ui.color("primary");
+                    let amber = ui.color("warning");
                     let bx = Div::new().col().w(BUBBLES_SIZE[0] - 24.0).gap(10.0).pad(16.0).card(ui.theme(), 1.0).radius(ui.dim("radius.xl")).border(1.5, amber);
                     let bx = ui.add(col, bx);
                     let st = style(ui, "body", 21.0);
@@ -516,7 +516,8 @@ impl AgentModule {
         if !status.is_empty() {
             let mut st = style(ui, "help", 18.0);
             st.color = ui.color(match status {
-                "Needs approval" | "New reply" => "primary",
+                "Needs approval" => "warning",
+                "New reply" => "primary",
                 "Stopped" => "danger",
                 _ => "text_dim",
             });

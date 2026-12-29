@@ -216,10 +216,10 @@ impl Div {
         self.vis.glass = Some(g);
         self
     }
-    /// The dashboard's one floating material (`glass.card`) with its hairline edge: cards,
-    /// menus, tooltips, notices and the keyboard tray. `smoke` is 1 over a game, else 0.
+    /// The dashboard's one floating material with its hairline edge, a flat surface: cards, menus,
+    /// tooltips, notices and the keyboard tray. `smoke` is 1 over a game, where it is denser, else 0.
     pub fn card(self, theme: &Theme, smoke: f32) -> Self {
-        self.glass(theme.glass("card", smoke))
+        self.surface(theme, if smoke > 0.5 { "card_over_game" } else { "card" })
             .border(1.0, theme.color("card_border"))
     }
     /// A themed flat surface: see [`Theme::surface`].

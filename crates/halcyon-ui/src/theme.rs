@@ -111,7 +111,7 @@ fn merge(into: &mut toml::Table, over: &toml::Table) {
 
 /// The theme document `src` as it looks under the sky `sky`: its `[sky.<name>]` tables (same
 /// layout as the document itself) applied over the rest. The built-in theme's tables for that
-/// sky come first, so a theme that says nothing about skies still gets the matching glass.
+/// sky, if it has any, come first.
 pub fn for_sky(src: &str, sky: &str) -> Result<String, String> {
     fn take(doc: &mut toml::Table, sky: &str) -> Option<toml::Table> {
         match doc.remove("sky")? {

@@ -115,10 +115,10 @@ impl Monitor {
                 ui.label(text, &meter.detail(s), "card_help");
                 let mut stat = ui.text_style("stat");
                 if warn {
-                    stat.color = ui.color("primary");
+                    stat.color = ui.color("warning");
                 }
                 ui.label_styled(head, &load.map(|l| format!("{:.0}%", l * 100.0)).unwrap_or("…".into()), stat, 1.0, false);
-                let line = ui.color(if warn { "primary" } else { "running" });
+                let line = ui.color(if warn { "warning" } else { "primary" });
                 let graph = ui.add(part, Div::new().w_pct(1.0).h(graph_h).no_shrink());
                 let rule = ui.fill("card_rule");
                 for y in [0.0, graph_h * 0.5, graph_h - 1.0] {
@@ -138,7 +138,7 @@ impl Monitor {
             ui.label(part, name, "card_help");
             let mut value = ui.text_style("card_row");
             if c >= 85.0 {
-                value.color = ui.color("primary");
+                value.color = ui.color("warning");
             }
             ui.label_styled(part, &format!("{c:.0} °C"), value, 0.0, false);
         }

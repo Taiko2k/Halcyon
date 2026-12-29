@@ -308,26 +308,20 @@ fn hover_motion_paints_until_the_theme_duration_elapses() {
 }
 
 #[test]
-fn glass_follows_the_sky() {
+fn a_theme_can_give_each_sky_its_look() {
     use halcyon_ui::theme::{DEFAULT_THEME_TOML, for_sky};
     let load = |src: &str, sky: &str| Theme::default().parse_over(&for_sky(src, sky).unwrap()).unwrap();
-    let halcyon = load(DEFAULT_THEME_TOML, "afterglow");
-    let violet = load(DEFAULT_THEME_TOML, "aurora");
-    for preset in ["card", "patch_node"] {
-        let (e, v) = (halcyon.glass(preset, 0.0).glow.unwrap(), violet.glass(preset, 0.0).glow.unwrap());
-        assert!(e.color.0[0] > e.color.0[2], "{preset}: halcyon light is warm");
-        assert!(v.color.0[2] > v.color.0[0], "{preset}: violet light is cool");
+    // The built-in theme is the same under every sky, and its cards are flat.
+    let built_in = Theme::default();
+    for sky in ["afterglow", "aurora"] {
+        assert_eq!(load(DEFAULT_THEME_TOML, sky).surface("card"), built_in.surface("card"), "{sky}");
+        assert_eq!(load(DEFAULT_THEME_TOML, sky).glass("dock_disc", 0.0), built_in.glass("dock_disc", 0.0), "{sky}");
     }
-    // Only the cards and keys change: the dock keeps its glass.
-    assert_eq!(halcyon.glass("dock_disc", 0.0), Theme::default().glass("dock_disc", 0.0));
-    assert!(Theme::default().glass("card", 0.0).glow.is_none());
-    // A theme that says nothing about skies gets the built-in glass and keeps its own values...
-    let custom = load("[dims]\nspace.md = 99\n", "afterglow");
-    assert_eq!(custom.glass("card", 0.0), halcyon.glass("card", 0.0));
-    assert_eq!(custom.dim("space.md"), 99.0);
-    // ...one with its own card material wins, and its own sky table wins over that.
-    let own = "[glass.card]\nglow = \"transparent\"\n[sky.aurora.glass.card]\nglow = \"#00FF00\"\n";
-    assert!(load(own, "afterglow").glass("card", 0.0).glow.is_none());
-    assert_eq!(load(own, "aurora").glass("card", 0.0).glow.unwrap().color.0, [0, 255, 0, 255]);
+    // A theme that says nothing about skies keeps its own values, and its sky table wins over them.
+    let own = "[dims]\nspace.md = 99\n[colors]\nsheet.card = \"#111111\"\n[sky.aurora.colors]\nsheet.card = \"#00FF00\"\n";
+    let (plain, green) = (load(own, "afterglow"), load(own, "aurora"));
+    assert_eq!([plain.dim("space.md"), green.dim("space.md")], [99.0, 99.0]);
+    assert_eq!(plain.color("sheet.card").0, [17, 17, 17, 255]);
+    assert_eq!(green.color("sheet.card").0, [0, 255, 0, 255]);
     assert!(for_sky("not toml [[[", "aurora").is_err());
 }
