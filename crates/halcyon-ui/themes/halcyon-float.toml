@@ -1,5 +1,5 @@
 # Halcyon Float. Default theme; every other theme overrides tokens by name.
-# Flat, very dark charcoal surfaces with soft shadows, controls that float without a backing panel, a lilac
+# Flat, almost black surfaces with soft shadows, controls that float without a backing panel, a lilac
 # accent (the launcher's), blue running dots and clear glass app bubbles. Amber only warns. Colours are final values for linear-light blending.
 name = "Halcyon Float"
 font_family = "Adwaita Sans"
@@ -16,13 +16,13 @@ tab_icon = "#A5A2AB"
 tertiary = "#FFB36B"
 success = "#9BE7C4"
 danger = "#F2766B"
-bg = "#1A1A1C"
+bg = "#0E0E0F"
 surface = "bg"
-raised = "#232325"
+raised = "#19191B"
 text = "#F1EEF7"
 text_variant = "#B9B5C1"
 text_dim = "#918D99"
-bg_contrast = "#111112"
+bg_contrast = "#080809"
 outline = "#302F34"
 muted = "#918D99"
 separator = "#2B2A2E"
@@ -45,7 +45,7 @@ slider_track = "#3F3D45"
 slider_fill = "accent"
 slider_knob = "#F7F5FA"
 tile_bg = "#2D2C31B3"
-button_bg = "#232325"
+button_bg = "#19191B"
 button_text = "text"
 glow = "#7CC4FF"
 transparent = "#00000000"
@@ -70,12 +70,12 @@ battery_track = "rail_icon@0.24"      # the empty part of a battery or of the me
 battery_track_low = "battery_low@0.32"
 memory_track_full = "danger@0.32"
 battery_low = "warning"
-sheet.panel = "#1A1A1CF5"
-sheet.popup = "#232325F7"
+sheet.panel = "#0E0E0FF5"
+sheet.popup = "#151517F7"
 sheet.window_bar = "#D2CED9B3"
-sheet.card = "#141416EB"          # every floating card, menu, tooltip, notice and tray
-sheet.card_over_game = "#141416F7"
-sheet.patch_node = "#242427"      # the patch bay's cards lie on a card, so they are lighter
+sheet.card = "#0A0A0BF5"          # every floating card, menu, tooltip, notice and tray
+sheet.card_over_game = "#0A0A0BFA"
+sheet.patch_node = "#19191B"      # the patch bay's cards lie on a card, so they are lighter
 shadow.sheet.panel = "#0000008C"
 shadow.sheet.popup = "#00000080"
 shadow.sheet.card = "#00000060"
