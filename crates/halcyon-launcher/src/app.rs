@@ -96,6 +96,7 @@ pub struct Extra {
     pub about: String,
     pub icon: String,
     pub on: bool,
+    pub there: bool,
     pub trouble: Option<String>,
 }
 
@@ -238,6 +239,7 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         name: "Halcyon Dashboard".into(),
         about: String::new(),
         icon: String::new(),
+        there: true,
         // It may have been started elsewhere, or have ended.
         on: if matches!(vr, Vr::On(_)) || running { running } else { now.config.has(HALCYON) },
         trouble: now.troubles.get(HALCYON).cloned().filter(|_| !running).or_else(|| first(bridge)),
@@ -247,7 +249,9 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         name: p.name.clone(),
         about: p.about.clone(),
         icon: p.icon.clone(),
-        on: now.config.has(&p.id),
+        // The choice is kept for when it is there again.
+        on: p.there && now.config.has(&p.id),
+        there: p.there,
         trouble: now.troubles.get(&p.id).cloned(),
     });
     View {
@@ -475,7 +479,7 @@ impl App {
             let own = config.runtime == Runtime::SteamVr && state(Part::SteamVr) == State::On;
             (state(parts::bridge()), own, n.plugins.clone())
         };
-        for p in found.iter().filter(|p| !p.after && config.has(&p.id)) {
+        for p in found.iter().filter(|p| p.there && !p.after && config.has(&p.id)) {
             if let Err(why) = s.start_plugin(p, wait_for) {
                 self.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
             }
@@ -490,7 +494,7 @@ impl App {
     /// What starts when VR has ended.
     fn after(&self) -> Vec<Plugin> {
         let n = self.now.lock().unwrap();
-        n.plugins.iter().filter(|p| p.after && n.config.has(&p.id)).cloned().collect()
+        n.plugins.iter().filter(|p| p.there && p.after && n.config.has(&p.id)).cloned().collect()
     }
 
     fn halt(&self, s: &mut Session) {
@@ -537,7 +541,7 @@ impl App {
             return;
         }
         self.set(|n| drop(n.troubles.remove(&id)));
-        let Some(p) = n.plugins.into_iter().find(|p| p.id == id) else { return };
+        let Some(p) = n.plugins.into_iter().find(|p| p.id == id && p.there) else { return };
         if !on {
             self.work(None, move |_, s| { s.stop_plugin(&id); Ok(()) });
         } else if n.runtime.is_some() && !p.after {

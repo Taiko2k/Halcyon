@@ -12,6 +12,7 @@ use crate::devices::{Device, Kind};
 use crate::icon::{self, Floor, Icon, Ring};
 use crate::jobs::{Shown, State as Job};
 use crate::parts::{self, Look, Part, State, Want};
+use crate::plugins::OPENHOUSE;
 use crate::settings::{Page, Text};
 use crate::size::{self, px};
 
@@ -170,7 +171,7 @@ impl PluginRow {
         } else if !p.icon.is_empty() && known() {
             gtk::Image::builder().icon_name(&p.icon).pixel_size(px(26)).build().upcast()
         } else {
-            Icon::new(&icon::PLUGIN).upcast()
+            Icon::new(if p.id == OPENHOUSE { &icon::HOUSE } else { &icon::PLUGIN }).upcast()
         };
         icon.set_width_request(px(26));
         icon.set_valign(gtk::Align::Center);
@@ -185,12 +186,14 @@ impl PluginRow {
     }
 
     fn show(&self, p: &Extra, busy: bool) {
-        self.sub.set_text(p.trouble.as_deref().unwrap_or_default());
-        self.sub.set_visible(p.trouble.is_some());
-        set_class(&self.sub, "warn", true);
+        let text = if p.there { p.trouble.as_deref() } else { Some("Not installed") };
+        self.sub.set_text(text.unwrap_or_default());
+        self.sub.set_visible(text.is_some());
+        set_class(&self.sub, "warn", p.there);
+        set_class(&self.all, "missing", !p.there);
         set_class(&self.icon, "off", !p.on);
-        self.switch.set_sensitive(!busy);
         set_switch(&self.switch, &self.ours, p.on);
+        self.switch.set_sensitive(p.there && !busy);
     }
 }
 
@@ -736,7 +739,7 @@ mod tests {
     use crate::config::Config;
 
     fn view(vr: Vr) -> View {
-        let extra = |id: &str, name: &str, on| Extra { id: id.into(), name: name.into(), about: String::new(), icon: String::new(), on, trouble: None };
+        let extra = |id: &str, name: &str, on| Extra { id: id.into(), name: name.into(), about: String::new(), icon: String::new(), on, there: true, trouble: None };
         View {
             vr,
             config: Config::default(),
@@ -744,7 +747,7 @@ mod tests {
             notice: None,
             deviceless: false,
             devices: vec![],
-            plugins: vec![extra("halcyon", "Halcyon Dashboard", true), extra("a.desktop", "OpenHouse", true), extra("b.desktop", "WayVR", false)],
+            plugins: vec![extra("halcyon", "Halcyon Dashboard", true), extra(OPENHOUSE, "openhouse", true), extra("b.desktop", "WayVR", false)],
             modes: vec!["5088×2544, 75 Hz".into(), "3840×1920, 90 Hz".into()],
             stale: false,
             running: false,
@@ -802,6 +805,7 @@ mod tests {
         let mut v = view(Vr::Off);
         v.there = There::default();
         v.notice = Some("Monado isn't installed".into());
+        (v.plugins[1].there, v.plugins[1].on) = (false, false);
         v.plugins[0].trouble = Some("Install the GNOME extension first".into());
         take("missing", MAIN, &v);
         take("settings-missing", SETTINGS, &v);

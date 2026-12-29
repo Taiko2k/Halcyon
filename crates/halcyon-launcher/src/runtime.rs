@@ -606,7 +606,7 @@ mod tests {
     fn plugins_end_with_what_they_started() {
         let (dir, mut s) = session("plugins");
         let run = ["sh", "-c", "sleep 61.5 & wait"].map(OsString::from).to_vec();
-        let p = Plugin { id: "p.desktop".into(), name: "p".into(), about: String::new(), icon: String::new(), run: run.clone(), after: false };
+        let p = Plugin { id: "p.desktop".into(), name: "p".into(), about: String::new(), icon: String::new(), run: run.clone(), after: false, there: true };
         s.start_plugin(&p, |mut c| drop(std::thread::spawn(move || c.wait()))).unwrap();
         assert!(same_command(&run));
         // The launcher was started again in between.

@@ -19,7 +19,12 @@ pub struct Plugin {
     pub run: Vec<OsString>,
     /// It starts when VR has stopped, not when it has started.
     pub after: bool,
+    /// It is installed, not only suggested.
+    pub there: bool,
 }
+
+/// It is always listed, so that new users hear of it.
+pub const OPENHOUSE: &str = "openhouse.desktop";
 
 /// Halcyon's own, for Envision. Here it is always listed.
 const OWN: &str = "halcyon.desktop";
@@ -46,6 +51,7 @@ fn plugin(file: &Path) -> Option<Plugin> {
     }
     let get = |k: &str| all.get(k).map(|v| (*v).to_owned()).unwrap_or_default();
     Some(Plugin {
+        there: true,
         id: file.file_name()?.to_str()?.to_owned(),
         name: all.get("Name")?.to_string(),
         about: get("Comment"),
@@ -66,6 +72,9 @@ pub fn find(folders: &[PathBuf]) -> Vec<Plugin> {
         }
         found.extend(plugin(&e.path()));
         seen.push(name);
+    }
+    if !found.iter().any(|p| p.id == OPENHOUSE) {
+        found.push(Plugin { id: OPENHOUSE.into(), name: "openhouse".into(), about: String::new(), icon: String::new(), run: Vec::new(), after: false, there: false });
     }
     found.sort_by_key(|p| (p.name.to_lowercase(), p.id.clone()));
     found
@@ -95,8 +104,12 @@ mod tests {
         put(&system, "c.desktop", "[Desktop Entry]\nName=C\nExec=c\n");
         put(&own, OWN, "[Desktop Entry]\nName=Halcyon\nExec=h\nX-XR-Plugin=true\n");
         let all = find(&[own, system, dir.join("missing")]);
-        let short: Vec<_> = all.iter().map(|p| (p.name.as_str(), p.after, p.run.iter().map(|a| a.to_str().unwrap()).collect::<Vec<_>>())).collect();
-        assert_eq!(short, [("A", true, vec!["a", "--openxr"]), ("b", false, vec!["/a b/run", "--at"])]);
+        let short: Vec<_> = all.iter().map(|p| (p.name.as_str(), p.after, p.there, p.run.iter().map(|a| a.to_str().unwrap()).collect::<Vec<_>>())).collect();
+        assert_eq!(short, [("A", true, true, vec!["a", "--openxr"]), ("b", false, true, vec!["/a b/run", "--at"]), ("openhouse", false, false, vec![])]);
+        // Installed, it is there once.
+        put(&dir.join("own"), OPENHOUSE, "[Desktop Entry]\nName=openhouse\nExec=/bin/sh\nX-XR-Plugin=true\n");
+        let all = find(&[dir.join("own")]);
+        assert_eq!(all.iter().filter(|p| p.id == OPENHOUSE).map(|p| p.there).collect::<Vec<_>>(), [true]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

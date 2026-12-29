@@ -40,6 +40,7 @@ window.launcher button.big:disabled, window.launcher button.big.main:disabled { 
 .plugin { min-height: 60px; border-top: 1px solid #28282B; }
 .plugin:first-child, .row:first-child, .note + .row { border-top: 0; }
 .plugin .own.off { color: #A5A2AB; opacity: 0.7; }
+.plugin.missing .name { color: #85828B; }
 .name { font-size: 16px; font-weight: 500; }
 .no-tray { margin-top: 8px; color: #A5A2AB; font-size: 13px; }
 
@@ -85,6 +86,8 @@ window.launcher button.btn.main, window.ask button.btn.main { background: #DACFF
 window.launcher button.btn.main:hover, window.ask button.btn.main:hover { background: #EBE4FA; }
 window.launcher button.btn:disabled, window.launcher switch:disabled { opacity: 0.5; filter: none; }
 
+/* The fade of some themes stops halfway when a switch is also disabled. */
+window.launcher switch, window.launcher switch > slider { transition: none; }
 window.launcher switch { min-width: 36px; min-height: 16px; padding: 4px; border: 1px solid #7C7883; border-radius: 13px; background: none; box-shadow: none; outline: 2px solid transparent; }
 window.launcher switch > slider { min-width: 16px; min-height: 16px; margin: 0; border: 0; border-radius: 8px; background: #A5A2AB; box-shadow: none; }
 window.launcher switch > image { opacity: 0; -gtk-icon-size: 1px; margin: 0; padding: 0; }
