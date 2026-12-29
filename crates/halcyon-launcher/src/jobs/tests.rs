@@ -30,6 +30,7 @@ struct Bench {
     jobs: Jobs,
     host: Host,
     socket: PathBuf,
+    exits: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Bench {
@@ -39,8 +40,13 @@ impl Bench {
         let room = Arc::new(Room { dir: dir.clone(), ..Room::default() });
         let jobs = Jobs::new(room.clone(), Temp::spawn(dir.join("temporary")), 0);
         let (host, socket) = (Host::default(), dir.join("s"));
-        Server { jobs: jobs.clone(), host: host.clone(), changed: Box::new(|| {}), show: Box::new(|_| {}) }.serve(&socket).unwrap();
-        Self { dir, room, jobs, host, socket }
+        let exits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = exits.clone();
+        let exit = Box::new(move || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        Server { jobs: jobs.clone(), host: host.clone(), changed: Box::new(|| {}), show: Box::new(|_| {}), exit }.serve(&socket).unwrap();
+        Self { dir, room, jobs, host, socket, exits }
     }
 
     fn launcher(&self) -> Launcher {
@@ -179,11 +185,20 @@ fn there_is_one_launcher_and_it_knows_halcyon() {
 
     let mut line = Line::new(std::os::unix::net::UnixStream::connect(&b.socket).unwrap()).unwrap();
     line.say(&First::Halcyon { version: VERSION }).unwrap();
-    let now = Now { runtime: "Monado".into(), windows: 3 };
+    let now = Now { runtime: "Monado".into(), windows: 3, exit: false };
     line.say(&now).unwrap();
     until("known", || b.host.now() == Some((std::process::id() as i32, now.clone())));
     b.host.recall();
     assert!(matches!(line.hear(None), Heard::Said(halcyon_jobs::wire::Wish::Recall)));
+    for ours in [true, true, false] {
+        b.host.ours(ours);
+    }
+    for ours in [true, false] {
+        assert!(matches!(line.hear(None), Heard::Said(halcyon_jobs::wire::Wish::Ours(o)) if o == ours), "said once each");
+    }
+    assert_eq!(b.exits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    line.say(&Now { exit: true, ..now }).unwrap();
+    until("asked", || b.exits.load(std::sync::atomic::Ordering::SeqCst) == 1);
     drop(line);
     until("gone", || b.host.now().is_none());
 }

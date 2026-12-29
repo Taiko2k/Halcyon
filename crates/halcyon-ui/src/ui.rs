@@ -1,6 +1,7 @@
 //! Retained widget tree: taffy layout, hit testing, hover/press state, dirty tracking and
 //! display-list generation. All visual values come from the `Theme` the tree was built with.
 
+use halcyon_proto::{Hand, PointerKind};
 use crate::display::*;
 use crate::text::{Fonts, TextLayout};
 use crate::theme::{TextStyle, Theme};
@@ -376,6 +377,7 @@ pub struct Ui {
     settle_hover: Option<f32>,
     pressed: Option<Id>,
     drag: Option<Id>,
+    lasers: crate::lasers::Lasers<Id>,
     animate: bool,
     halo: Option<(Rgba, f32)>,
     /// Number of layout passes run (for tests / profiling).
@@ -403,6 +405,7 @@ impl Ui {
             settle_hover: None,
             pressed: None,
             drag: None,
+            lasers: Default::default(),
             animate: false,
             halo: None,
             layout_passes: 0,
@@ -551,6 +554,7 @@ impl Ui {
         }
         let _ = self.taffy.remove(n.t);
         self.free.push(id.0);
+        self.lasers.gone(id);
         if self.hover == Some(id) {
             self.hover = None;
         }
@@ -1405,6 +1409,14 @@ impl Ui {
         }
     }
 
+    /// Whether to act on what this hand's laser does: with two of them, only one has the highlight
+    /// (see [`crate::lasers::Lasers`]). Ask before any of the functions below.
+    pub fn admits(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind) -> bool {
+        self.layout();
+        let hit = self.hit_test(x, y);
+        self.lasers.admit(hand, kind, hit, self.pressed.is_some())
+    }
+
     pub fn pointer_move(&mut self, x: f32, y: f32) -> Vec<Event> {
         self.layout();
         self.pointer = (x, y);
@@ -1420,6 +1432,7 @@ impl Ui {
 
     pub fn pointer_leave(&mut self) -> Vec<Event> {
         self.pointer = (-1.0, -1.0);
+        self.lasers.free();
         let mut ev = vec![];
         self.set_hover(None, &mut ev);
         ev

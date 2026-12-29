@@ -25,6 +25,7 @@ struct Shared {
     now: Mutex<(Now, Option<UnixStream>)>,
     windows: AtomicUsize,
     recall: AtomicBool,
+    ours: AtomicBool,
 }
 
 pub struct Launcher {
@@ -63,6 +64,16 @@ impl Launcher {
     pub fn recalled(&self) -> bool {
         self.shared.recall.load(Ordering::Relaxed) && self.shared.recall.swap(false, Ordering::Relaxed)
     }
+
+    /// The launcher has started VR, so it can end it.
+    pub fn can_exit(&self) -> bool {
+        self.shared.ours.load(Ordering::Relaxed)
+    }
+
+    /// Has the launcher end all of VR, us too. False: it can't.
+    pub fn exit(&self) -> bool {
+        self.can_exit() && self.shared.exit()
+    }
 }
 
 impl Shared {
@@ -73,6 +84,15 @@ impl Shared {
         if line.as_mut().is_some_and(|l| say(l, now).is_err()) {
             *line = None;
         }
+    }
+
+    fn exit(&self) -> bool {
+        let mut now = self.now.lock().unwrap();
+        let (now, line) = &mut *now;
+        now.exit = true;
+        let said = line.as_mut().is_some_and(|l| say(l, now).is_ok());
+        now.exit = false;
+        said
     }
 
     fn stay(&self, socket: &Path, mut start: bool) {
@@ -104,11 +124,13 @@ impl Shared {
         loop {
             match line.hear::<Wish>(None) {
                 Heard::Said(Wish::Recall) => self.recall.store(true, Ordering::Relaxed),
+                Heard::Said(Wish::Ours(ours)) => self.ours.store(ours, Ordering::Relaxed),
                 Heard::Quiet => {}
                 Heard::Ended => break,
             }
         }
         self.now.lock().unwrap().1 = None;
+        self.ours.store(false, Ordering::Relaxed);
         log::info!("[launcher] it is gone");
         Ok(())
     }
@@ -165,6 +187,14 @@ mod tests {
         while !shared.recall.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(1));
         }
+        line.say(&Wish::Ours(true)).unwrap();
+        while !shared.ours.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(shared.exit());
+        assert!(matches!(line.hear::<Now>(None), Heard::Said(n) if n.exit && n.windows == 2));
+        shared.tell();
+        assert!(matches!(line.hear::<Now>(None), Heard::Said(n) if !n.exit), "said once");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

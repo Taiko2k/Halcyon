@@ -448,8 +448,7 @@ impl Dashboard {
     }
 
     fn menu_actions(&self, i: usize) -> Vec<MenuAction> {
-        let layout = model::parse_layout(&self.st.layout_json).ok();
-        self.st.items.get(i).map(|it| model::menu_actions(it, layout.as_ref())).unwrap_or_default()
+        self.st.items.get(i).map(model::menu_actions).unwrap_or_default()
     }
 
     /// The dock item under the pointer, by id.
@@ -657,6 +656,16 @@ impl Dashboard {
 
     fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, out: &mut Output) {
         let mut events = Vec::new();
+        // The menu's own hand counts for it, also when the other has the highlight.
+        if kind == PointerKind::Leave {
+            let now = self.now_ns;
+            if let Some(m) = self.menu.as_mut().filter(|m| m.hand == hand) {
+                m.left_at = Some(now);
+            }
+        }
+        if !self.ui.admits(hand, x, y, kind) {
+            return;
+        }
         // False while releasing a press that opened or dismissed the item menu.
         let mut click = true;
         match kind {
@@ -674,10 +683,6 @@ impl Dashboard {
                     self.hand = None;
                     events = self.ui.pointer_leave();
                     self.press.hover(None);
-                    let now = self.now_ns;
-                    if let Some(m) = self.menu.as_mut().filter(|m| m.hand == hand) {
-                        m.left_at = Some(now);
-                    }
                 }
             }
             PointerKind::Down(Button::Primary) => {
@@ -1083,7 +1088,9 @@ impl Module for Dashboard {
                             if self.ctl.release_slider() {
                                 self.scale.release(self.now_ns);
                             }
-                            self.ctl.pointer(Hand::Left, -1.0, -1.0, PointerKind::Leave);
+                            for hand in [Hand::Left, Hand::Right] {
+                                self.ctl.pointer(hand, -1.0, -1.0, PointerKind::Leave);
+                            }
                         }
                     }
                 }
@@ -1215,7 +1222,7 @@ impl Module for Dashboard {
         self.ctl.set_docked(self.docked && !covered);
         self.controls_bottom = self.ctl.output(&frame, &self.scale, !patchbay_open, &mut out)
             .or_else(|| patchbay_open.then(|| self.ctl.bottom(&frame)));
-        self.rail.output(&frame, self.extra.page.values.ui_language, self.power_armed.is_some(), self.full, &mut out);
+        self.rail.output(&frame, self.extra.page.values.ui_language, self.power_armed.is_some(), self.extra.page.values.exits_vr, self.full, &mut out);
         if let Some((bottom, _)) = self.controls_bottom {
             self.output_dock(bottom, &mut out);
         }
@@ -1958,6 +1965,31 @@ mod tests {
     }
 
     #[test]
+    fn two_lasers_on_two_icons_do_not_flicker() {
+        let mut d = Dashboard::new();
+        d.update(&at(1, vec![Event::BusSignal { name: "ItemsChanged".into(), body: items_json() }])).unwrap();
+        let ends = ["win:7", "app:org.gnome.Nautilus.desktop"].map(|id| centre(out_rect(&mut d, id)));
+        let both = |kind, off: f32| [Hand::Left, Hand::Right].map(|hand| {
+            let (x, y) = ends[hand as usize];
+            Event::Pointer { panel: DOCK, hand, x: x + off, y, kind }
+        });
+        d.update(&at(2, both(PointerKind::Enter, 0.0).into()));
+        let sounds = |out: &Option<Output>| out.iter().flat_map(|o| &o.commands).filter(|c| matches!(c.kind, CommandKind::Sound { .. })).count();
+        for i in 0..6 {
+            let mut events = both(PointerKind::Move, i as f32 % 2.0);
+            if i % 2 == 0 {
+                events.reverse();
+            }
+            let out = d.update(&at(3 + i, events.into()));
+            assert_eq!((d.hovered_item().as_deref(), sounds(&out)), (Some("app:org.gnome.Nautilus.desktop"), 0));
+        }
+        // The other one still clicks.
+        let press = |kind| Event::Pointer { panel: DOCK, hand: Hand::Left, x: ends[0].0, y: ends[0].1, kind };
+        let out = d.update(&at(20, vec![press(PointerKind::Down(Button::Primary)), press(PointerKind::Up(Button::Primary))]));
+        assert_eq!(bridge_calls(&out), [("ActivateItem".to_string(), r#"["win:7"]"#.to_string())]);
+    }
+
+    #[test]
     fn long_press_opens_the_menu_and_close_closes_the_window() {
         let (mut d, out, t) = menu_open();
         assert!(
@@ -2037,14 +2069,14 @@ mod tests {
     }
 
     #[test]
-    fn a_window_on_the_desktop_offers_only_a_new_window() {
+    fn a_window_on_the_desktop_can_be_closed_too() {
         let (mut d, _, _) = menu_open();
         let items = items_json().replace(r#""shown":true"#, r#""shown":false"#);
         d.update(&at(9_000_000_000, vec![Event::BusSignal { name: "ItemsChanged".into(), body: items }]));
         let i = d.item_index("win:7").unwrap();
-        assert_eq!(d.menu_actions(i), [MenuAction::NewWindow]);
+        assert_eq!(d.menu_actions(i), [MenuAction::NewWindow, MenuAction::Close]);
         d.st.items[i].app_id.clear();
-        assert!(d.menu_actions(i).is_empty(), "nothing to open");
+        assert_eq!(d.menu_actions(i), [MenuAction::Close], "nothing to open");
     }
 
     #[test]

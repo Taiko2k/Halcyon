@@ -594,6 +594,8 @@ def life_part():
     time.sleep(1)
     where = kwin("win('FromDesk').output.name")
     check("one opened at the desk stays there", "FromDesk" not in titles() and "halcyon" not in where, where)
+    bridge("CloseWindow", wid("FromDesk"), sig="s")
+    check("and can be closed there", wait("it to close", 4, lambda: not kwin("!!win('FromDesk')")))
     bridge("ActivateItem", "app:org.halcyon.spike.Launched.desktop", sig="s")
     check("a launched app is shown", wait("it", 8, lambda: titles()[0] == "Launched" and not layout()["blocked"]), str(titles()))
     bridge("CloseWindow", wid("Launched"), sig="s")

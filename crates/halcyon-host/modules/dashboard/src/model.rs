@@ -98,10 +98,10 @@ pub fn halcyon_symbol(items: &[Item]) -> Option<(&'static str, String)> {
     items.iter().any(|i| i.shown).then(|| ("HideAll", "[]".to_string()))
 }
 
-/// The dock item menu's Close (`CloseWindow`): the extension closes only windows that
-/// are on the dashboard, a tile (`shown`) or a pinned window (the layout's `pinned`).
-pub fn closable(item: &Item, layout: Option<&ExtLayout>) -> bool {
-    item.kind == "window" && (item.shown || layout.is_some_and(|l| l.pinned.iter().any(|p| p.id == item.id)))
+/// The dock item menu's Close (`CloseWindow`): for any window, in VR or on the desktop, and for an
+/// app that runs without one.
+pub fn closable(item: &Item) -> bool {
+    item.kind == "window" || item.running
 }
 
 pub fn close(item: &Item) -> (&'static str, String) {
@@ -132,10 +132,10 @@ impl MenuAction {
     }
 }
 
-/// Only windows have a menu: a click on an app without one opens its first already.
-pub fn menu_actions(item: &Item, layout: Option<&ExtLayout>) -> Vec<MenuAction> {
+/// Only what runs has a menu. For an app without a window, a click opens its first already.
+pub fn menu_actions(item: &Item) -> Vec<MenuAction> {
     let new = item.kind == "window" && !item.app_id.is_empty();
-    [new.then_some(MenuAction::NewWindow), closable(item, layout).then_some(MenuAction::Close)].into_iter().flatten().collect()
+    [new.then_some(MenuAction::NewWindow), closable(item).then_some(MenuAction::Close)].into_iter().flatten().collect()
 }
 
 pub fn halcyon_tooltip(items: &[Item]) -> &'static str {
@@ -297,14 +297,16 @@ mod tests {
         assert_eq!(activate(&items[1]), ("ActivateItem", r#"["win:2241"]"#.to_string()));
         assert_eq!(halcyon_symbol(&items).map(|c| c.0), Some("HideAll"));
         assert_eq!(halcyon_symbol(&items[..1]), None);
-        assert!(!closable(&items[0], None), "app items have no window");
-        assert!(closable(&items[1], None), "a tile");
+        assert!(menu_actions(&items[0]).is_empty(), "it doesn't run");
+        assert!(closable(&items[1]), "a tile");
         assert_eq!(close(&items[1]), ("CloseWindow", r#"["win:2241"]"#.to_string()));
         let mut desktop = items[1].clone();
         desktop.shown = false;
-        assert!(!closable(&desktop, None), "on the desktop: CloseWindow would ignore it");
-        let pinned = parse_layout(r#"{"pinned":[{"id":"win:2241","mode":"detached","x":0,"y":0,"width":10,"height":10}]}"#).unwrap();
-        assert!(closable(&desktop, Some(&pinned)), "a detached window");
+        assert_eq!(menu_actions(&desktop), [MenuAction::NewWindow, MenuAction::Close], "on the desktop");
+        let mut tray = items[0].clone();
+        tray.running = true;
+        assert_eq!(menu_actions(&tray), [MenuAction::Close], "it runs without a window");
+        assert_eq!(close(&tray), ("CloseWindow", r#"["app:org.gnome.Calculator.desktop"]"#.to_string()));
     }
 
     #[test]

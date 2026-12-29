@@ -835,10 +835,16 @@ impl Bridge {
                 }
             }
             "CloseWindow" => {
-                if let Some(w) = self.shown(&body.deserialize::<String>()?) {
+                let id = body.deserialize::<String>()?;
+                if let Some(w) = self.shown(&id) {
                     let pinned = self.unpin(w);
                     self.hide_window(w, true);
                     self.after_leaving(pinned);
+                } else if let Some(w) = id.strip_prefix("win:").and_then(|n| n.parse().ok())
+                    && self.eligible(w)
+                {
+                    // On the desktop already.
+                    self.command("close", w, json!({}));
                 }
             }
             "LockWindow" => {

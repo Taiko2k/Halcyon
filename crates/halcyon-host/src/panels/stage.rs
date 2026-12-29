@@ -40,7 +40,7 @@ pub fn parse_change(method: &str, args_json: &str) -> Option<Change> {
         "LockWindow" => Some(Change::Lock { id: s(0)?, slot: a.get(1)?.as_i64()? as i32 }),
         "ActivateItem" => s(0).filter(|i| i.starts_with("win:")).map(Change::Toggle),
         "HideAll" => Some(Change::HideAll),
-        "HideWindow" | "CloseWindow" => s(0).map(Change::Close),
+        "HideWindow" | "CloseWindow" => s(0).filter(|i| i.starts_with("win:")).map(Change::Close),
         "ResizeWindow" => Some(Change::Resize { id: s(0)?, w: a.get(1)?.as_f64()? as f32, h: a.get(2)?.as_f64()? as f32 }),
         "SetPin" => {
             let mode = match a.get(1) {

@@ -517,6 +517,9 @@ impl Pages {
             self.files.pointer(hand, x, y, kind, out);
             return Vec::new();
         }
+        if !self.ui.admits(hand, x, y, kind) {
+            return Vec::new();
+        }
         let mut events = Vec::new();
         match kind {
             PointerKind::Enter | PointerKind::Move => {

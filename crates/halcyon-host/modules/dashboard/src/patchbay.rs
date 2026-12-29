@@ -5,6 +5,7 @@ use halcyon_proto::display::{Fill, Primitive, Radii, Rect, Rgba};
 use halcyon_proto::{
     Button, Command, CommandId, CommandKind, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose,
 };
+use halcyon_ui::lasers::Lasers;
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 use glam::Vec2;
 use serde::Deserialize;
@@ -261,6 +262,7 @@ pub struct Patchbay {
     scroll: f32,
     scroll_max: f32,
     hover: Option<Target>,
+    lasers: Lasers<Target>,
     pressed: Option<(Hand, Button, Target)>,
     drag: Option<(Hand, Button, Drag)>,
     cursor: Option<Vec2>,
@@ -287,6 +289,7 @@ impl Patchbay {
             scroll: 0.0,
             scroll_max: 0.0,
             hover: None,
+            lasers: Lasers::default(),
             pressed: None,
             drag: None,
             cursor: None,
@@ -811,7 +814,7 @@ impl Patchbay {
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, next: &mut u64, out: &mut Output) {
         let p = Vec2::new(x, y);
         let target = self.at_point(p);
-        if self.drag.is_some_and(|(owner, _, _)| hand != owner) {
+        if self.drag.is_some_and(|(owner, _, _)| hand != owner) || !self.lasers.admit(hand, kind, target, self.drag.is_some()) {
             return;
         }
         match kind {

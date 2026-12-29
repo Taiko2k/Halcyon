@@ -105,6 +105,12 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Dictate into a window.** Point at a text field in a window, hold right B (about 0.3 s, then speak): the ring
       turns red, a panel near your right hand shows `Dictating -> <App> - <title>`, a level meter and the words as they
       are recognised (about once a second). Release: "Sent" and the final text; the window is focused and the text typed.
+- [ ] **Two lasers.** Point both at different icons of the dock, then of the side rail, settings and a page: the
+  highlight stays with the one that moved to an icon last, without a flicker or a stream of clicks. Either can press.
+- [ ] **Close from the dock.** Hold the trigger on an app whose window is on the desktop: the menu has Close, which closes
+  it. The same for an app that runs without a window. (On GNOME, after a new login: the extension has changed.)
+- [ ] **Exit VR.** Start VR from the launcher: the power button at the bottom of the rail says Exit VR. Press it twice:
+  Halcyon ends, then Monado, and the launcher stays. Start Monado otherwise: it says Quit Halcyon, and Monado goes on.
 - [ ] **Pinned window.** Take a window out of its slot: left of its bar is a pin, which comes and goes with the bar.
   Press it (it turns upright and amber), then hide the dashboard in a game: the window stays, alone. Clicks and
   scrolling reach it; its bar, size slider, resize corner and the grip move and size it. The laser only shows

@@ -134,6 +134,9 @@ impl SystemRail {
 
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, out: &mut Output) -> Option<Rail> {
         let ui = &mut self.ui;
+        if !ui.admits(hand, x, y, kind) {
+            return None;
+        }
         let events = match kind {
             PointerKind::Enter | PointerKind::Move => {
                 self.hand = Some(hand);
@@ -177,7 +180,7 @@ impl SystemRail {
         clicked
     }
 
-    fn sync_tooltip(&mut self, language: Language, power_armed: bool) {
+    fn sync_tooltip(&mut self, language: Language, power_armed: bool, exits_vr: bool) {
         let want = self.targets.iter().find(|(id, _)| Some(*id) == self.ui.hovered()).copied();
         if self.tip.map(|(rail, _)| rail) == want.map(|(_, rail)| rail) {
             return;
@@ -189,15 +192,20 @@ impl SystemRail {
         self.ui.layout();
         let r = self.ui.rect(target);
         let top = (r.y + (r.h - TIP_H) * 0.5).max(0.0);
-        let message = if rail == Rail::Power && power_armed { "rail-quit-confirm" } else { rail.message() };
+        let message = match (rail, exits_vr, power_armed) {
+            (Rail::Power, false, true) => "rail-quit-confirm",
+            (Rail::Power, true, false) => "rail-exit",
+            (Rail::Power, true, true) => "rail-exit-confirm",
+            _ => rail.message(),
+        };
         let root = self.ui.root();
         let place = Div::new().abs(None, Some(top), Some(r.w + TIP_TOP), None);
         let tip = tooltip(&mut self.ui, root, place, &language.text(message));
         self.tip = Some((rail, tip));
     }
 
-    pub fn output(&mut self, frame: &MainFrame, language: Language, power_armed: bool, full: bool, out: &mut Output) {
-        self.sync_tooltip(language, power_armed);
+    pub fn output(&mut self, frame: &MainFrame, language: Language, power_armed: bool, exits_vr: bool, full: bool, out: &mut Output) {
+        self.sync_tooltip(language, power_armed, exits_vr);
         let dl = self
             .ui
             .update()

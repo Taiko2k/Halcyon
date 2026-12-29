@@ -491,7 +491,7 @@ mod tests {
     /// The launcher tells by the version that GNOME still runs an older extension.
     #[test]
     fn a_changed_extension_has_a_new_version() {
-        const LAST: (u64, u64) = (5, 10_915_819_273_376_255_012);
+        const LAST: (u64, u64) = (6, 13_230_627_961_686_100_223);
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gnome-extension").join(UUID);
         let mut files: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
         files.sort();

@@ -337,6 +337,7 @@ impl App {
     }
 
     fn show(&self) {
+        self.host.ours(self.now.lock().unwrap().started.is_some());
         let v = self.view();
         if let Some(t) = self.tray.get() {
             t.set(menu(&v));
@@ -591,6 +592,13 @@ pub fn refresh() {
     }
 }
 
+/// Halcyon's user is done with VR. Only what was started here ends.
+fn exit() {
+    if APP.get().is_some_and(|a| a.now.lock().unwrap().started.is_some()) {
+        act(Act::Stop);
+    }
+}
+
 /// Only on the main thread.
 pub fn act(what: Act) {
     let Some(app) = APP.get() else { return };
@@ -835,7 +843,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         me.refresh();
         let _ = me.asks.send(Ask::Look);
     };
-    let server = Server { jobs, host: app.host.clone(), changed: Box::new(changed), show: Box::new(|t| on_main(move || show(t))) };
+    let server = Server { jobs, host: app.host.clone(), changed: Box::new(changed), show: Box::new(|t| on_main(move || show(t))), exit: Box::new(|| on_main(exit)) };
     server.serve(socket).map_err(|e| format!("no socket: {e}"))?;
 
     let me = app.clone();
@@ -923,7 +931,7 @@ mod tests {
 
     #[test]
     fn the_menu_has_what_can_be_done() {
-        let told = halcyon_jobs::wire::Now { runtime: "Monado".into(), windows: 2 };
+        let told = halcyon_jobs::wire::Now { runtime: "Monado".into(), windows: 2, exit: false };
         let job = |id, state| Shown { id, label: format!("{id}.mp4"), state };
         let started = Some(Started { runtime: Runtime::Monado, with: BTreeMap::new() });
         let v = view(&Now { started, ..now(State::On, Some(Runtime::Monado)) }, Some(&told), vec![job(4, Job::Running(None)), job(5, Job::Failed("x".into()))]);

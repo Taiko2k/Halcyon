@@ -46,6 +46,8 @@ pub struct Halcyon {
     pub pid: i32,
     pub now: Now,
     line: UnixStream,
+    /// What it was told last about whose VR this is.
+    ours: bool,
 }
 
 #[derive(Clone, Default)]
@@ -61,6 +63,14 @@ impl Host {
             let _ = halcyon_jobs::wire::say(&mut h.line, &Wish::Recall);
         }
     }
+
+    /// Tells it whether VR was started here.
+    pub fn ours(&self, ours: bool) {
+        if let Some(h) = self.0.lock().unwrap().as_mut().filter(|h| h.ours != ours) {
+            h.ours = ours;
+            let _ = halcyon_jobs::wire::say(&mut h.line, &Wish::Ours(ours));
+        }
+    }
 }
 
 pub struct Server {
@@ -69,6 +79,8 @@ pub struct Server {
     /// The Halcyon that runs, or what it says, is another.
     pub changed: Box<dyn Fn() + Send + Sync>,
     pub show: Box<dyn Fn(Option<String>) + Send + Sync>,
+    /// Halcyon's user wants VR to end.
+    pub exit: Box<dyn Fn() + Send + Sync>,
 }
 
 fn peer(s: &UnixStream) -> Option<libc::ucred> {
@@ -110,11 +122,14 @@ impl Server {
 
     fn halcyon(&self, pid: i32, mut line: Line) {
         let Ok(out) = line.other() else { return };
-        *self.host.0.lock().unwrap() = Some(Halcyon { pid, now: Now::default(), line: out });
+        *self.host.0.lock().unwrap() = Some(Halcyon { pid, now: Now::default(), line: out, ours: false });
         (self.changed)();
         loop {
             match line.hear::<Now>(None) {
                 Heard::Said(now) => {
+                    if now.exit {
+                        (self.exit)();
+                    }
                     if let Some(h) = self.host.0.lock().unwrap().as_mut().filter(|h| h.pid == pid) {
                         h.now = now;
                     }

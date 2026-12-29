@@ -7,6 +7,7 @@
 
 use serde::Deserialize;
 use halcyon_proto::{Button, Command, CommandId, CommandKind, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
+use halcyon_ui::lasers::Lasers;
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 
 pub const PANEL: PanelId = PanelId(32);
@@ -41,6 +42,7 @@ pub struct Drawer {
     ui: Ui,
     cells: Vec<Id>,
     hovered: Option<usize>,
+    lasers: Lasers<usize>,
     over_game: bool,
     rebuild: bool,
     /// The panel at the host: its pose and size.
@@ -56,7 +58,7 @@ impl Default for Drawer {
 impl Drawer {
     pub fn new() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
-        Self { gizmos: Vec::new(), open: false, ui, cells: Vec::new(), hovered: None, over_game: false, rebuild: true, sent: None }
+        Self { gizmos: Vec::new(), open: false, ui, cells: Vec::new(), hovered: None, lasers: Lasers::default(), over_game: false, rebuild: true, sent: None }
     }
 
     /// The host's `Gizmos` signal.
@@ -105,6 +107,10 @@ impl Drawer {
 
     /// Pointer events on [`PANEL`]. A press takes one out.
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, out: &mut Output) {
+        let hit = self.hit(x, y);
+        if !self.lasers.admit(hand, kind, hit, false) {
+            return;
+        }
         let mut feel = |strength: f32, ms: u32, cue: SoundCue| {
             if cue != SoundCue::Hover || crate::settings::hover_haptics() {
                 out.commands.push(Command { id: CommandId(0), kind: CommandKind::Haptic { hand, strength, duration_ms: ms } });

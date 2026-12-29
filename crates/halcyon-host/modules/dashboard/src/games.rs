@@ -12,6 +12,7 @@
 
 use serde::Deserialize;
 use halcyon_proto::{Button, Command, CommandId, CommandKind, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
+use halcyon_ui::lasers::Lasers;
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 
 use crate::keyboard::Launcher;
@@ -175,6 +176,7 @@ pub struct SubDock {
     cells: Vec<Id>,
     button: Option<Id>,
     hovered: Option<Hit>,
+    lasers: Lasers<Hit>,
     over_game: bool,
     rebuild: bool,
     /// Panel set at the host: its pose and size.
@@ -197,6 +199,7 @@ impl SubDock {
             cells: Vec::new(),
             button: None,
             hovered: None,
+            lasers: Lasers::default(),
             over_game: false,
             rebuild: true,
             sent: None,
@@ -266,6 +269,10 @@ impl SubDock {
 
     /// Pointer events on [`PANEL`]. Clicks act on the press (like the keyboard button).
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, now: u64, out: &mut Output) {
+        let hit = self.hit(x, y);
+        if !self.lasers.admit(hand, kind, hit, false) {
+            return;
+        }
         match kind {
             PointerKind::Enter | PointerKind::Move => {
                 self.state.pointer_back();

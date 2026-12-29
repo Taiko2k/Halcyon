@@ -662,6 +662,10 @@ fn run_inner(
 
         // ---- the launcher shows how many windows are here, and can send them back
         launcher.windows(link.as_ref().map_or(0, |l| l.state().windows.load(Ordering::Relaxed).max(0) as usize));
+        if settings.exits_vr != launcher.can_exit() {
+            settings.exits_vr = !settings.exits_vr;
+            modules.broadcast(Topic::Bridge, Event::BusSignal { name: crate::panels::settings::SIGNAL.into(), body: settings.to_json() });
+        }
         if launcher.recalled() {
             send_bridge(cmd_tx.as_ref(), &mut stage, start.elapsed().as_secs_f64(), "HideAll", "[]");
         }
@@ -3139,7 +3143,8 @@ fn run_inner(
                                     Ok(String::new())
                                 } else if name == "system.quit" {
                                     // The rail's Power entry, confirmed by a second press.
-                                    log::info!("quit requested from the dashboard");
+                                    let all = launcher.exit();
+                                    log::info!("quit requested from the dashboard{}", if all { ", and the launcher ends VR" } else { "" });
                                     QUIT.store(true, Ordering::SeqCst);
                                     Ok(String::new())
                                 } else if name == "system.batteries" {

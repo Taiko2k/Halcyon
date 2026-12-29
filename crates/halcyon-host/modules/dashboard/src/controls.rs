@@ -241,6 +241,9 @@ impl WindowControls {
         if (self.ui.dragging_slider() || self.grabbing.is_some() || self.pulling.is_some()) && self.hand != Some(hand) {
             return Vec::new();
         }
+        if !self.ui.admits(hand, x, y, kind) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut events = Vec::new();
         match kind {

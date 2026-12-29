@@ -829,11 +829,22 @@ export default class HalcyonExtension extends Extension {
     }
 
     // Ask the app to close the window, like its own close button (it may still ask
-    // about unsaved work). Only windows shown in VR can be closed this way.
+    // about unsaved work). The window can be in VR or on the desktop, if it is one the dock
+    // lists; `app:` asks an app that runs without such a window to quit.
     CloseWindowAsync([id], invocation) {
         this._guard(invocation, async () => {
+            if (id.startsWith('app:')) {
+                const app = Shell.AppSystem.get_default().lookup_app(id.slice(4));
+                if (app && !app.get_windows().some(isEligible))
+                    app.request_quit();
+                return;
+            }
             const w = this._shownWindow(id);
-            if (!w || this._closingWindows.has(w))
+            if (!w) {
+                allWindows().find(t => id === `win:${windowId(t)}` && isEligible(t))?.delete(global.get_current_time());
+                return;
+            }
+            if (this._closingWindows.has(w))
                 return;
             this._closingWindows.add(w);
             let unmanaging = false;

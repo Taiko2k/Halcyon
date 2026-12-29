@@ -189,12 +189,17 @@ pub struct Now {
     pub runtime: String,
     /// How many of the desktop's windows are in VR.
     pub windows: usize,
+    /// The user wants all of VR to end (only said if it is [`Wish::Ours`]).
+    #[serde(default)]
+    pub exit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Wish {
     /// All windows go back to the desktop.
     Recall,
+    /// Whether the launcher has started VR, and so can end it.
+    Ours(bool),
 }
 
 /// Who asked for a job says.

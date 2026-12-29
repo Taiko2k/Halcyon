@@ -546,6 +546,9 @@ impl AgentModule {
 
     fn pointer(&mut self, which: PanelId, hand: Hand, x: f32, y: f32, kind: PointerKind, out: &mut Output) {
         let panel = if which == BUBBLES { &mut self.bubbles } else { &mut self.stop };
+        if !panel.ui.admits(hand, x, y, kind) {
+            return;
+        }
         let mut events = Vec::new();
         match kind {
             PointerKind::Enter | PointerKind::Move => {

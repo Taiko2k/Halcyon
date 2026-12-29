@@ -512,6 +512,15 @@ def main():
         monitors = shell("[win('FromDesk').get_monitor(), halcyon._dashMonitorIndex()]")
         check("on one of the desk's monitors", monitors[0] != monitors[1], str(monitors))
 
+        def close(item):  # only the host may ask over D-Bus; the rest is the real thing
+            act(f"halcyon.CloseWindowAsync.call(Object.assign(Object.create(halcyon), {{_guard: (_, f) => f()}}), [{item}], null)")
+
+        for title in ("FromDesk", "FromVr"):
+            close(f"'win:' + win('{title}').get_id()")
+            check(f"{title} can be closed", wait("it to close", 4, lambda: not shell(f"!!win('{title}')")))
+        close("'app:not.there.desktop'")
+        check("an unknown app is no trouble, and GNOME can ask one to quit", shell("typeof imports.gi.Shell.App.prototype.request_quit") == "function")
+
         act("halcyon._showWindow(win('Bare'), true, 0, true); halcyon._showWindow(win('BareMax'), true, 0, true)")
         time.sleep(1.5)
 

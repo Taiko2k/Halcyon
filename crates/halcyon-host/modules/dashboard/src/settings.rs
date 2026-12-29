@@ -52,13 +52,15 @@ pub struct Values {
     pub local_agents: bool,
     pub cloud_agents: bool,
     pub experimental: bool,
+    /// The launcher has started VR: Quit ends all of it.
+    pub exits_vr: bool,
     /// Whether the host can decode `CommandKind::Sound`.
     pub ui_sound_commands: bool,
 }
 
 impl Default for Values {
     fn default() -> Self {
-        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, ui_sound_commands: false }
+        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, exits_vr: false, ui_sound_commands: false }
     }
 }
 
@@ -444,7 +446,7 @@ impl Page {
     }
 
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind, out: &mut Output) {
-        if !self.open || self.volume_drag.is_some_and(|(owner, _)| hand != owner) {
+        if !self.open || self.volume_drag.is_some_and(|(owner, _)| hand != owner) || !self.ui.admits(hand, x, y, kind) {
             return;
         }
         let mut events = Vec::new();

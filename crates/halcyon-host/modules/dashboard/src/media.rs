@@ -249,6 +249,9 @@ impl Bar {
         if self.ui.dragging_slider() && self.hand != Some(hand) {
             return;
         }
+        if !self.ui.admits(hand, x, y, kind) {
+            return;
+        }
         let mut events = Vec::new();
         let mut seek = None;
         match kind {
