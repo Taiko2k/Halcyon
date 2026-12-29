@@ -68,18 +68,22 @@ In the launcher's menu, open **Setup** and install the GNOME extension (then log
 
 Point at a window with either controller's laser.
 
-| Input | Action |
+| Action | Input |
 |---|---|
-| System button (right thumbstick on SteamVR) | Show or hide the dashboard |
-| `B` on object | Dismiss object |
-| Tap and hold left `B` | Move the playspace (Monado only) |
-| Hold right `B` | Dictate to target |
-| Grip | Drag target (for windows with a bar, this can be turned off in the settings) |
-| Trigger on the long bar | Move the whole dashboard |
-| Trigger on the short bar beside it | Pull the docked window out and drag it |
-| Tap and hold right `B` | Dictate to the chosen agent |
-| Double-tap right `B` on an orb | Choose that agent |
+| Show or hide the dashboard | System button (right thumbstick click on SteamVR) |
+| Take a screenshot | Hold the system button |
+| Click | Trigger or `A` |
+| Right-click | `B` on a window |
+| Dismiss an object | `B` on the object |
+| Drag a window or object | Grip (for windows with a bar, this can be turned off in the settings) |
+| Move the whole dashboard | Trigger on the long bar |
+| Pull the docked window out and drag it | Trigger on the short bar beside the long bar |
+| Move the playspace (Monado only) | Tap, then press and hold left `B`, pointing away from windows |
+| Dictate to the target | Hold right `B` |
+| Talk to the chosen agent | Tap, then press and hold right `B` (dashboard open) |
+| Choose an agent | Double-tap right `B` on its orb |
 
+On Touch controllers, the left `A` and `B` are `X` and `Y`.
 
 ### File 3D drag tutorial
 
