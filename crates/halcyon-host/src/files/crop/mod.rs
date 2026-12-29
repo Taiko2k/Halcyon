@@ -470,7 +470,7 @@ impl Maker for Cropper {
                     let _ = w.work.send(Work::Remember(Format::named(&choice)));
                 }
             }
-            Ask::Menu { .. } | Ask::Action { .. } | Ask::Choose { .. } | Ask::Spoken { .. } | Ask::Offers { .. } | Ask::Item { .. } | Ask::Task { .. } => {}
+            Ask::Menu { .. } | Ask::Action { .. } | Ask::Choose { .. } | Ask::Spoken { .. } | Ask::Offers { .. } | Ask::Item { .. } | Ask::Task { .. } | Ask::Bytes { .. } => {}
         }
     }
 
@@ -505,17 +505,22 @@ impl Files {
         if let Some(p) = &mut g.pane {
             p.set(g.crop.as_ref().map(|c| c.size));
         }
-        // From now on it has the picture by itself: pulled apart again, it keeps it.
-        let from = g.inputs.iter_mut().find_map(|i| i.from.as_mut()).filter(|f| f.1).map(|f| {
-            f.1 = false;
-            f.0
-        });
         if let Some(old) = old {
             old.images().for_each(|i| self.icons.drop_cover(i));
         }
         self.reshape(id);
         self.crop_changed(id);
-        if let Some(from) = from {
+        self.keep_by_itself(id);
+    }
+
+    /// From now on a gizmo has what was brought to it by itself: pulled apart again, it keeps it.
+    /// That makes way, as the gizmo grows.
+    pub(super) fn keep_by_itself(&mut self, id: u32) {
+        let joined = self.gizmo(id).and_then(|g| g.inputs.iter_mut().find_map(|i| i.from.as_mut()).filter(|f| f.1));
+        if let Some(from) = joined.map(|f| {
+            f.1 = false;
+            f.0
+        }) {
             self.make_way(from, id);
         }
     }

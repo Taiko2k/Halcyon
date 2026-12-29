@@ -48,6 +48,7 @@ mod folder;
 mod follow;
 pub mod gizmo;
 mod gizmos;
+mod hex;
 mod hands;
 pub mod gun;
 mod handoff;
@@ -236,6 +237,8 @@ enum Part {
     Button(usize),
     /// The frame of the crop gizmo.
     Crop(crop::Handle),
+    /// The bar of the hex viewer.
+    Scrub,
     FolderUp,
     Save,
     /// The button of a machine, and the count of its queue.
@@ -678,6 +681,7 @@ pub struct Files {
     temp: Temp,
     tidied: f64,
     crops: crop::Hands,
+    hexes: hex::Hands,
     /// Who makes gizmos work, and how many things they were asked to do.
     makers: Vec<Box<dyn Maker>>,
     /// The drawer also has the experimental ones ([`gizmo::Extra::experimental`]).
@@ -708,6 +712,7 @@ impl Files {
         let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(home).unwrap_or_else(std::env::temp_dir).join("halcyon");
         let mut files = Self::with_cache(icons, desktop, cache);
         files.add_maker(Box::new(crop::Cropper::new(files.temp.clone(), crate::panels::dashboard_settings::folder().ok())));
+        files.add_maker(Box::new(hex::Reader::new()));
         files.launcher = Launcher::at(halcyon_jobs::wire::socket());
         files.add_maker(Box::new(convert::Converter::new(files.temp.clone(), convert::config(), files.launcher.clone())));
         files.add_maker(Box::new(gun::Maker));
@@ -788,6 +793,7 @@ impl Files {
             launcher: Launcher::none(),
             experimental: false,
             crops: Default::default(),
+            hexes: Default::default(),
             jobs: 0,
             #[cfg(test)]
             pretend: false,
@@ -1413,6 +1419,7 @@ impl Files {
             self.writing = None;
         }
         self.tend_crops(dt);
+        self.tend_hexes(dt);
         self.space_out(dt, floor);
         self.before = (self.on_part, self.over);
         self.caught_before = std::mem::take(&mut self.caught);
@@ -1474,6 +1481,10 @@ impl Files {
                     round = round.filter(|r| r.2);
                 }
                 found.extend(button.map(|b| ((*id, Part::Button(b)), d)));
+                if o.face(self.now, &|_| Glow::Idle, None).is_some_and(|f| f.scrub_at(on)) {
+                    round = round.filter(|r| r.2);
+                    found.push(((*id, Part::Scrub), d));
+                }
                 if o.page(None, &[]).is_some_and(|p| p.on_up(on)) {
                     found.push(((*id, Part::FolderUp), d));
                 }
@@ -1526,6 +1537,9 @@ impl Files {
         if let Some(pulled) = self.pull_crop(hand, at) {
             return Some(pulled);
         }
+        if let Some(pulled) = self.pull_scrub(hand, at) {
+            return Some(pulled);
+        }
         let part = self.part(hand, at, limit);
         let bodies = Self::bodies(&self.objects);
         // Without a desktop to drag to, a node is only for show.
@@ -1536,7 +1550,7 @@ impl Files {
         self.grip[hand] = object::grip_target(bodies.clone(), hand, at, limit);
         let met = node.map(|((id, _), d)| (id, d)).or_else(|| object::laser_target(bodies.filter(|b| b.1.holder() != Some(hand)), at, limit));
         // The button is on the edge of its object's front sheet.
-        if let Some(((id, part), distance)) = part.filter(|(p, d)| met.is_none_or(|m| *d < m.1 && !(node.is_some() && matches!(p.1, Part::Button(_) | Part::Crop(_))) || p.0 == m.0 && (matches!(p.1, Part::Dots | Part::Settings | Part::Player(_)) || matches!(p.1, Part::Button(_) | Part::FolderUp | Part::Crop(_)) && node.is_none()))) {
+        if let Some(((id, part), distance)) = part.filter(|(p, d)| met.is_none_or(|m| *d < m.1 && !(node.is_some() && matches!(p.1, Part::Button(_) | Part::Crop(_) | Part::Scrub)) || p.0 == m.0 && (matches!(p.1, Part::Dots | Part::Settings | Part::Player(_)) || matches!(p.1, Part::Button(_) | Part::FolderUp | Part::Crop(_) | Part::Scrub) && node.is_none()))) {
             self.on_node[hand] = None;
             self.grip[hand] = (!self.objects[&id].menu_proxy).then_some(id);
             self.on_part[hand] = Some((id, part));
@@ -1548,7 +1562,7 @@ impl Files {
                 let moved = match (&mut self.menu, part) {
                     (Some((_, m)), Part::Item(i)) if m.second.is_none() => m.hover_item(i),
                     (Some((_, m)), Part::Answer(i)) => m.hover_answer(i),
-                    (_, Part::Dots | Part::Settings | Part::Button(_) | Part::Print | Part::Queue | Part::FolderUp | Part::Save | Part::Player(_) | Part::Crop(_) | Part::Bar(_)) => true,
+                    (_, Part::Dots | Part::Settings | Part::Button(_) | Part::Print | Part::Queue | Part::FolderUp | Part::Save | Part::Player(_) | Part::Crop(_) | Part::Scrub | Part::Bar(_)) => true,
                     _ => false,
                 };
                 if moved {
@@ -1848,6 +1862,12 @@ impl Files {
             if was.0 != -1 {
                 self.toggle_play(hand, id);
             }
+            return true;
+        }
+        if held.is_none() && let Some(id) = self.before.1[hand]
+            && self.scroll_hex(hand, id, if level { 0.0 } else { -f32::from(now.1) })
+        {
+            self.back[hand] = None;
             return true;
         }
         // Held, a folder comes nearer and goes away like everything else.
@@ -2201,6 +2221,7 @@ impl Files {
             (Part::Settings, _) => self.open_settings(hand, id, false),
             (Part::Button(i), _) => self.press_button(hand, id, i),
             (Part::Crop(handle), _) => self.take_handle(hand, id, handle),
+            (Part::Scrub, _) => self.take_scrub(hand, id),
             (Part::Save, _) => self.save_text(hand, id),
             (Part::Player(b), _) => self.press_player(hand, id, b),
             (Part::Bar(bar), _) => self.press_bar(hand, id, bar),
@@ -2679,6 +2700,7 @@ impl Files {
         // Files of folders whose objects are in a hand.
         let held: Vec<(u32, PathBuf)> = self.objects.values().filter(|o| matches!(o.body.state, State::Held { .. } | State::Transient { .. })).filter_map(|o| o.source.clone()).collect();
         let handles: Vec<Vec<crop::Handle>> = self.objects.keys().map(|id| self.lit_handles(*id)).collect();
+        let paces: HashMap<u32, u8> = self.objects.keys().filter_map(|id| Some((*id, self.scrub_pace(*id)?))).collect();
         let emptied = (0..2).filter_map(|h| self.wire_source(h)).find(|(_, n)| *n == Node::Contents).map(|(id, _)| id);
         for (((&id, o), glows), handles) in self.objects.iter_mut().zip(glows).zip(handles) {
             let glow = |node| glows.iter().find(|g| g.0 == node).map_or(Glow::Idle, |g| g.1);
@@ -2719,10 +2741,13 @@ impl Files {
             }
             let button = self.on_part.iter().flatten().find_map(|p| if let (at, Part::Button(b)) = p { (*at == id).then_some(*b) } else { None });
             view.face = o.face(now, &glow, button);
+            let part = self.on_part.iter().flatten().find(|p| p.0 == id).map(|p| p.1);
             if let Some(c) = view.face.as_mut().and_then(|f| f.crop.as_mut()) {
                 c.lit.clone_from(&handles);
             }
-            let part = self.on_part.iter().flatten().find(|p| p.0 == id).map(|p| p.1);
+            if let Some(h) = view.face.as_mut().and_then(|f| f.hex.as_mut()) {
+                (h.pace, h.bar_lit) = (paces.get(&id).copied(), part == Some(Part::Scrub));
+            }
             let deck = printer::view(o, &glow, part, menu, now);
             let fresh = (deck.is_none() && o.drawn.as_ref() != Some(&view)).then(|| self.look.sheets(&view));
             let over_keyboard = self.keyboard_rays.iter().flatten().any(|(ray, distance)| {

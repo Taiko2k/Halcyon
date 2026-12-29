@@ -186,7 +186,7 @@ Off unless the host is started with `--dev` (`tools/halcyon-host-run.sh --dev`):
 | `GetStats() -> s` | `stats` | JSON for the last one-second window: fps, cpu/gpu/wait avg and max, stream, layers. The same line is logged every second |
 | `GetContext() -> s` | `context` | JSON with what the lasers and the gaze point at, layout, modules, panels, env mode and params, recent interactions, stats |
 | `SnapshotContext(s) -> t`, `GetSnapshot(t) -> s` | `snapshot [LABEL]`, `get-snapshot [ID]` | the context frozen at one moment. The B press takes one automatically |
-| `SetAim(s) `, `Click(s)` | `aim TARGET`, `click [BUTTON]` | `--fake-aim` only: point the fake right ray at `dock:X,Y` (panel px), `win:N,X,Y` (window panel N, monitor px), a file object (`file:N`, `node:N`, `move:N`, `in:N,INPUT`, `out:N`, `button:N,BUTTON`, `dots:N`, `menu:N,ITEM`, `answer:N,BUTTON`) or `default`; click `left` / `right` |
+| `SetAim(s) `, `Click(s)` | `aim TARGET`, `click [BUTTON]` | `--fake-aim` only: point the fake right ray at `dock:X,Y` (panel px), `win:N,X,Y` (window panel N, monitor px), a file object (`file:N`, `node:N`, `move:N`, `in:N,INPUT`, `out:N`, `button:N,BUTTON`, `byte:N,K`, `dots:N`, `menu:N,ITEM`, `answer:N,BUTTON`) or `default`; click `left` / `right` |
 
 GetContext now also has `dock_items` (the ListItems JSON with `icon_ok`), `windows` (id, title, focused, popup_of, size, source rect, curved) and, for a laser on the dock, `widget` = the offered item (`{id, kind, label}`, e.g. `app:org.gnome.Calculator.desktop`, "launcher / Calculator (idle)").
 

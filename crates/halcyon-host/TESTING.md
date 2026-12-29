@@ -353,6 +353,25 @@ In the headset:
       it stay free for as long as the wire is out. No object comes of it, and cropping works.
 - [ ] The result looks like the preview, in each format, and the original is as it was.
 
+### The hex viewer
+
+`cargo test -p halcyon-host hex` tries it without a headset. `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host
+hex_viewer_pictures -- --ignored` draws both sizes (needs a GPU), and `cost_of_scrolling -- --ignored --nocapture` with
+`--release` measures a row of scrolling. On a host with `--fake-aim`, `aim button:N,0` is the button for the other size,
+`aim button:N,40` a place at 40 percent of the bar, and `aim byte:N,K` the byte K of those in view.
+In the headset:
+
+- [ ] Wire a file to it, and drag its input node to a file in the file manager. A folder is refused.
+- [ ] The numbers are readable at arm's length in both sizes, and the offsets too.
+- [ ] The button in the corner and the trigger while it is held change its size. It doesn't jump, and what was joined to
+      it makes way.
+- [ ] Pull the bar through a file of several GB. The rows follow without a stutter, and so do the windows.
+- [ ] Pull the hand away from the bar: each finer pace can be felt, and at the last single rows are easy to reach. Are
+      the distances right?
+- [ ] The bar stays in the hand when the laser leaves the gizmo, until the trigger is let go.
+- [ ] The thumbstick scrolls while an empty hand points at it: a short push is one row, a long one gets faster.
+- [ ] The byte under the laser is marked in both columns, also in Japanese text. An emoji is a dot, as no font has it.
+
 ### The photo printer
 
 Without a headset: `python3 -B -m unittest discover -s scaffolds/comfy-printer/tests` and `cargo test -p halcyon-host

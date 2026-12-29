@@ -428,6 +428,9 @@ impl Files {
         if self.gun_in(hand) == Some(id) {
             return self.shoot(hand, id);
         }
+        if self.widen_hex(hand, id) {
+            return;
+        }
         // With what is in its open text box.
         let open = self.menu.as_ref().filter(|m| m.0 == id).and_then(|(_, m)| Some((m.alone?, m.text.as_ref()?.text())));
         if let Some((i, text)) = open {
@@ -456,6 +459,9 @@ impl Files {
     pub(super) fn press_button(&mut self, hand: usize, id: u32, i: usize) {
         if self.objects.get(&id).is_some_and(|o| o.text_box().is_some()) {
             return self.write(hand, id);
+        }
+        if self.widen_hex(hand, id) {
+            return;
         }
         let Some(g) = self.gizmo(id) else { return };
         match g.needs.as_ref().map(|n| n.actions.get(i).map(|a| a.id.clone())) {
@@ -526,7 +532,7 @@ impl Files {
         let now = self.now;
         let about = match &say {
             Say::Options { object, .. } | Say::Needs { object, .. } | Say::Set { object, .. } | Say::Progress { object, .. } | Say::Failed { object, .. }
-            | Say::Crop { object, .. } | Say::Live { object, .. } | Say::Board { object, .. } | Say::Picture { object, .. } | Say::Preview { object, .. } | Say::Queue { object, .. } => Some(*object),
+            | Say::Hex { object, .. } | Say::Crop { object, .. } | Say::Live { object, .. } | Say::Board { object, .. } | Say::Picture { object, .. } | Say::Preview { object, .. } | Say::Queue { object, .. } => Some(*object),
             Say::Question { object, .. } | Say::Settings { object, .. } | Say::Task { object, .. } | Say::Adopt { object, .. } => Some(*object),
             Say::Result { .. } | Say::Made { .. } | Say::Open { .. } | Say::Page { .. } | Say::Make { .. } | Say::Offers { .. } => None,
         };
@@ -635,6 +641,8 @@ impl Files {
                 }
             }
             Say::Crop { object, picture } => self.picture_came(object, picture),
+            // It takes its new shape by itself, and that rarely.
+            Say::Hex { object, told } => return self.hex_said(object, told),
             // Nothing of the gizmo itself changes.
             Say::Live { object, number, pixels } => return self.live_came(object, number, pixels),
             Say::Open { job, folder } => {

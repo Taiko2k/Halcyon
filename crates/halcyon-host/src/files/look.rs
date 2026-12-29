@@ -10,6 +10,7 @@ mod crop;
 pub mod deck;
 mod folder;
 mod gizmo;
+mod hex;
 mod gun;
 mod menu;
 pub mod player;
@@ -27,6 +28,7 @@ use super::name::TextBox;
 use super::object::{Body, CONTENTS_EM, DOTS_RADIUS_EM, EM, NODE_DROP_EM, NODE_RADIUS_EM, NODE_SIDE_EM, State};
 pub use board::Stack;
 pub use crop::CropFace;
+pub use hex::{HexFace, layout as hex_layout};
 pub use folder::Page;
 pub use gizmo::Face;
 pub use gun::GunFace;
@@ -156,6 +158,9 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "turn-right" => "M15 4.500L19.500 9 15 13.500M19.500 9H10a5.500 5.500 0 000 11h4",
         "flip" => "M12 3v18M9 7v11H3zM15 7v11h6z",
         "flop" => "M3 12h18M7 9h11V3zM7 15h11v6z",
+        "hex" => "M8 3.500h8l5 8.500-5 8.500H8L3 12zM9.500 9v6M14.500 9v6M9.500 12h5",
+        "expand" => "M14 4.500h5.500V10M10 19.500H4.500V14M19.500 4.500L13.500 10.500M4.500 19.500l6-6",
+        "shrink" => "M19.500 10H14V4.500M4.500 14H10v5.500M14 10l6-6M10 14l-6 6",
         "link" => "M7.927 10.642L5.721 12.849A3.840 3.840 0 0 0 11.151 18.279L13.358 16.073M10.642 7.927L12.849 5.721A3.840 3.840 0 0 1 18.279 11.151L16.073 13.358M9.624 14.376L14.376 9.624",
         "copy" => "M8.500 8.500h12v12h-12zM15.500 8.500v-5h-12v12h5",
         "move" => "M3 12h17M13.500 5.500L20 12l-6.500 6.500",
@@ -194,7 +199,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }
     // Those of the nodes and the menu are shown small.
-    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
+    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again" | "file:expand" | "file:shrink") { 2.0 } else { 1.3 };
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='none' stroke='#fff' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     ))
@@ -355,6 +360,8 @@ pub struct Look {
     fonts: Fonts,
     /// Laid out at the origin, with their width.
     texts: HashMap<TextKey, (Vec<GlyphRun>, f32)>,
+    /// Those of the hex viewer, by size.
+    letters: HashMap<(char, u32), hex::One>,
 }
 
 fn vertical(stops: &[(f32, Rgba)]) -> Fill {
@@ -371,7 +378,7 @@ fn disc(x: f32, y: f32, r: f32, fill: Rgba, border: Option<Border>, shadow: Opti
 
 impl Look {
     pub fn new() -> Self {
-        Self { fonts: Fonts::embedded(), texts: HashMap::new() }
+        Self { fonts: Fonts::embedded(), texts: HashMap::new(), letters: HashMap::new() }
     }
 
     /// Back, middle and front sheet, each centred on the object's axis.
@@ -391,6 +398,8 @@ impl Look {
         let framed_picture = v.expanded && v.kind == Kind::Image && v.picture.is_some();
         if let Some(page) = &v.page {
             self.folder(page, v.lit, [&mut back.prims, &mut middle.prims, &mut front.prims], [[0.0, 0.0], [m.x, m.y], [side, 0.0]]);
+        } else if v.face.as_ref().is_some_and(|f| f.hex.is_some()) {
+            back.prims.push(plate(sheet, Fill::Solid(Rgba::new(20, 26, 36, 90)), 1.0, CYAN.with_alpha(0.12)));
         } else if !v.expanded {
             let fill = Fill::Linear { from: [0.8, 0.0], to: [0.2, 1.0], stops: vec![Stop { at: 0.0, color: tone.with_alpha(0.85) }, Stop { at: 1.0, color: tone.with_alpha(0.3) }] };
             back.prims.push(plate(sheet, fill, 1.2, tone.with_alpha(0.9)));
@@ -417,13 +426,13 @@ impl Look {
         if let Some((color, gain)) = preview && !framed_picture && v.page.is_some() {
             front.prims.push(plate(clear, Fill::None, 2.2, color.with_alpha(gain)));
         }
-        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { CYAN } else if v.lit { AMBER } else if let Some(mark) = v.mark { mark.color() } else { Rgba::new(230, 238, 250, if v.face.as_ref().is_some_and(|f| f.board.is_some()) { 45 } else { 120 }) };
+        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { CYAN } else if v.lit { AMBER } else if let Some(mark) = v.mark { mark.color() } else { Rgba::new(230, 238, 250, if v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some()) { 45 } else { 120 }) };
         let edge_width = if preview.is_some() { 2.2 } else if v.lit || v.joins || v.mark.is_some() { 1.8 } else { 1.0 };
         if framed_picture {
             // The border and image share a surface so the edges stay aligned up close.
             middle.prims.push(plate(inner, Fill::None, edge_width, edge));
         } else if v.page.is_none() {
-            let glass = v.expanded || v.face.as_ref().is_some_and(|f| f.board.is_some());
+            let glass = v.expanded || v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some());
             front.prims.push(plate(clear, if glass { Fill::None } else { vertical(&[(0.0, WHITE.with_alpha(0.1)), (0.3, WHITE.with_alpha(0.01)), (1.0, DARK.with_alpha(0.2))]) }, edge_width, edge));
         }
         if !v.expanded && v.face.is_none() {
@@ -766,7 +775,7 @@ mod tests {
         for k in [Kind::Document, Kind::Image, Kind::Video, Kind::Audio, Kind::Archive, Kind::Code, Kind::Folder] {
             assert!(icon_svg(k.icon()).is_some(), "{k:?}");
         }
-        for id in ["link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "play", "pause", "again"] {
+        for id in ["link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "hex", "expand", "shrink", "play", "pause", "again"] {
             assert!(icon_svg(&format!("file:{id}")).is_some(), "{id}");
         }
     }
