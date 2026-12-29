@@ -1,20 +1,22 @@
-//! The games sub-dock (TODO "Running VR games in a sub-dock"): a small row under
-//! the launcher's right end (right edges aligned, mirroring the keyboard button at the left end,
-//! below the mover band) with one icon per running VR game, from the host's `Games` signal
-//! (games/mod.rs in halcyon-host: Monado's active non-overlay sessions matched to Steam games),
-//! then, after a line, the installed VR games played last. Not shown without either.
+//! The VR dock: a second row under the app dock, in its style and in line with it. First the
+//! running VR games, from the host's `Games` signal (games/mod.rs in halcyon-host: Monado's
+//! active non-overlay sessions matched to Steam games), each on a glass disc with a dot, then the
+//! installed VR games played last, without one. Not shown without either.
 //!
-//! Hover: a tooltip with the game's name under the row. A click on a game that doesn't run (on the
-//! release) sends the host call `games.launch {"app_id": n}`, which starts it in VR; it is dim
-//! until it runs. A click or a long press on one that runs: when the host could identify the
-//! game's process reliably (`quit`), a small menu opens (on the press) under the row with "Quit"; clicking it
-//! asks "Quit <name>?", and only that second click sends the host call `games.quit {"id": n}`
-//! (the host sends SIGTERM to the game, never to Steam). The menu closes on a click elsewhere on
-//! the row, when the pointer stays off the row, when the overlay hides or when the game is gone.
+//! Hover: a tooltip with the game's name. A click on a game that doesn't run (on the release)
+//! sends the host call `games.launch {"app_id": n}`, which starts it in VR; it has its disc, but
+//! no dot, until it runs. A click or a long press on one that runs: when the host could identify
+//! the game's process reliably (`quit`), a small menu opens (on the press) under it with "Quit",
+//! which sends the host call `games.quit {"id": n}` (the host sends SIGTERM to the game, never to
+//! Steam). The menu closes on a click elsewhere on the row, when the pointer stays off the row,
+//! when the overlay hides or when the game is gone.
+//!
+//! The tooltip and the menu lie in room that the panel always has, so it never changes its size
+//! under the laser.
 
 use serde::Deserialize;
 use halcyon_proto::{Button, Command, CommandId, CommandKind, Hand, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
-use halcyon_ui::display::{Fill, Rgba};
+use halcyon_ui::display::{Primitive, Radii, Shadow};
 use halcyon_ui::lasers::Lasers;
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, Theme, Ui};
 
@@ -26,22 +28,14 @@ pub const QUIT_CALL: &str = "games.quit";
 pub const LAUNCH_CALL: &str = "games.launch";
 
 const MM: f32 = 0.001;
-/// The 3.5 cm mover band between the launcher and the row.
-const MOVER_BAND: f32 = 35.0;
-/// The row: a 60 px island (like the keyboard button) with 48 px cells and 36 px icons.
-const ISLAND_H: f32 = 60.0;
-const CELL: f32 = 48.0;
-const ICON: f32 = 36.0;
+/// Around the discs, as in the app dock. Below, there is room for the tooltip or the menu, and at
+/// the sides for one that is wider than its disc.
 const PAD: f32 = 6.0;
-const GAP: f32 = 4.0;
-/// Transparent margin left, right and below (the glass edge); the tooltip or menu adds a line.
-const GUTTER: f32 = 12.0;
-const LINE_GAP: f32 = 6.0;
-const LINE_H: f32 = 36.0;
-const MENU_PAD: f32 = 4.0;
-/// Between the games that run and those that don't.
-const LINE_W: f32 = 1.5;
-const LINE_LEN: f32 = 28.0;
+const BELOW: f32 = 44.0;
+const SIDE: f32 = 90.0;
+/// The tooltip's longest text, in characters.
+const TIP_CHARS: usize = 24;
+
 /// The menu closes when the pointer stays off the row this long.
 const LEAVE_GRACE_NS: u64 = 800_000_000;
 
@@ -94,17 +88,9 @@ pub fn parse_games(json: &str) -> Result<Vec<Game>, String> {
     serde_json::from_str(json).map_err(|e| format!("Games: {e}"))
 }
 
-/// The menu's step: "Quit", then the confirmation "Quit <name>?".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Quit,
-    Confirm,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     pub game: u32,
-    pub step: Step,
     /// When the pointer left the row (the menu closes after a grace period).
     pub left_at: Option<u64>,
 }
@@ -119,20 +105,12 @@ impl MenuState {
     /// A click on a game's icon: opens its menu when Quit is offered, closes an open one.
     pub fn click_icon(&mut self, game: &Game) {
         let same = self.menu.as_ref().is_some_and(|m| m.game == game.id);
-        self.menu = (!same && game.quit).then_some(Menu { game: game.id, step: Step::Quit, left_at: None });
+        self.menu = (!same && game.quit).then_some(Menu { game: game.id, left_at: None });
     }
 
-    /// A click on the menu's button: the first asks for confirmation, the second returns the
-    /// game to quit (and closes the menu).
+    /// A click on the menu's button: the game to quit. The menu closes.
     pub fn click_button(&mut self) -> Option<u32> {
-        let m = self.menu.as_mut()?;
-        match m.step {
-            Step::Quit => {
-                m.step = Step::Confirm;
-                None
-            }
-            Step::Confirm => self.menu.take().map(|m| m.game),
-        }
+        self.menu.take().map(|m| m.game)
     }
 
     /// New game list: the menu closes when its game is gone or no longer quittable.
@@ -168,14 +146,6 @@ impl MenuState {
     }
 }
 
-/// The button's text for this step.
-pub fn button_text(step: Step, name: &str) -> String {
-    match step {
-        Step::Quit => "Quit".into(),
-        Step::Confirm => format!("Quit {name}?"),
-    }
-}
-
 pub fn quit_command(game: u32) -> Command {
     Command {
         id: CommandId(0),
@@ -208,6 +178,8 @@ pub struct SubDock {
     lasers: Lasers<Hit>,
     over_game: bool,
     rebuild: bool,
+    /// Where the laser is on the panel.
+    at: Option<(f32, f32)>,
     /// Panel set at the host: its pose and size.
     sent: Option<(Pose, [f32; 2])>,
     last_launcher: Option<Launcher>,
@@ -232,6 +204,7 @@ impl SubDock {
             lasers: Lasers::default(),
             over_game: false,
             rebuild: true,
+            at: None,
             sent: None,
             last_launcher: None,
         }
@@ -279,6 +252,7 @@ impl SubDock {
             self.rebuild = true;
         }
         self.pressed = None;
+        self.at = None;
         self.ui.pointer_leave();
     }
 
@@ -307,6 +281,7 @@ impl SubDock {
         match kind {
             PointerKind::Enter | PointerKind::Move => {
                 self.state.pointer_back();
+                self.at = Some((x, y));
                 self.ui.pointer_move(x, y);
                 let h = self.hit(x, y);
                 if h != self.hovered {
@@ -319,6 +294,7 @@ impl SubDock {
             }
             PointerKind::Leave => {
                 self.pressed = None;
+                self.at = None;
                 self.state.pointer_left(now);
                 self.ui.pointer_leave();
                 if self.hovered.take().is_some() {
@@ -374,79 +350,92 @@ impl SubDock {
 
     fn build(&mut self) {
         self.rebuild = false;
-        let smoke = if self.over_game { 1.0 } else { 0.0 };
         let ui = &mut self.ui;
         ui.clear();
         self.cells.clear();
         self.button = None;
-        let root = ui.root();
-        let outer = ui.add(root, Div::new().col().items(Align::END).pad_ltrb(GUTTER, 0.0, GUTTER, GUTTER));
-        let island = ui.add(outer, Div::new().row().items(Align::CENTER).h(ISLAND_H).pad_xy(PAD + 2.0, 0.0).gap(GAP).card(ui.theme(), smoke).radius(ISLAND_H / 2.0));
-        for (i, g) in self.games.iter().enumerate() {
-            if i > 0 && g.idle() && !self.games[i - 1].idle() {
-                let line = Fill::Solid(ui.color("card_rule"));
-                ui.add(island, Div::new().size(LINE_W, LINE_LEN).no_shrink().fill(line));
+        let [disc, icon, gap, dot] = ["disc", "icon", "gap", "dot"].map(|d| ui.dim(&format!("app_dock.{d}")));
+        let row = ui.add(ui.root(), Div::new().row().items(Align::CENTER).gap(gap).pad_ltrb(SIDE, PAD, SIDE, BELOW));
+        let mut glass = ui.theme().glass("dock_disc", if self.over_game { 1.0 } else { 0.0 });
+        glass.radii = Radii::all(disc * 0.5);
+        glass.bevel_px = disc * 0.5;
+        for g in &self.games {
+            let active = !g.idle() || g.starting();
+            let mut cell = Div::new().size(disc, disc).no_shrink().interactive();
+            if active {
+                cell = cell.glass(glass.clone()).hover(ui.fill("dock_hover")).press(ui.fill("dock_press"));
             }
-            let hover = ui.fill("hover_fill");
-            let mut cell = Div::new().size(CELL, CELL).center().radius(CELL / 2.0).hover(hover).interactive();
-            if self.state.menu.as_ref().is_some_and(|m| m.game == g.id) {
-                cell = cell.fill(ui.fill("hover_fill"));
-            }
-            let c = ui.add(island, cell);
-            if g.state == "focused" {
-                let glow = ui.fill("shown_glow");
-                ui.add(c, Div::new().abs(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(glow).radius(CELL / 2.0));
-            }
+            let c = ui.add(row, cell);
+            let y = (disc - icon) * 0.5 - if active { 3.0 } else { 0.0 };
+            // Steam's icons are square photos: round their corners.
+            let plate = Div::new().size(icon, icon).abs(Some((disc - icon) * 0.5), Some(y), None, None).center().radius(ui.dim("radius.sm")).clip();
+            let plate = ui.add(c, plate);
             match g.image() {
-                Some(img) => {
-                    // Steam's icons are square photos: round their corners like a tile.
-                    let tile = ui.add(c, Div::new().size(ICON, ICON).center().no_shrink().radius(ui.dim("radius.sm")));
-                    ui.icon(tile, img, ICON, None);
-                }
-                None => {
-                    let tile = ui.add(c, Div::new().size(ICON, ICON).center().no_shrink().fill(ui.fill("tile_bg")).radius(ui.dim("radius.sm")));
-                    ui.label(tile, &g.initial(), "app_initial");
-                }
-            }
-            if g.starting() {
-                let dim = Fill::Solid(Rgba([0, 0, 0, 128]));
-                ui.add(c, Div::new().abs(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(dim).radius(CELL / 2.0));
+                Some(img) => ui.icon(plate, img, icon, None),
+                None => ui.label(plate, &g.initial(), "dock_initial"),
+            };
+            if !g.idle() {
+                let colour = if g.state == "focused" { "accent" } else { "running" };
+                let shadow = Shadow { offset: [0.0, 0.0], blur: 3.0, spread: 0.0, color: ui.color(colour).with_alpha(0.55) };
+                let place = Div::new().abs(Some((disc - dot) * 0.5), Some(disc - dot - 5.0), None, None);
+                ui.add(c, place.size(dot, dot).radius(dot * 0.5).fill(ui.fill(colour)).shadow(shadow));
             }
             self.cells.push(c);
         }
-        // The line under the row: the open menu, else the hovered game's tooltip.
-        let menu = self.state.menu.as_ref().and_then(|m| {
-            let i = self.games.iter().position(|g| g.id == m.game)?;
-            Some((m.step, i, self.games[i].tooltip()))
-        });
-        if let Some((step, i, name)) = menu {
-            // At the end of the row that its game is nearer to.
-            let side = if 2 * i + 1 < self.games.len() { Align::START } else { Align::END };
-            let pop = ui.add(outer, Div::new().align_self(side).margin_ltrb(0.0, LINE_GAP, 0.0, 0.0).h(LINE_H).pad(MENU_PAD).row().items(Align::CENTER).card(ui.theme(), 1.0).radius(ui.dim("radius.md")));
-            let mut b = Div::new().h(LINE_H - 2.0 * MENU_PAD).pad_xy(ui.dim("space.md"), 0.0).center().radius(ui.dim("radius.sm"));
-            if self.hovered == Some(Hit::Button) {
-                b = b.fill(ui.fill("hover_fill_strong"));
-            }
-            let btn = ui.button(pop, b);
-            ui.label(btn, &button_text(step, &name), "label_selected");
-            self.button = Some(btn);
-        } else if let Some(Hit::Game(i)) = self.hovered
-            && let Some(g) = self.games.get(i)
-        {
-            crate::tooltip(ui, outer, Div::new().margin_ltrb(0.0, LINE_GAP, 0.0, 0.0), &g.tooltip());
+        self.popup();
+        if let Some((x, y)) = self.at {
+            self.ui.pointer_move(x, y);
         }
     }
 
-    /// The panel's pose: the island's right edge under the launcher's, its top one mover band
-    /// under the launcher, a hair in front of the dock.
+    /// The open menu, else the hovered game's tooltip, centred under its game.
+    fn popup(&mut self) {
+        let menu = self.state.menu.as_ref().and_then(|m| self.games.iter().position(|g| g.id == m.game && !g.idle()));
+        let hovered = match self.hovered {
+            Some(Hit::Game(i)) if i < self.games.len() => Some(i),
+            _ => None,
+        };
+        let Some(i) = menu.or(hovered) else { return };
+        let text = halcyon_ui::shorten(&self.games[i].tooltip(), TIP_CHARS);
+        self.ui.layout();
+        let r = self.ui.rect(self.cells[i]);
+        let add = |ui: &mut Ui, left: f32| {
+            let place = |top: f32| Div::new().abs(Some(left), Some(r.bottom() + top), None, None);
+            if menu.is_none() {
+                return (crate::tooltip(ui, ui.root(), place(crate::TIP_TOP), &text), None);
+            }
+            let look = place(crate::MENU_TOP).h(crate::MENU_H).pad(crate::MENU_PAD).row().items(Align::CENTER);
+            let pop = ui.add(ui.root(), look.card(ui.theme(), 1.0).radius(ui.dim("radius.md")));
+            let look = Div::new().h(crate::MENU_H - 2.0 * crate::MENU_PAD).pad_xy(ui.dim("space.md"), 0.0).center().radius(ui.dim("radius.sm"));
+            let b = ui.button(pop, look.hover(ui.fill("hover_fill_strong")).press(ui.fill("press_fill")));
+            ui.label(b, "Quit", "label_selected");
+            (pop, Some(b))
+        };
+        // Measure, then centre it.
+        let (probe, _) = add(&mut self.ui, 0.0);
+        self.ui.layout();
+        let w = self.ui.rect(probe).w;
+        self.ui.remove(probe);
+        let room = self.ui.rect(self.ui.root()).w - w;
+        (_, self.button) = add(&mut self.ui, (r.x + (r.w - w) * 0.5).clamp(0.0, room.max(0.0)));
+        self.ui.layout();
+    }
+
+    /// What the laser can hit: the row and the open menu. The rest is only room.
+    fn regions(&self) -> impl Iterator<Item = Primitive> {
+        let row = crate::model::hull(self.cells.iter().map(|c| self.ui.rect(*c)));
+        row.into_iter().chain(self.button.map(|b| self.ui.rect(b))).map(Primitive::InputRegion)
+    }
+
+    /// The panel's pose: the first disc under the app dock's first, right below the room for that
+    /// dock's tooltips, a hair in front of it.
     pub fn pose(l: &Launcher, size: [f32; 2]) -> Pose {
-        let right = 2.0 * l.center_x - l.left;
-        let x = right + GUTTER * MM - size[0] * MM * 0.5;
-        let y = l.bottom - MOVER_BAND * MM - size[1] * MM * 0.5;
+        let x = l.left - SIDE * MM + size[0] * MM * 0.5;
+        let y = l.bottom + PAD * MM - size[1] * MM * 0.5;
         Pose { pos: [x, y, l.z + 0.002], rot: [0.0, 0.0, 0.0, 1.0] }
     }
 
-    /// Per update: the menu's leave timer and the panel (removed while no game runs).
+    /// Per update: the menu's leave timer and the panel (removed without games).
     pub fn output(&mut self, launcher: Option<Launcher>, now: u64, out: &mut Output) {
         if self.state.tick(now) {
             self.rebuild = true;
@@ -466,17 +455,19 @@ impl SubDock {
             self.build();
         }
         let dl = self.ui.update().cloned().or_else(|| self.sent.is_none().then(|| self.ui.current().cloned()).flatten());
-        if let Some(dl) = dl {
+        if let Some(mut dl) = dl {
+            dl.prims.extend(self.regions());
             let pose = Self::pose(&l, dl.size);
-            if self.sent.is_none_or(|(_, s)| s != dl.size) {
+            let size = dl.size;
+            if self.sent.is_none_or(|(_, s)| s != size) {
                 out.panels.push(PanelUpdate::Set {
                     id: PANEL,
-                    desc: PanelDesc { width_m: dl.size[0] * MM, placement: Placement::Anchor(pose), display: dl.clone(), interactive: true, accepts: Vec::new() },
+                    desc: PanelDesc { width_m: size[0] * MM, placement: Placement::Anchor(pose), display: dl, interactive: true, accepts: Vec::new() },
                 });
-                self.sent = Some((pose, dl.size));
+                self.sent = Some((pose, size));
                 return;
             }
-            out.panels.push(PanelUpdate::Display { id: PANEL, display: dl.clone() });
+            out.panels.push(PanelUpdate::Display { id: PANEL, display: dl });
         }
         if let Some((pose, size)) = self.sent {
             let want = Self::pose(&l, size);
@@ -528,16 +519,13 @@ mod tests {
     }
 
     #[test]
-    fn menu_needs_two_clicks_and_a_quittable_game() {
+    fn menu_needs_a_quittable_game_and_quits_at_once() {
         let g = parse_games(&games_json()).unwrap();
         let mut m = MenuState::default();
         m.click_icon(&g[1]);
         assert_eq!(m.menu, None, "no reliable match: no menu");
         m.click_icon(&g[0]);
-        assert_eq!(m.menu.as_ref().map(|m| m.step), Some(Step::Quit));
-        assert_eq!(m.click_button(), None, "first click only asks");
-        assert_eq!(m.menu.as_ref().map(|m| m.step), Some(Step::Confirm));
-        assert_eq!(button_text(Step::Confirm, &g[0].name), "Quit Example Game?");
+        assert_eq!(m.menu.as_ref().map(|m| m.game), Some(7));
         assert_eq!(m.click_button(), Some(7));
         assert_eq!(m.menu, None);
         assert_eq!(m.click_button(), None, "nothing open");
@@ -552,10 +540,9 @@ mod tests {
         let mut g = parse_games(&games_json()).unwrap();
         let mut m = MenuState::default();
         m.click_icon(&g[0]);
-        m.click_button();
         g[0].quit = false;
         m.games_changed(&g);
-        assert_eq!(m.menu, None, "no longer identifiable: the confirmation is dropped");
+        assert_eq!(m.menu, None, "no longer identifiable");
         g[0].quit = true;
         m.click_icon(&g[0]);
         m.pointer_left(100);
@@ -593,38 +580,35 @@ mod tests {
         let mut out = Output::default();
         d.output(Some(launcher()), 0, &mut out);
         let size = panel_size(&out).expect("panel set");
-        assert_eq!(size[1], ISLAND_H + GUTTER);
-        // Right edges aligned with the launcher (right = +0.3), top under the mover band.
+        // The first disc is under the app dock's first, which is at the launcher's left edge.
         let Some(PanelUpdate::Set { desc, .. }) = out.panels.first() else { panic!() };
         let Placement::Anchor(p) = desc.placement else { panic!() };
-        assert!((p.pos[0] + size[0] * MM * 0.5 - GUTTER * MM - 0.3).abs() < 1e-5);
-        assert!((p.pos[1] + size[1] * MM * 0.5 - (-0.52 - 0.035)).abs() < 1e-5);
+        let r = d.ui.rect(d.cells[0]);
+        assert!((p.pos[0] + (r.x - size[0] * 0.5) * MM - -0.3).abs() < 1e-5);
+        assert!((p.pos[1] + (size[1] * 0.5 - r.y) * MM - -0.52).abs() < 1e-5);
 
-        // Hover the game: tooltip line, the panel grows downwards.
+        // Hover, menu and Quit: the panel stays as it is and where it is, and so do the discs.
+        let still = |d: &SubDock, out: &Output| {
+            assert!(!out.panels.is_empty(), "drawn anew");
+            assert!(out.panels.iter().all(|p| matches!(p, PanelUpdate::Display { display, .. } if display.size == size)), "{:?}", out.panels);
+            assert_eq!(d.ui.rect(d.cells[0]), r);
+        };
         let (x, y) = d.center_of(Some(0)).unwrap();
         let mut out = Output::default();
         d.pointer(Hand::Right, x, y, PointerKind::Enter, 0, &mut out);
         assert!(out.commands.iter().any(|c| matches!(c.kind, CommandKind::Sound { cue: SoundCue::Hover, .. })));
         d.output(Some(launcher()), 0, &mut out);
-        assert_eq!(panel_size(&out).map(|s| s[1]), Some(ISLAND_H + LINE_GAP + crate::TIP_H + GUTTER));
-
-        // Click: the menu; click its button: confirm; click again: the host call. (The panel
-        // widened for the tooltip; the island stays right-aligned, so take its new centre.)
-        let (x, y) = d.center_of(Some(0)).unwrap();
+        still(&d, &out);
         let mut out = Output::default();
         d.pointer(Hand::Right, x, y, PointerKind::Down(Button::Primary), 0, &mut out);
         d.output(Some(launcher()), 0, &mut out);
+        still(&d, &out);
         assert!(d.state.menu.is_some());
         let (bx, by) = d.center_of(None).expect("menu button");
         let mut out = Output::default();
         d.pointer(Hand::Right, bx, by, PointerKind::Down(Button::Primary), 0, &mut out);
-        d.output(Some(launcher()), 0, &mut out);
-        assert!(!out.commands.iter().any(|c| matches!(c.kind, CommandKind::Host { .. })), "only asks");
-        let (bx, by) = d.center_of(None).expect("confirm button");
-        let mut out = Output::default();
-        d.pointer(Hand::Right, bx, by, PointerKind::Down(Button::Primary), 0, &mut out);
         let host: Vec<_> = out.commands.iter().filter(|c| matches!(c.kind, CommandKind::Host { .. })).collect();
-        assert_eq!(host.len(), 1);
+        assert_eq!(host.len(), 1, "quits at once");
         assert_eq!(host[0].kind, quit_command(7).kind);
 
         // The unidentified game: a click opens nothing.
@@ -697,8 +681,23 @@ mod tests {
             let mut out = Output::default();
             d.pointer(Hand::Right, x, y, PointerKind::Up(Button::Primary), held, &mut out);
             d.output(Some(launcher()), held, &mut out);
-            assert_eq!(d.state.menu.as_ref().map(|m| (m.game, m.step)), Some((7, Step::Quit)));
+            assert_eq!(d.state.menu.as_ref().map(|m| m.game), Some(7));
             assert!(!out.commands.iter().any(|c| matches!(c.kind, CommandKind::Host { .. })));
+        }
+    }
+
+    #[test]
+    fn long_names_fit_beside_the_first_and_last_disc() {
+        let mut d = SubDock::new();
+        let game = |app: u32| serde_json::json!({"id": 0, "name": "Wondrous Worlds of Wonder Remastered", "state": "recent", "app_id": app});
+        d.set_games(&serde_json::json!([game(1), game(2)]).to_string()).unwrap();
+        d.output(Some(launcher()), 0, &mut Output::default());
+        for i in [0, 1] {
+            let (x, y) = d.center_of(Some(i)).unwrap();
+            let mut out = Output::default();
+            d.pointer(Hand::Right, x, y, PointerKind::Move, 0, &mut out);
+            d.output(Some(launcher()), 0, &mut out);
+            assert!(out.panels.iter().all(|p| matches!(p, PanelUpdate::Display { .. })));
         }
     }
 
