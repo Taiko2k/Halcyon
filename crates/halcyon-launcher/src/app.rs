@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use halcyon_audio::recovery;
 use halcyon_jobs::temp::Temp;
 
 use crate::config::{Config, HALCYON, OpenVr, Runtime};
@@ -896,6 +897,24 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
 
     let me = app.clone();
     thread("devices", move || me.watch());
+    thread("audio", || {
+        let mut watch = recovery::Watch::default();
+        let mut last = Ok(recovery::Found::Nothing);
+        loop {
+            // It says itself that it runs, unless it is older than that.
+            let found = watch.look(vr::alive).map_err(|e| e.to_string());
+            if found != last {
+                match &found {
+                    Ok(recovery::Found::Restored) => log::info!("the desktop's audio is as it was before Halcyon"),
+                    Ok(recovery::Found::Partly) => log::warn!("not all of the desktop's audio could be put back yet"),
+                    Err(e) => log::warn!("the desktop's audio: {e}"),
+                    _ => {}
+                }
+                last = found;
+            }
+            std::thread::sleep(recovery::LOOKS);
+        }
+    });
     let me = app.clone();
     // Nobody tells of the end of what an earlier launcher has started.
     let adopted = app.session.lock().unwrap().started();

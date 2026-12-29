@@ -220,7 +220,7 @@ def steamvr():
 def purge_list():
     files = [CONFIG / "halcyon" / n for n in SETTINGS]
     files += [DATA / "halcyon/models", DATA / "halcyon/audio-session.json"]
-    files += [STATE / "halcyon/patchbay-recovery.json", STATE / "halcyon/patchbay-desktop.json"]
+    files += [STATE / "halcyon/patchbay-recovery.json", STATE / "halcyon/patchbay-desktop.json", STATE / "halcyon/audio.lock"]
     files += [CACHE / "halcyon/env-preview"]
     files += [RUNTIME / n for n in ("halcyon-host.log", "halcyon-rewrite.log", "halcyon-capture")]
     return [f for f in files if there(f)]
@@ -234,7 +234,7 @@ def purge(yes):
             print(f"  {f}")
         if any(f.name in AUDIO_RECOVERY for f in files):
             print("The audio files hold the sound setup from before Halcyon changed it. If your sound devices\n"
-                  "look wrong, answer no, then start and quit Halcyon once to put them back.")
+                  "look wrong, answer no, then start Halcyon's launcher once to put them back.")
         try:
             answer = input("Delete them? [y/N] ")
         except EOFError:

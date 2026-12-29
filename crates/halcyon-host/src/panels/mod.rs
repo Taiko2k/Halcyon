@@ -20,8 +20,6 @@ pub mod placeholder;
 pub mod resize;
 /// Persistent user settings (settings.toml) and the component toggles.
 pub mod settings;
-/// Preferred audio output / input devices: apply, restore on exit (settings Audio tab).
-pub mod audio;
 pub mod stage;
 pub mod window_grab;
 pub mod window_controls;

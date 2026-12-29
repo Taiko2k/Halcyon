@@ -2,7 +2,7 @@
 //! short sounds ([`super::super::pw_out`]), which are an "Event" and not "Music" to the desktop.
 //!
 //! Like that one it names no device, so it plays on the desktop's current output. That is the one
-//! chosen in Halcyon's settings: while Halcyon runs, `panels::audio` makes it the desktop's.
+//! chosen in Halcyon's settings: while Halcyon runs, `halcyon_audio::devices` makes it the desktop's.
 //! PipeWire moves the stream along when that changes.
 
 use std::cell::Cell;

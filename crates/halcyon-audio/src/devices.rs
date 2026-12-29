@@ -11,8 +11,9 @@
 //!   it is still the one Halcyon set, so a change made elsewhere during the session stands. The
 //!   same decision ([`restore_target`]) is used when the user picks "Desktop default".
 //! * While a slot holds something, `$XDG_DATA_HOME/halcyon/audio-session.json` records both slots.
-//!   The next start restores from it first (after a crash) and deletes it. The patch bay runs
-//!   that recovery ([`recover_session`]) before it notes the desktop's own defaults.
+//!   The next start restores from it first (after a crash) and deletes it, or the launcher does
+//!   ([`crate::recovery`]). The patch bay runs that recovery ([`recover_session`]) before it notes
+//!   the desktop's own defaults.
 //! * A preferred device that is not connected is applied when it shows up: the worker re-reads
 //!   the devices every [`MISSING_POLL`] while one is missing, and every [`WATCH_POLL`] while the
 //!   Audio page is open (`audio.watch_devices {"on": bool}`); otherwise it sleeps.
@@ -267,13 +268,14 @@ impl<R: Runner> Engine<R> {
         self.refresh();
     }
 
-    /// Puts back what a crashed session left changed and deletes its file. `None` without a
-    /// file; otherwise the slots whose noted device could not be made the default again.
-    /// The file stays when the current defaults cannot be read.
+    /// Puts back what a crashed session left changed. `None` without a file, or when the current
+    /// defaults cannot be read; otherwise the slots that are not settled by that: the noted device
+    /// could not be made the default again, or a third one is the default, which may only stand in
+    /// for an unplugged one. The file is deleted unless there are such slots.
     fn recover(&mut self) -> Option<[Slot; 2]> {
         let p = self.file.clone()?;
         let text = std::fs::read_to_string(&p).ok()?;
-        let mut failed = <[Slot; 2]>::default();
+        let mut open = <[Slot; 2]>::default();
         match serde_json::from_str::<SessionFile>(&text) {
             Ok(f) => {
                 log::info!("[audio] restoring the desktop defaults from an earlier session");
@@ -286,15 +288,19 @@ impl<R: Runner> Engine<R> {
                 }
                 for k in KINDS {
                     let slot = self.slot[k.idx()].clone();
-                    if !self.restore(k) {
-                        failed[k.idx()] = slot;
+                    let now = self.cur[k.idx()].clone();
+                    let third = now != slot.set && now != slot.noted;
+                    if (!self.restore(k) || third) && slot.set.is_some() && slot.noted.is_some() {
+                        open[k.idx()] = slot;
                     }
                 }
             }
             Err(e) => log::warn!("[audio] ignoring an unreadable {}: {e}", p.display()),
         }
-        let _ = std::fs::remove_file(&p);
-        Some(failed)
+        if open.iter().all(|s| s.set.is_none()) {
+            let _ = std::fs::remove_file(&p);
+        }
+        Some(open)
     }
 
     /// Re-reads devices and defaults; applies a preferred device that has (re)appeared.
@@ -502,9 +508,23 @@ impl<R: Runner> Engine<R> {
 }
 
 /// Undoes what a crashed session's preferences left changed, before anything notes the
-/// desktop's defaults. See [`Engine::recover`] for the result.
-pub fn recover_session<R: Runner>(run: R, file: Option<PathBuf>) -> Option<[Slot; 2]> {
-    Engine::new(run, file, None, None).recover()
+/// desktop's defaults. See [`Engine::recover`] for the slots.
+pub fn recover_session<R: Runner>(run: R, file: Option<PathBuf>) -> Option<Leftover> {
+    let slots = Engine::new(run, file.clone(), None, None).recover()?;
+    Some(Leftover { slots, file: file? })
+}
+
+/// What [`recover_session`] could not settle, for the patch bay, which knows more.
+pub struct Leftover {
+    pub slots: [Slot; 2],
+    file: PathBuf,
+}
+
+impl Leftover {
+    /// It is recorded elsewhere now.
+    pub fn taken(self) {
+        let _ = std::fs::remove_file(self.file);
+    }
 }
 
 // ---------------------------------------------------------------- the worker and its handle

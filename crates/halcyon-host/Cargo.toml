@@ -36,6 +36,7 @@ log = { workspace = true }
 env_logger = { workspace = true }
 halcyon-env = { path = "../halcyon-env" }
 halcyon-jobs = { path = "../halcyon-jobs" }
+halcyon-audio = { path = "../halcyon-audio" }
 halcyon-models = { path = "../halcyon-models" }
 halcyon-dnd = { path = "../halcyon-dnd" }
 halcyon-proto = { path = "../halcyon-proto" }

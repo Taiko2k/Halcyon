@@ -24,7 +24,6 @@ mod openvr;
 mod orb;
 mod pages;
 mod panels;
-mod patchbay;
 mod priority;
 mod runtime;
 mod screenshot;
@@ -46,7 +45,11 @@ fn main() {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
-    let r = config::parse().and_then(app::run);
+    let args = config::parse();
+    // Until the process ends: as long as it is held, the launcher leaves the desktop's audio to us.
+    let _audio = halcyon_audio::recovery::hold(|| app::QUIT.load(Ordering::SeqCst));
+    // Asked to end while waiting for it: nothing has started yet.
+    let r = args.and_then(|a| if app::QUIT.load(Ordering::SeqCst) { Ok(()) } else { app::run(a) });
     log::info!(
         "exit. Vulkan validation: {} errors, {} warnings",
         gfx::device::VALIDATION_ERRORS.load(Ordering::Relaxed),

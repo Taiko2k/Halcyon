@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 halcyon-jobs = { path = "../halcyon-jobs" }
+halcyon-audio = { path = "../halcyon-audio" }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 log = { workspace = true }

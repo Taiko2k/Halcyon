@@ -1433,6 +1433,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "halcyon-audio"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "halcyon-dnd"
 version = "0.0.1"
 dependencies = [
@@ -1469,6 +1479,7 @@ dependencies = [
  "ash",
  "env_logger",
  "glam",
+ "halcyon-audio",
  "halcyon-dnd",
  "halcyon-env",
  "halcyon-jobs",
@@ -1549,6 +1560,7 @@ version = "0.0.1"
 dependencies = [
  "env_logger",
  "gtk4",
+ "halcyon-audio",
  "halcyon-jobs",
  "libc",
  "log",

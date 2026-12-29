@@ -519,7 +519,7 @@ fn run_inner(
         } else {
             settings.audio_prefs()
         };
-        crate::panels::audio::Audio::spawn(o, i)
+        halcyon_audio::devices::Audio::spawn(o, i)
     };
     let mut swallow_select = [false; 2];
     // A drag from a file object holds the left button for this hand; the trigger is up.
@@ -2955,7 +2955,7 @@ fn run_inner(
             audio_profile_started = true;
         }
         if let Some(j) = audio_update {
-            modules.broadcast(Topic::Bridge, Event::BusSignal { name: crate::panels::audio::SIGNAL.into(), body: j });
+            modules.broadcast(Topic::Bridge, Event::BusSignal { name: halcyon_audio::devices::SIGNAL.into(), body: j });
         }
         // Extension state -> modules (BusSignal), the clock once a second.
         if let Some(l) = &link {
@@ -3032,7 +3032,7 @@ fn run_inner(
                         modules.push_subscribed(module, Topic::Clock, Event::Clock { unix_s, utc_offset_s });
                         modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: crate::panels::settings::SIGNAL.into(), body: settings.to_json() });
                         if let Some(j) = audio.last_json() {
-                            modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: crate::panels::audio::SIGNAL.into(), body: j });
+                            modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: halcyon_audio::devices::SIGNAL.into(), body: j });
                         }
                         modules.push_subscribed(module, Topic::Bridge, Event::BusSignal { name: crate::media::SIGNAL.into(), body: media.json() });
                         if let Some(g) = &games {
@@ -3201,9 +3201,9 @@ fn run_inner(
                                     Err(e) => CommandResult::Err(format!("{e:#}")),
                                 }
                             }
-                            CommandKind::SetSetting { key, value_json } if modules.name(module) == "dashboard" && crate::panels::audio::is_key(key) => {
+                            CommandKind::SetSetting { key, value_json } if modules.name(module) == "dashboard" && halcyon_audio::devices::is_key(key) => {
                                 // A device choice: saved to settings.toml, applied by the audio worker.
-                                let r = if let Some(kind) = crate::panels::audio::Kind::from_key(key) {
+                                let r = if let Some(kind) = halcyon_audio::devices::Kind::from_key(key) {
                                     serde_json::from_str::<Option<String>>(value_json).map_err(|e| format!("bad device: {e}")).and_then(|dev| {
                                         audio.choose(kind, dev.clone());
                                         settings.set_audio(kind as usize, dev).map_err(|e| format!("{e:#}"))

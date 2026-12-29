@@ -34,7 +34,7 @@
 //! `halcyon_experimental = true` (top level) offers gizmos that are still experimental in the drawer.
 //!
 //! Two more keys hold the preferred audio devices (pactl names, unset = desktop default):
-//! `halcyon_audio_output` and `halcyon_audio_input` (see panels/audio.rs).
+//! `halcyon_audio_output` and `halcyon_audio_input` (see halcyon-audio, devices.rs).
 //!
 //! Missing keys take their defaults, unknown keys are ignored, a file without `version` is read
 //! as version 1. A file written by a newer Halcyon is read (known keys only) but never

@@ -111,6 +111,14 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
   it. The same for an app that runs without a window. (On GNOME, after a new login: the extension has changed.)
 - [ ] **Exit VR.** Start VR from the launcher: the power button at the bottom of the rail says Exit VR. Press it twice:
   Halcyon ends, then Monado, and the launcher stays. Start Monado otherwise: it says Quit Halcyon, and Monado goes on.
+- [ ] **Sound after a crash.** Choose the headset as the output, on the Audio page and once in the VR profile of Audio
+  routing. With the launcher running, `pkill -KILL halcyon-host`: within a few seconds the desktop's own output is the
+  default again (`pactl get-default-sink`), and `audio-session.json` (`~/.local/share/halcyon`) and
+  `patchbay-recovery.json` (`~/.local/state/halcyon`) are gone. Quit Halcyon normally instead: the output changes once.
+- [ ] **Sound after a crash, without the launcher.** The same with the launcher quit. The headset stays the default. Turn
+  the headset off, then start the launcher, not VR: the desktop's own output is back. Start Halcyon and the launcher
+  together: the sound ends up on the headset, and on the desktop's output after quitting. Unplug the desktop's output
+  before the crash and plug it in some time after: within half a minute it is the default.
 - [ ] **Pinned window.** Take a window out of its slot: left of its bar is a pin, which comes and goes with the bar.
   Press it (it turns upright and amber), then hide the dashboard in a game: the window stays, alone. Clicks and
   scrolling reach it; its bar, size slider, resize corner and the grip move and size it. The laser only shows

@@ -87,6 +87,8 @@ src/
                 swap/rollback/freeze, the retained output tree
   media/        media players over MPRIS (mod.rs: worker and `media.*` host calls; model.rs: metadata,
                 which players get a bar; cover.rs: cover art) -> the `Media` bus signal
+  (../halcyon-audio)  audio devices, the patch bay with its profiles, and putting the desktop's sound back after a
+                crash; the launcher does that, too, while no host runs (every host holds a lock)
   context.rs    the state GetContext returns: lasers, gaze, windows, modules, env, recent actions
   dev/          org.halcyon.Dev (D-Bus);  stats.rs (HUD);  watch.rs (hot reload)
   bin/halcyonctl.rs

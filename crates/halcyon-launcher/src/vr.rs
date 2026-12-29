@@ -21,6 +21,15 @@ pub fn running() -> Option<i32> {
     processes(HOST).first().copied()
 }
 
+/// One that has ended, but whose parent hasn't looked yet, is still in the list.
+fn ended(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "))
+}
+
+pub fn alive() -> bool {
+    processes(HOST).into_iter().any(|p| !ended(p))
+}
+
 pub type Environment = Vec<(OsString, OsString)>;
 
 /// What it was started with. Envision and SteamVR set things that it needs.
@@ -74,7 +83,7 @@ pub fn start(root: &Path, with: Option<Environment>) -> std::io::Result<Child> {
 /// Asks it to end, and waits for that.
 pub fn end(pid: i32) {
     // Asked for by number, so it must still be the same program.
-    let there = || std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim_end() == HOST) && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "));
+    let there = || std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim_end() == HOST) && !ended(pid);
     if !there() {
         return;
     }

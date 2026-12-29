@@ -212,14 +212,14 @@ pub struct Pages {
     apps: Option<Vec<App>>,
     loading_apps: Option<Receiver<Vec<App>>>,
     simulated: bool,
-    audio: crate::patchbay::Audio,
+    audio: halcyon_audio::patchbay::Audio,
     stats: Stats,
     icons: crate::gfx::icons::Icons,
 }
 
 impl Pages {
     pub fn new(simulated: bool, icons: crate::gfx::icons::Icons) -> Self {
-        Self { icons, simulated, audio: crate::patchbay::Audio::start(simulated), ..Self::default() }
+        Self { icons, simulated, audio: halcyon_audio::patchbay::Audio::start(simulated), ..Self::default() }
     }
 
     pub fn starts_on_desktop(&self) -> bool {
@@ -235,7 +235,7 @@ impl Pages {
     }
 
     pub fn handles(name: &str) -> bool {
-        crate::patchbay::Audio::handles(name) || matches!(name, "apps.list" | "system.stats" | "system.gpu")
+        halcyon_audio::patchbay::Audio::handles(name) || matches!(name, "apps.list" | "system.stats" | "system.gpu")
     }
 
     pub fn call(&mut self, name: &str, args: &str) -> Result<String, String> {
@@ -280,7 +280,7 @@ impl Pages {
                 self.loading_apps = Some(receive);
                 Err("loading".into())
             }
-            name if crate::patchbay::Audio::handles(name) => self.audio.call(name, args),
+            name if halcyon_audio::patchbay::Audio::handles(name) => self.audio.call(name, args),
             "system.stats" => Ok(self.stats.sample()),
             // Apart from the stats, whose CPU load is measured since the last call.
             "system.gpu" => Ok(gpu().to_string()),

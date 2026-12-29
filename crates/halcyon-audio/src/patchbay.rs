@@ -3,6 +3,7 @@
 //! The desktop's state is noted at startup and put back on exit. While Halcyon has something
 //! changed, `$XDG_STATE_HOME/halcyon/patchbay-recovery.json` holds the original values and what
 //! Halcyon set ([`Recovery`]); one found at startup is left from a crash, or from a device that was away at exit.
+//! The launcher recovers from it, too, while no Halcyon runs ([`crate::recovery`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::panels::audio::{RunError, Runner, Slot};
+use crate::devices::{Leftover, RunError, Runner, Slot};
 
 // ---------------------------------------------------------------- audio graph
 
@@ -54,6 +55,9 @@ pub struct Link {
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
+    /// The default sink and source that were chosen. While such a device is away, another one
+    /// stands in for it as the default.
+    chosen: Defaults,
 }
 
 /// Audio nodes, their ports and the links between them from `pw-dump` JSON.
@@ -69,7 +73,16 @@ fn graph_from_objects(objs: &[Value]) -> Graph {
     let mut g = Graph::default();
     let id = |o: &Value| o["id"].as_u64().map(|v| v as u32);
     for o in objs {
-        if o["type"] == "PipeWire:Interface:Node" {
+        if o["type"] == "PipeWire:Interface:Metadata" && o["props"]["metadata.name"] == "default" {
+            for entry in o["metadata"].as_array().into_iter().flatten() {
+                let kind = match entry["key"].as_str() {
+                    Some("default.configured.audio.sink") => 0,
+                    Some("default.configured.audio.source") => 1,
+                    _ => continue,
+                };
+                g.chosen[kind] = entry["value"]["name"].as_str().map(str::to_string);
+            }
+        } else if o["type"] == "PipeWire:Interface:Node" {
             let p = &o["info"]["props"];
             let class = p["media.class"].as_str().unwrap_or_default();
             if !class.contains("Audio") {
@@ -239,6 +252,17 @@ mod tests {
         assert_eq!(j["nodes"][0]["name"], "Speakers");
         assert_eq!(j["links"], json!([[41, 40]]));
     }
+
+    #[test]
+    fn chosen_defaults() {
+        let g = parse_pw_dump(
+            r#"[{"id": 30, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [
+              {"subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": {"name": "headset"}},
+              {"subject": 0, "key": "default.audio.sink", "type": "Spa:String:JSON", "value": {"name": "speakers"}}
+            ]}]"#,
+        );
+        assert_eq!(g.chosen, [Some("headset".into()), None]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -385,7 +409,7 @@ impl Recovery {
         self.defaults.iter().all(Option::is_none) && self.volumes.is_empty() && self.gains.is_empty() && self.routes.is_empty()
     }
 
-    /// Takes over a default the settings page's recovery could not restore (`slot`).
+    /// Takes over a default the settings page's recovery could not settle (`slot`).
     fn adopt(&mut self, kind: usize, slot: &Slot) {
         let (Some(noted), Some(set)) = (&slot.noted, &slot.set) else { return };
         match &mut self.defaults[kind] {
@@ -402,18 +426,24 @@ impl Recovery {
     }
 }
 
-/// `pactl` with the time limit of [`command`], for recovery on the startup path.
-struct TimedPactl;
-
-impl Runner for TimedPactl {
-    fn run(&mut self, args: &[&str]) -> Result<String, RunError> {
-        command("pactl", args).map_err(RunError::Failed)
-    }
+#[derive(Default)]
+pub(crate) struct Backend {
+    demo: Option<(Graph, Defaults)>,
 }
 
-#[derive(Default)]
-struct Backend {
-    demo: Option<(Graph, Defaults)>,
+/// `pactl` with the time limit of [`command`], for the settings page's side of recovery.
+impl Runner for &mut Backend {
+    fn run(&mut self, args: &[&str]) -> Result<String, RunError> {
+        if self.demo.is_none() {
+            return command("pactl", args).map_err(RunError::Failed);
+        }
+        let kind = usize::from(args[0].ends_with("source"));
+        match args {
+            [_] => Ok(self.defaults()[kind].clone().unwrap_or_default()),
+            [_, key] => self.set_default(kind, key).map(|()| String::new()).map_err(RunError::Failed),
+            _ => Err(RunError::Failed("unexpected".into())),
+        }
+    }
 }
 
 impl Backend {
@@ -445,6 +475,7 @@ impl Backend {
                 return Err("No such entity".into());
             }
             defaults[kind] = Some(key.to_string());
+            graph.chosen[kind] = Some(key.to_string());
         } else {
             command("pactl", &[["set-default-sink", "set-default-source"][kind], key])?;
         }
@@ -533,7 +564,7 @@ fn command(program: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|e| e.to_string())
 }
 
-fn write_private(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -556,7 +587,11 @@ fn write_private(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     result
 }
 
-fn user_file(variable: &str, fallback: &str, file: &str) -> Option<PathBuf> {
+pub(crate) fn recovery_file_path() -> Option<PathBuf> {
+    user_file("XDG_STATE_HOME", ".local/state", "patchbay-recovery.json")
+}
+
+pub(crate) fn user_file(variable: &str, fallback: &str, file: &str) -> Option<PathBuf> {
     let base = std::env::var_os(variable)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -576,8 +611,8 @@ enum Request {
     Shutdown(mpsc::Sender<()>),
 }
 
-struct Session {
-    backend: Backend,
+pub(crate) struct Session {
+    pub(crate) backend: Backend,
     desktop: Option<(Graph, Defaults)>,
     config: Option<PathBuf>,
     recovery_file: Option<PathBuf>,
@@ -597,24 +632,25 @@ struct Session {
 
 impl Session {
     fn new(simulated: bool) -> Self {
-        let backend = Backend {
+        let mut backend = Backend {
             demo: simulated.then(demo),
         };
         if simulated {
             return Self::open(backend, None, None, None);
         }
+        // The settings page's changes go first: each notes what it replaced, down to the default
+        // the patch bay had set.
+        let settings = crate::devices::recover_session(&mut backend, crate::devices::session_file_path());
         Self::open(
             backend,
             user_file("XDG_CONFIG_HOME", ".config", "patchbay-profiles.json"),
-            user_file("XDG_STATE_HOME", ".local/state", "patchbay-recovery.json"),
-            // The settings page's changes go first: each notes what it replaced, down to the
-            // default the patch bay had set.
-            crate::panels::audio::recover_session(TimedPactl, crate::panels::audio::session_file_path()),
+            recovery_file_path(),
+            settings,
         )
     }
 
-    /// `settings`: what the settings page's crash recovery could not restore, if it ran.
-    fn open(backend: Backend, config: Option<PathBuf>, recovery_file: Option<PathBuf>, settings: Option<[Slot; 2]>) -> Self {
+    /// `settings`: what the settings page's crash recovery could not settle, if it ran.
+    pub(crate) fn open(backend: Backend, config: Option<PathBuf>, recovery_file: Option<PathBuf>, settings: Option<Leftover>) -> Self {
         let mut crashed = recovery_file
             .as_ref()
             .and_then(|path| Some((path, std::fs::read(path).ok()?)))
@@ -623,10 +659,20 @@ impl Session {
                     .map_err(|e| log::warn!("[patchbay] ignoring an unreadable {}: {e}", path.display()))
                     .ok()
             });
-        if let Some(slots) = &settings {
+        if let Some(left) = settings {
             let crashed = crashed.get_or_insert_default();
-            for (kind, slot) in slots.iter().enumerate() {
+            let before = crashed.clone();
+            for (kind, slot) in left.slots.iter().enumerate() {
                 crashed.adopt(kind, slot);
+            }
+            // Until this is on disk, the settings page's file is what remembers it.
+            let saved = match &recovery_file {
+                Some(path) if *crashed != before => write_private(path, crashed),
+                _ => Ok(()),
+            };
+            match saved {
+                Ok(()) => left.taken(),
+                Err(e) => log::warn!("[patchbay] saving the recovery file: {e}"),
             }
         }
         let mut profiles: Profiles = config
@@ -672,8 +718,8 @@ impl Session {
             let undo = match current {
                 None => false,
                 Some(now) if *now == change.set => true,
-                // Only standing in while Halcyon's device is unplugged: choose it for good.
-                Some(now) if *now == change.original && set_is_gone => true,
+                // Only standing in while Halcyon's device is unplugged: choose the original for good.
+                Some(now) if set_is_gone && (*now == change.original || self.last_graph.chosen[kind].as_ref() == Some(&change.set)) => true,
                 Some(_) => continue, // chosen since the crash
             };
             if undo {
@@ -1382,7 +1428,48 @@ fn demo() -> (Graph, Defaults) {
             });
         }
     }
-    (Graph { nodes, links }, [Some("Headset".into()), Some("Headset mic".into())])
+    let defaults: Defaults = [Some("Headset".into()), Some("Headset mic".into())];
+    (Graph { nodes, links, chosen: defaults.clone() }, defaults)
+}
+
+/// A pretended desktop for tests: its default output is "Headset", and there are "Desktop
+/// speakers" and "HDMI display".
+#[cfg(test)]
+impl Backend {
+    pub(crate) fn pretend() -> Self {
+        Self { demo: Some(demo()) }
+    }
+
+    /// Halcyon has made the desktop speakers the default output, and died.
+    pub(crate) fn after_crash(recovery: &Path) -> Self {
+        let mut session = Session::open(Self::pretend(), None, Some(recovery.into()), None);
+        session.run(Request::Default(0, 6)).unwrap();
+        session.backend
+    }
+
+    pub(crate) fn output(&self) -> String {
+        self.defaults()[0].clone().unwrap()
+    }
+
+    /// The desktop makes another one the default, without anybody having chosen it.
+    pub(crate) fn unplug(&mut self, key: &str, stand_in: &str) -> Node {
+        let (graph, defaults) = self.demo.as_mut().unwrap();
+        let i = graph.nodes.iter().position(|n| n.key == key).unwrap();
+        let node = graph.nodes.remove(i);
+        graph.links.retain(|l| l.out_node != node.id && l.in_node != node.id);
+        if defaults[0].as_deref() == Some(key) {
+            defaults[0] = Some(stand_in.into());
+        }
+        node
+    }
+
+    pub(crate) fn plug(&mut self, node: Node) {
+        self.demo.as_mut().unwrap().0.nodes.push(node);
+    }
+
+    pub(crate) fn choose(&mut self, key: &str) {
+        self.set_default(0, key).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -1638,20 +1725,6 @@ mod profile_tests {
         assert!(!files.recovery().exists());
     }
 
-    /// `pactl` on a demo backend, for the settings page's side of recovery.
-    struct DemoPactl<'a>(&'a mut Backend);
-
-    impl Runner for DemoPactl<'_> {
-        fn run(&mut self, args: &[&str]) -> Result<String, RunError> {
-            let kind = usize::from(args[0].ends_with("source"));
-            match args {
-                [_] => Ok(self.0.defaults()[kind].clone().unwrap_or_default()),
-                [_, key] => self.0.set_default(kind, key).map(|()| String::new()).map_err(RunError::Failed),
-                _ => Err(RunError::Failed("unexpected".into())),
-            }
-        }
-    }
-
     #[test]
     fn both_audio_systems_unwind_to_the_desktop_default() {
         // (patch bay's choice, settings page's note and choice, the default at the crash)
@@ -1673,9 +1746,10 @@ mod profile_tests {
                 if unplugged {
                     remove_node(&mut backend, "Headset");
                 }
-                let slots = crate::panels::audio::recover_session(DemoPactl(&mut backend), Some(page.clone()));
-                assert!(slots.is_some() && !page.exists());
-                let next = Session::open(backend, None, Some(files.recovery()), slots);
+                let left = crate::devices::recover_session(&mut backend, Some(page.clone()));
+                assert!(left.is_some());
+                let next = Session::open(backend, None, Some(files.recovery()), left);
+                assert!(!page.exists());
                 assert_eq!(next.desktop.as_ref().unwrap().1[0].as_deref(), Some("Headset"), "{name} {unplugged}");
                 assert_eq!(files.recovery().exists(), unplugged, "{name}");
             }

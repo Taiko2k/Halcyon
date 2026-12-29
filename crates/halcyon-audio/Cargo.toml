@@ -1,0 +1,12 @@
+[package]
+name = "halcyon-audio"
+description = "The desktop's audio devices, routing and profiles for VR, and how the desktop's own setup comes back, also after a crash"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+log = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
