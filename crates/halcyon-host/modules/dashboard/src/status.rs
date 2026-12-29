@@ -276,19 +276,33 @@ impl Status {
         let [h, w, head_w, gap, group, radius] = ["bar_h", "bar_w", "bar_head_w", "bar_gap", "bar_group", "bar_radius"].map(|d| ui.dim(&format!("status.{d}")));
         if !self.batteries.is_empty() {
             let bars = ui.add(row, floating(Div::new().row().items(Align::CENTER)));
-            let mut before: Option<u8> = None;
-            for b in &self.batteries {
-                let (ink, track) = b.look();
-                let space = before.map_or(0.0, |g| if g == b.group() { gap } else { group });
-                before = Some(b.group());
-                let width = if b.group() == 0 { head_w } else { w };
-                let cell = ui.add(bars, Div::new().size(width, h).no_shrink().margin_ltrb(space, 0.0, 0.0, 0.0).radius(radius).fill(ui.fill(track)));
-                let full = (h * f32::from(b.percent.min(100)) / 100.0).max(radius);
-                ui.add(cell, Div::new().abs(Some(0.0), None, None, Some(0.0)).size(width, full).radius(radius).fill(ui.fill(ink)));
-                if b.low() {
-                    // Wider than its bar: centred above it, clear of the layout.
-                    let tag = ui.add(cell, Div::new().row().center().abs(Some(width * 0.5 - 22.0), None, None, Some(h)).size(44.0, 19.0));
-                    ui.label(tag, &format!("{}%", b.percent), "status_low");
+            let [hand_w, hand_h] = ["hand_w", "hand_h"].map(|d| ui.dim(&format!("status.{d}")));
+            for (i, part) in self.batteries.chunk_by(|a, b| a.group() == b.group()).enumerate() {
+                let hands = part[0].group() == 1;
+                let space = if i == 0 { 0.0 } else { group };
+                // The controllers lie on their side, left over right: two upright bars are a pause sign.
+                let set = Div::new().no_shrink().gap(gap).margin_ltrb(space, 0.0, 0.0, 0.0);
+                let set = ui.add(bars, if hands { set.col() } else { set.row() });
+                for b in part {
+                    let (ink, track) = b.look();
+                    let part = f32::from(b.percent.min(100)) / 100.0;
+                    if hands {
+                        let line = ui.add(set, Div::new().row().items(Align::CENTER).h(hand_h).gap(5.0));
+                        let bar = ui.add(line, Div::new().row().size(hand_w, hand_h).no_shrink().radius(radius).fill(ui.fill(track)));
+                        ui.add(bar, Div::new().size((hand_w * part).max(radius), hand_h).radius(radius).fill(ui.fill(ink)));
+                        if b.low() {
+                            ui.label(line, &format!("{}%", b.percent), "status_low");
+                        }
+                        continue;
+                    }
+                    let width = if b.group() == 0 { head_w } else { w };
+                    let cell = ui.add(set, Div::new().size(width, h).no_shrink().radius(radius).fill(ui.fill(track)));
+                    ui.add(cell, Div::new().abs(Some(0.0), None, None, Some(0.0)).size(width, (h * part).max(radius)).radius(radius).fill(ui.fill(ink)));
+                    if b.low() {
+                        // Wider than its bar: centred above it, clear of the layout.
+                        let tag = ui.add(cell, Div::new().row().center().abs(Some(width * 0.5 - 22.0), None, None, Some(h)).size(44.0, 19.0));
+                        ui.label(tag, &format!("{}%", b.percent), "status_low");
+                    }
                 }
             }
         }
@@ -298,14 +312,27 @@ impl Status {
             let mut name = ui.text_style("status_side");
             name.color = ui.color(ink);
             ui.label_styled(part, "VRAM", name, 0.0, false);
-            Self::memory_bar(ui, part, Div::new().w(ui.dim("status.memory_w")), m, ink, track);
+            Self::level(ui, part, Div::new().w(ui.dim("status.memory_w")), m.percent, ink, track);
         }
     }
 
-    fn memory_bar(ui: &mut Ui, parent: Id, div: Div, m: &Memory, ink: &str, track: &str) {
+    fn level(ui: &mut Ui, parent: Id, div: Div, percent: u64, ink: &str, track: &str) {
         let (h, radius) = (ui.dim("status.memory_h"), ui.dim("status.bar_radius"));
         let bar = ui.add(parent, div.row().h(h).radius(radius).fill(ui.fill(track)));
-        ui.add(bar, Div::new().h(h).w_pct(m.percent.clamp(3, 100) as f32 / 100.0).radius(radius).fill(ui.fill(ink)));
+        ui.add(bar, Div::new().h(h).w_pct(percent.clamp(3, 100) as f32 / 100.0).radius(radius).fill(ui.fill(ink)));
+    }
+
+    /// A line of the card: a name, a bar, and the number at the right edge.
+    fn card_line(ui: &mut Ui, card: Id, name: &str, percent: u64, number: &str, (ink, track): (&str, &str)) {
+        let mut style = ui.text_style("status_card");
+        style.color = ui.color(ink);
+        let row = ui.add(card, Div::new().row().items(Align::CENTER).w_pct(1.0));
+        let left = ui.add(row, Div::new().row().w(ui.dim("status.card_name_w")).no_shrink());
+        ui.label_styled(left, name, style.clone(), 0.0, false);
+        Self::level(ui, row, Div::new().w(0.0).grow(1.0), percent, ink, track);
+        let right = ui.add(row, Div::new().row().w(ui.dim("status.card_number_w")).no_shrink());
+        ui.add(right, Div::new().w(0.0).grow(1.0));
+        ui.label_styled(right, number, style, 0.0, false);
     }
 
     /// The date, every device with its charge, and the graphics memory in numbers.
@@ -319,49 +346,27 @@ impl Status {
         let outer = ui.add(root, Div::new().pad(margin));
         let card = ui.add(outer, Div::new().col().w(width).pad(ui.dim("space.lg")).gap(ui.dim("space.md")).card(ui.theme(), 0.0));
         ui.label(card, &date_text(self.language, self.time.0, self.time.1), "card_title");
-        let column = (width - 2.0 * ui.dim("space.lg") - 28.0) * 0.5;
-        let line = |ui: &mut Ui, parent: Id, width: f32, b: &Battery, name: &str| {
-            let mut style = ui.text_style("status_card");
-            style.color = ui.color(b.look().0);
-            let row = ui.add(parent, Div::new().row().w(width));
-            let text = ui.add(row, Div::new().row().w(0.0).grow(1.0));
-            ui.label_styled(text, name, style.clone(), 0.0, false);
-            ui.label_styled(row, &format!("{}%", b.percent), style, 0.0, false);
-        };
         let mut trackers = 0;
-        let mut names = self.batteries.iter().map(|b| match b.role.as_str() {
-            "head" => self.language.text("status-headset").into_owned(),
-            "left" => self.language.text("status-left").into_owned(),
-            "right" => self.language.text("status-right").into_owned(),
-            _ => {
-                trackers += 1;
-                let mut args = FluentArgs::new();
-                args.set("number", trackers);
-                self.language.message("status-tracker", Some(&args)).into_owned()
-            }
-        }).collect::<Vec<_>>().into_iter();
-        let (heads, rest) = self.batteries.split_at(self.batteries.iter().take_while(|b| b.group() == 0).count());
-        for b in heads {
-            line(ui, card, width - 2.0 * ui.dim("space.lg"), b, &names.next().unwrap_or_default());
-        }
-        for pair in rest.chunks(2) {
-            let row = ui.add(card, Div::new().row().gap(28.0));
-            for b in pair {
-                line(ui, row, column, b, &names.next().unwrap_or_default());
-            }
+        for b in &self.batteries {
+            let name = match b.role.as_str() {
+                "head" => self.language.text("status-headset").into_owned(),
+                "left" => self.language.text("status-left").into_owned(),
+                "right" => self.language.text("status-right").into_owned(),
+                _ => {
+                    trackers += 1;
+                    let mut args = FluentArgs::new();
+                    args.set("number", trackers);
+                    self.language.message("status-tracker", Some(&args)).into_owned()
+                }
+            };
+            Self::card_line(ui, card, &name, b.percent.into(), &format!("{}%", b.percent), b.look());
         }
         if let Some(m) = &self.memory {
             if !self.batteries.is_empty() {
                 let rule = ui.fill("card_rule");
                 ui.add(card, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
             }
-            let (ink, track) = m.look();
-            let mut style = ui.text_style("status_card");
-            style.color = ui.color(ink);
-            let row = ui.add(card, Div::new().row().items(Align::CENTER).w_pct(1.0).gap(ui.dim("space.md")));
-            ui.label_styled(row, "VRAM", style.clone(), 0.0, false);
-            Self::memory_bar(ui, row, Div::new().w(0.0).grow(1.0), m, ink, track);
-            ui.label_styled(row, &format!("{} / {} GB", m.used_gb, m.total_gb), style, 0.0, false);
+            Self::card_line(ui, card, "VRAM", m.percent, &format!("{} / {} GB", m.used_gb, m.total_gb), m.look());
         }
     }
 

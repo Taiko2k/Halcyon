@@ -65,6 +65,8 @@ const WINDOW_SLIDER: PanelId = PanelId(5);
 const STATUS_CARD: PanelId = PanelId(11);
 /// The dashboard's small panels, which are there nearly all the time.
 const SMALL: [PanelId; 6] = [APP_DOCK, KEYBOARD_BUTTON, STATUS_ROW, STATUS_CARD, WINDOW_SLIDER, DASHBOARD_RAIL];
+/// The card and what it opens over sort as one, with an odd number that no file object has either.
+const CARD_FAMILY: u64 = u64::MAX;
 const FADE_IN: Duration = Duration::from_millis(160);
 const FADE_OUT: Duration = Duration::from_millis(100);
 /// Size of a page as it starts to appear.
@@ -163,6 +165,20 @@ impl Surface {
         );
         Layer::Panel { chain: &self.chain, used: self.extent, pos: self.pos, rot: self.rot, size, radius: self.curve_radius, family, popup }
     }
+}
+
+/// The dashboard's small panels, then the card that opens over them, then the file objects.
+fn depth_group(dashboard: bool, panel: PanelId) -> u8 {
+    match (dashboard, panel) {
+        (true, STATUS_CARD) => 1,
+        (true, _) => 0,
+        _ => 2,
+    }
+}
+
+/// By group, and in one by distance.
+fn far_to_near(a: (u8, f32), b: (u8, f32)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0).then(b.1.total_cmp(&a.1))
 }
 
 /// The rectangle around everything drawn on a panel, px. Shadows and halos do not count.
@@ -713,6 +729,11 @@ impl ModulePanels {
                     continue;
                 }
             }
+            // Middles do not tell which is in front: the card is to the side of the media bars.
+            if self.dashboard_curve.is_some_and(|(module, _)| key.0 == module && self.map.contains_key(&(module, STATUS_CARD))) && (key.1 == STATUS_CARD || MEDIA.contains(&key.1)) {
+                out.push(s.layer(CARD_FAMILY, key.1 == STATUS_CARD));
+                continue;
+            }
             out.push(s.layer(family, family != 0));
         }
     }
@@ -739,7 +760,7 @@ impl ModulePanels {
                 let i = s.chain.acquired.or(s.chain.last)?;
                 let file = key.0 == crate::files::MODULE;
                 let dashboard = self.dashboard_curve.is_some_and(|(module, _)| key.0 == module);
-                let near = (!dashboard, if file { near[&crate::files::family(key.1)] } else { s.pos.distance(head) });
+                let near = (depth_group(dashboard, key.1), if file { near[&crate::files::family(key.1)] } else { s.pos.distance(head) });
                 let Layer::Panel { size, used, .. } = s.layer(0, false) else { return None };
                 let scale = self.file_scale.get(&key.1).copied().filter(|_| file).unwrap_or(1.0);
                 let draw = ObjectDraw {
@@ -761,7 +782,7 @@ impl ModulePanels {
             .flatten()
             .flatten()
             .collect();
-        sheets.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        sheets.sort_by(|(a, _), (b, _)| far_to_near(*a, *b));
         sheets.into_iter().map(|s| s.1).collect()
     }
 
@@ -1079,6 +1100,14 @@ mod tests {
         drop(ui);
         unsafe { gpu.destroy() };
         Ok(())
+    }
+
+    #[test]
+    fn the_status_card_is_drawn_over_the_media_bars() {
+        // Its middle is farther from the eyes than theirs.
+        let mut all = [(depth_group(false, MEDIA[0]), 0.4), (depth_group(true, STATUS_CARD), 1.2), (depth_group(true, STATUS_ROW), 1.3), (depth_group(true, MEDIA[0]), 1.0)];
+        all.sort_by(|a, b| far_to_near(*a, *b));
+        assert_eq!(all.map(|a| a.1), [1.3, 1.0, 1.2, 0.4], "file objects stay in front");
     }
 
     #[test]
