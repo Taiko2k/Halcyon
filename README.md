@@ -21,7 +21,7 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Audio device patchbay with auto switching.
  - Boost microphone feature. (Fix for the BSB)
 
-Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible.
+Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible. Also, I haven't tested this on Nvidia, it might not work on Nvidia.
 
 ## Halcyon Launcher
 
