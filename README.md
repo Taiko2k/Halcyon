@@ -1,8 +1,8 @@
 # ![Halcyon XR](data/branding/halcyon-xr-slim.png)
 
-Welcome to Halcyon, a VR dashboard overlay and VR launcher for Linux..
+Welcome to Halcyon, a VR dashboard and launcher for Linux.
 
-Halcyon Dashboard acts as a shell and window manager to use your computer in VR. It works on Linux (GNOME or KDE Plasma) with Monado (OpenXR) or SteamVR (OpenVR).
+Halcyon Dashboard acts as a shell and window manager to use your computer as a VR overlay. It works on Linux (GNOME or KDE Plasma only) with Monado or SteamVR.
 
 Window management is achieved via a bridge extension to your GNOME or KDE desktop.
 
@@ -10,14 +10,16 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
 
 ## Features
 
- - View your apps in high resolution with proper UI scaling
- - Launch apps and move windows in your VR environment. They go back to your desktop when you close VR.
+ - View your apps in high resolution with proper UI scaling.
+ - Launch desktop and Steam VR games from the dashboard.
+ - Desktop apps go back to your desktop when you close VR.
  - Drag and drop files between windows and place them in 3D space.
- - Preview and manage files and folders with the built in file manager.
- - Organise files with the help of your local LLM
- - Playspace mover
- - Dictation support
- - Audio device patchbay with auto switching
+ - Preview and manage files with the built in file manager.
+ - Organise files with the help of your local LLM.
+ - Playspace move support.
+ - Dictation support.
+ - Audio device patchbay with auto switching.
+ - Boost microphone feature. (Fix for the BSB)
 
 Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible.
 
@@ -28,7 +30,9 @@ Performance: This overlay is on the heavy side of RAM usage. CPU impact during g
   <img src="data/branding/halcyon-launcher-running.png" width="48%" align="top" alt="The launcher while VR runs, with a Stop button and the battery levels of the controllers and trackers">
 </p>
 
-Halcyon Launcher acts as a central location to launch, setup and configure your VR session. Easily launch VR from its tray icon.
+Halcyon Launcher acts as a central location to launch, setup and configure your VR session.
+
+Easily launch VR from its tray icon.
 
 
 ## Build and run
