@@ -1,6 +1,6 @@
 //! Steam's local library, read-only: game names from `steamapps/appmanifest_<id>.acf` (in every
 //! library folder listed in `steamapps/libraryfolders.vdf`) and icons from Steam's image cache
-//! (`appcache/librarycache`), and the installed VR games with the links that start them in VR
+//! (`appcache/librarycache`), or better the ones for shortcuts (`steam/games`), and the installed VR games with the links that start them in VR
 //! (`config/steamapps.vrmanifest`). The Steam root is looked up from `$HOME/.steam/steam`,
 //! `$HOME/.steam/root`, `$XDG_DATA_HOME/Steam` and the Flatpak's data folder; nothing is
 //! hardcoded and nothing is written.
@@ -212,6 +212,15 @@ pub fn icon_in(cache: &Path, app_id: u32) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The icon that Steam made for the game's shortcuts, if it is better than the 32 px JPEG in the
+/// cache: transparent, or larger. Some can't be read.
+fn shortcut_icon(root: &Path, app_id: u32) -> Option<PathBuf> {
+    let file = root.join("steam/games").join(super::appinfo::client_icon(root, app_id)?).with_extension("ico");
+    let icon = image::open(&file).ok()?.into_rgba8();
+    let side = icon.width().min(icon.height());
+    (side >= 64 || (side >= 32 && icon.pixels().any(|p| p.0[3] < 128))).then_some(file)
+}
+
 /// SteamVR is itself in Steam's library.
 const STEAMVR: u32 = 250820;
 
@@ -334,7 +343,7 @@ impl Library {
         if let Some(p) = self.icons.get(&app_id) {
             return p.clone();
         }
-        let p = self.roots.iter().find_map(|r| icon_in(&r.join("appcache/librarycache"), app_id));
+        let p = self.roots.iter().find_map(|r| shortcut_icon(r, app_id)).or_else(|| self.roots.iter().find_map(|r| icon_in(&r.join("appcache/librarycache"), app_id)));
         self.icons.insert(app_id, p.clone());
         p
     }
@@ -480,6 +489,29 @@ mod tests {
                 VrGame { app_id: 20, name: "Game 20".into(), link: "steam://rungameid/20".into(), last_played: 0 },
             ]
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_shortcut_icon_is_preferred_if_it_can_be_read() {
+        let root = tmp("ico");
+        let cache = root.join("appcache/librarycache/10");
+        for d in [&cache, &root.join("appcache/appinfo"), &root.join("steam/games")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let (ico, jpg) = (root.join(format!("steam/games/{hash}.ico")), cache.join(format!("{hash}.jpg")));
+        std::fs::write(&jpg, "x").unwrap();
+        std::fs::write(root.join("appcache/appinfo/appinfo_00.vdf"), super::super::appinfo::tests::file(&[(10, hash)])).unwrap();
+        let icon = || Library::new(vec![root.clone()]).icon(10);
+        assert_eq!(icon(), Some(jpg.clone()), "Steam hasn't made it");
+        std::fs::write(&ico, "x").unwrap();
+        assert_eq!(icon(), Some(jpg.clone()));
+        let draw = |side, alpha| image::RgbaImage::from_pixel(side, side, image::Rgba([1, 2, 3, alpha])).save(&ico).unwrap();
+        for (side, alpha, better) in [(16, 0, false), (36, 255, false), (32, 0, true), (64, 255, true)] {
+            draw(side, alpha);
+            assert_eq!(icon().as_ref(), Some(if better { &ico } else { &jpg }), "{side} {alpha}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

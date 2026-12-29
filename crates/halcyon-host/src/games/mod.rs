@@ -18,6 +18,7 @@
 //! The `games.quit {"id": 7}` host call then sends SIGTERM to that process (never Steam itself),
 //! after checking that it is still the same process. SteamVR uses the scene pid as session id.
 
+mod appinfo;
 mod history;
 mod source;
 pub use source::{SessionSource, SourceSession};

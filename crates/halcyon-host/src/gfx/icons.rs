@@ -161,6 +161,11 @@ fn read(p: &Path) -> Option<ImageData> {
     Some(match ext.as_str() {
         "svg" => ImageData::Svg(b),
         "jpg" | "jpeg" => ImageData::Png(jpeg_to_png(b)?),
+        "ico" => {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::load_from_memory_with_format(&b, image::ImageFormat::Ico).ok()?.into_rgba8().write_to(&mut png, image::ImageFormat::Png).ok()?;
+            ImageData::Png(png.into_inner())
+        }
         _ => ImageData::Png(b),
     })
 }
