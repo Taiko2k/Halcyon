@@ -121,7 +121,7 @@ impl Rail {
             Rail::Apps => "icon:grid",
             Rail::Desktop => "icon:desktop",
             Rail::Files => "file:manager",
-            Rail::Audio => "icon:patchbay",
+            Rail::Audio => "icon:volume",
             Rail::Monitor => "icon:activity",
             Rail::Keyboard => "icon:keyboard",
             Rail::Gizmos => "file:gizmos",
