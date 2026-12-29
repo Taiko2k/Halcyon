@@ -633,7 +633,9 @@ impl Page {
             let text = ui.add(row, Div::new().col().w(0.0).grow(1.0).gap(2.0));
             let (title, help_message) = f.messages();
             let language = self.values.ui_language;
-            ui.label(text, &language.text(title), "card_row");
+            // A long title takes a second line instead of running under the switch.
+            let title_style = ui.text_style("card_row");
+            ui.label_styled(text, &language.text(title), title_style, 0.0, true);
             if let Some(help_message) = help_message {
                 let help = ui.text_style("card_help");
                 ui.label_styled(text, &language.text(help_message), help, 0.0, true);
@@ -1184,6 +1186,44 @@ mod tests {
         }
         let display = p.page.ui.current().unwrap();
         assert!(display.prims.iter().any(|p| matches!(p, halcyon_ui::display::Primitive::Text(run) if run.font.0 == 1)));
+    }
+
+    /// No text below the tabs reaches into the column of a switch.
+    fn assert_switches_are_clear(p: &Panels, what: &str) {
+        assert!(!p.page.switches.is_empty(), "{what}");
+        let display = p.page.ui.current().unwrap();
+        let top = p.page.tabs.iter().map(|(id, _)| p.page.ui.rect(*id)).map(|r| r.y + r.h).fold(0.0, f32::max);
+        for (id, field) in &p.page.switches {
+            let r = p.page.ui.rect(*id);
+            for prim in &display.prims {
+                let halcyon_ui::display::Primitive::Text(run) = prim else { continue };
+                let end = run.origin[0] + run.glyphs.last().map_or(0.0, |g| g.x);
+                let left = run.origin[1] > top && run.origin[0] < r.x;
+                assert!(!left || end < r.x, "{what}: text ends at {end}, the {field:?} switch starts at {}", r.x);
+            }
+        }
+    }
+
+    #[test]
+    fn titles_stay_clear_of_their_switches() {
+        for language in ["en", "ja"] {
+            let mut p = opened();
+            p.event(&settings(&serde_json::json!({ "language": language, "ui_language": language }).to_string()), &mut Output::default());
+            for tab in [Tab::General, Tab::Experiments] {
+                turn_to(&mut p, tab);
+                assert_switches_are_clear(&p, &format!("{language} {tab:?}"));
+            }
+            // Also in a card too narrow for the titles.
+            p.page.ui.clear();
+            p.page.switches.clear();
+            p.page.tabs.clear();
+            let root = p.page.ui.root();
+            let card = p.page.ui.add(root, Div::new().col().w(210.0));
+            p.page.switch_rows(card, &EXPERIMENTS);
+            p.page.ui.layout();
+            assert!(p.page.ui.update().is_some());
+            assert_switches_are_clear(&p, &format!("{language}, narrow"));
+        }
     }
 
     #[test]
