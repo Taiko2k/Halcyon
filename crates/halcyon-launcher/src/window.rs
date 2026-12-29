@@ -15,6 +15,7 @@ use crate::parts::{self, Look, Part, State, Want};
 use crate::plugins::OPENHOUSE;
 use crate::settings::{Page, Text};
 use crate::size::{self, px};
+use crate::steam::{self, Games};
 
 fn wide() -> i32 {
     px(460)
@@ -197,6 +198,45 @@ impl PluginRow {
     }
 }
 
+/// On the main page, until Steam's games can find Monado.
+struct GamesRow {
+    all: gtk::Box,
+    sub: gtk::Label,
+    add: gtk::Button,
+}
+
+impl GamesRow {
+    fn new() -> Self {
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(14));
+        all.add_css_class("plugin");
+        all.set_tooltip_text(Some(&steam::about(&parts::base("XDG_CONFIG_HOME", ".config"))));
+        let icon = Icon::new(&icon::CONTROLLER);
+        icon.set_width_request(px(26));
+        icon.set_valign(gtk::Align::Center);
+        icon.add_css_class("own");
+        let text = Text::new("Steam games", "", "");
+        let add = button("Add", &["btn"], || app::act(Act::SteamGames));
+        add.set_valign(gtk::Align::Center);
+        add.update_property(&[gtk::accessible::Property::Label("Add the setting for Steam games")]);
+        all.append(&icon);
+        all.append(&text.all);
+        all.append(&add);
+        Self { all, sub: text.about, add }
+    }
+
+    fn show(&self, v: &View) {
+        let missing = v.games == Games::Missing;
+        self.all.set_visible(v.games != Games::Ready);
+        self.add.set_visible(missing);
+        self.sub.set_text(match &v.games_trouble {
+            Some(why) if missing => why,
+            _ if missing => "Some need a setting to start in VR",
+            _ => "Log out and back in to finish",
+        });
+        set_class(&self.sub, "warn", !missing || v.games_trouble.is_some());
+    }
+}
+
 /// One device: how full its battery is, and where it is.
 struct Dial {
     all: gtk::Box,
@@ -374,6 +414,7 @@ pub struct Window {
     plugins: gtk::Box,
     locked: gtk::Label,
     plugin_rows: RefCell<Vec<(Extra, PluginRow)>>,
+    games: GamesRow,
     main: gtk::Box,
     settings: Page,
     advanced: Page,
@@ -521,6 +562,8 @@ impl Window {
         let plugins = gtk::Box::new(gtk::Orientation::Vertical, 0);
         plugins.add_css_class("plugins");
         main.append(&plugins);
+        let games = GamesRow::new();
+        main.append(&games.all);
         let locked = label("no-tray");
         locked.set_text("Quit SteamVR to change its overlays");
         main.append(&locked);
@@ -570,7 +613,7 @@ impl Window {
         });
         Self {
             window, pages, menu, launch, state, dot, running, elsewhere, stop, notice, none, why_none, grid, dials: RefCell::default(),
-            plugins, locked, plugin_rows: RefCell::default(), main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
+            plugins, locked, plugin_rows: RefCell::default(), games, main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
         }
     }
 
@@ -626,6 +669,7 @@ impl Window {
 
         self.show_devices(v);
         self.show_plugins(v);
+        self.games.show(v);
         self.settings.show(v);
         self.advanced.show(v);
         for (r, p) in self.rows.iter().zip(&v.parts) {
@@ -761,6 +805,8 @@ mod tests {
             running: false,
             windows: 0,
             parts: [State::On, State::None, State::None, State::On].into_iter().enumerate().map(|(i, state)| PartRow { look: Look { state, ..Look::default() }, working: false, shown: i != 1 }).collect(),
+            games: Games::Ready,
+            games_trouble: None,
             jobs: vec![],
             no_tray: false,
         }
@@ -801,6 +847,13 @@ mod tests {
         };
         let off = view(Vr::Off);
         take("stopped", MAIN, &off);
+        let mut v = view(Vr::Off);
+        v.games = Games::Missing;
+        take("games", MAIN, &v);
+        v.games_trouble = Some("The setting can't be added: Permission denied (os error 13)".into());
+        take("games-trouble", MAIN, &v);
+        v.games = Games::Wait;
+        take("games-added", MAIN, &v);
         let mut v = view(Vr::On(true));
         v.devices = devices(5);
         v.jobs = vec![Shown { id: 1, label: "a.mp4".into(), state: Job::Waiting }];

@@ -49,7 +49,7 @@ GNOME shows tray icons only with an extension such as AppIndicator. Without a tr
 - **OpenVR** chooses between [xrizer](https://github.com/Supreeeme/xrizer) and [OpenComposite](https://gitlab.com/znixian/OpenOVR), which run games made for SteamVR on Monado. They are looked for in `/opt`, `/usr/lib`, `/usr/share`, the same folders in `/usr/local`, and `$XDG_DATA_HOME`.
 - **While Monado runs**, `openxr/1/active_runtime.json` and the runtime in `openvr/openvrpaths.vrpath` (both in `$XDG_CONFIG_HOME`) lead to it. Afterwards they are put back.
 
-Steam runs many games in a container that doesn't see Monado. For these, set the game's launch options to `PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1 %command%`.
+Steam runs many games in a container that doesn't see Monado. For these, press **Add** beside **Steam games** in the launcher, then log out and back in. It writes `environment.d/halcyon-steam.conf` in `$XDG_CONFIG_HOME`, and is only shown while nothing else sets the variable. To set it for a single game instead, use the launch options `PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1 %command%`.
 
 Moving and copying files and converting videos happens in the launcher, so this goes on if Halcyon stops. Videos that finish while Halcyon is gone are put in `Videos/Halcyon`.
 
@@ -76,7 +76,7 @@ On GNOME, log out and back in to finish. Options:
 
 - `--dry-run` only shows what would be removed.
 - `--purge` also deletes Halcyon's settings, speech models and logs, after asking.
-- `--only gnome|kde|launcher|envision|steamvr` removes just that part.
+- `--only gnome|kde|launcher|envision|steamvr|steam-games` removes just that part.
 
 It removes:
 
@@ -85,6 +85,7 @@ It removes:
 - **Launcher:** its entry in the app menu.
 - **Envision:** the Halcyon plugin and its entry in the plugin list.
 - **SteamVR:** the files Halcyon wrote for it, its entry in SteamVR's app list and its autostart setting. If you changed Halcyon's bindings in SteamVR, SteamVR keeps those itself.
+- **Steam games:** the file that lets them find Monado. It takes effect at the next login.
 - **Monado:** nothing to remove. If the playspace is still shifted, restart Monado.
 
 Screenshots in `Pictures/Halcyon` and videos in `Videos/Halcyon` are kept. At the end it lists what is left in Halcyon's own folders.

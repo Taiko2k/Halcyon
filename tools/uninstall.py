@@ -2,9 +2,10 @@
 """Undo tools/install-extension.sh, install-kde.sh, install-envision-host-plugin.sh, install-steamvr.py
 and install-launcher.sh.
 
-  tools/uninstall.py             remove the GNOME extension, the KDE bridge, the Envision plugin and the SteamVR entry
+  tools/uninstall.py             remove the GNOME extension, the KDE bridge, the Envision plugin, the SteamVR entry
+                                 and the setting for Steam games
   tools/uninstall.py --purge     also delete Halcyon's settings, speech models and logs (asks first)
-  tools/uninstall.py --only PART remove one of them: gnome, kde, envision, steamvr or launcher
+  tools/uninstall.py --only PART remove one of them: gnome, kde, envision, steamvr, launcher or steam-games
   tools/uninstall.py --dry-run   only show what would be removed
 
 Only removes files Halcyon is known to create; anything else in its folders is left and listed.
@@ -217,6 +218,11 @@ def steamvr():
     remove_empty(d)
 
 
+def steam_games():
+    """The variable that lets games in Steam's container find Monado."""
+    remove(CONFIG / "environment.d/halcyon-steam.conf")
+
+
 def purge_list():
     files = [CONFIG / "halcyon" / n for n in SETTINGS]
     files += [DATA / "halcyon/models", DATA / "halcyon/audio-session.json"]
@@ -263,13 +269,13 @@ def main():
     ap.add_argument("--purge", action="store_true", help="also delete settings, speech models and logs")
     ap.add_argument("--dry-run", action="store_true", help="only show what would be removed")
     ap.add_argument("--yes", action="store_true", help="do not ask before --purge deletes")
-    ap.add_argument("--only", choices=["gnome", "kde", "envision", "steamvr", "launcher"], metavar="PART", help="remove only this")
+    ap.add_argument("--only", choices=["gnome", "kde", "envision", "steamvr", "launcher", "steam-games"], metavar="PART", help="remove only this")
     args = ap.parse_args()
     if args.only and args.purge:
         ap.error("--only and --purge do not go together")
     dry = args.dry_run
-    if args.only in ("envision", "steamvr", "launcher"):
-        return {"envision": envision, "steamvr": steamvr, "launcher": launcher}[args.only]()
+    if args.only in ("envision", "steamvr", "launcher", "steam-games"):
+        return {"envision": envision, "steamvr": steamvr, "launcher": launcher, "steam-games": steam_games}[args.only]()
     if running("halcyon-host") and not dry:
         sys.exit("Halcyon is running. Quit it first, then run this again.")
     if args.only:
@@ -280,6 +286,7 @@ def main():
     launcher()
     envision()
     steamvr()
+    steam_games()
     if args.purge:
         purge(args.yes)
     if not dry:

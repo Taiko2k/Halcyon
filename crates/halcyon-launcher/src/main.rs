@@ -13,6 +13,7 @@ mod runtime;
 mod server;
 mod settings;
 mod size;
+mod steam;
 mod tray;
 mod vr;
 mod window;

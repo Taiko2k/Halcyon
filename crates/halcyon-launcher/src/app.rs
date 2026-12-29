@@ -23,6 +23,7 @@ use crate::parts::{self, Look, Part, Parts, Places, State, Want};
 use crate::plugins::{self, Plugin};
 use crate::runtime::{self, STOP, STOPPED, Session, Started};
 use crate::server::{Host, Server};
+use crate::steam::{self, Games};
 use crate::tray::{Item, Owner, Tray, notify};
 use crate::vr::{self, Environment};
 use crate::window::Window;
@@ -66,6 +67,8 @@ pub enum Act {
     /// Opens the folder with Halcyon's data.
     Data,
     Set(Part, Want),
+    /// Lets Steam's games find Monado.
+    SteamGames,
     Cancel(u64),
     Retry(u64),
     Quit,
@@ -123,6 +126,9 @@ pub struct View {
     pub running: bool,
     pub windows: usize,
     pub parts: Vec<Row>,
+    /// With Monado chosen.
+    pub games: Games,
+    pub games_trouble: Option<String>,
     pub jobs: Vec<Shown>,
     pub no_tray: bool,
 }
@@ -175,6 +181,8 @@ struct Now {
     overlays: Vec<Overlay>,
     parts: BTreeMap<Part, Look>,
     working: Option<Part>,
+    games: Games,
+    games_trouble: Option<String>,
     /// VR is being started or ended.
     busy: Option<Vr>,
     /// Halcyon is being ended, so that is no trouble.
@@ -188,6 +196,7 @@ struct Now {
 enum Ask {
     Look,
     Set(Part, Want),
+    SteamGames,
     /// One of SteamVR's, by its key.
     Overlay(String, bool),
 }
@@ -197,6 +206,7 @@ pub struct App {
     root: PathBuf,
     data: PathBuf,
     home: PathBuf,
+    config: PathBuf,
     /// Where all programs have their data, and where the choices are kept.
     shared: PathBuf,
     settings: PathBuf,
@@ -305,6 +315,8 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
             let shown = p != parts::all()[1] || working || look.state != State::None || look.trouble.is_some();
             Row { look, working, shown }
         }).collect(),
+        games: if steamvr { Games::Ready } else { now.games },
+        games_trouble: now.games_trouble.clone(),
         jobs,
         no_tray: now.tray == Some(false),
     }
@@ -409,7 +421,8 @@ impl App {
         };
         let found = plugins::find(&plugins::folders(&self.shared));
         let overlays = parts.overlays();
-        self.set(|n| (n.parts, n.there, n.plugins, n.overlays) = (all, there, found, overlays));
+        let games = if runtime::steam(&self.home, &self.shared).is_empty() { Games::Ready } else { steam::games(&self.config) };
+        self.set(|n| (n.parts, n.there, n.plugins, n.overlays, n.games) = (all, there, found, overlays, games));
         // Something is being started or ended otherwise, and tells of it itself.
         match self.session.try_lock() {
             Ok(mut s) => self.check(&mut s),
@@ -685,6 +698,9 @@ pub fn act(what: Act) {
         Act::Set(part, want) => {
             let _ = app.asks.send(Ask::Set(part, want));
         }
+        Act::SteamGames => {
+            let _ = app.asks.send(Ask::SteamGames);
+        }
         Act::Cancel(id) => app.jobs.get().into_iter().for_each(|j| j.cancel(id)),
         Act::Retry(id) => app.jobs.get().into_iter().for_each(|j| j.retry(id)),
         Act::Quit => {
@@ -866,6 +882,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         root: places.root.clone(),
         data: places.own_data(),
         home: places.home.clone(),
+        config: places.config.clone(),
         shared: places.data.clone(),
         settings: Config::file(&places.config),
         steamvr: places.steamvr(),
@@ -932,6 +949,10 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
                 me.set(|n| n.working = Some(part));
                 parts.set(part, want);
                 me.now.lock().unwrap().working = None;
+            }
+            Ok(Ask::SteamGames) => {
+                let done = steam::add(&me.config);
+                me.now.lock().unwrap().games_trouble = done.err();
             }
             Ok(Ask::Overlay(key, on)) => {
                 let done = parts.set_overlay(&key, on);
@@ -1022,6 +1043,14 @@ mod tests {
         assert!(view(&n, None, vec![]).locked);
         n.runtime = Some(Runtime::Monado);
         assert!(!view(&n, None, vec![]).locked);
+    }
+
+    #[test]
+    fn steam_games_need_the_setting_only_for_monado() {
+        let mut n = Now { games: Games::Missing, ..now(State::On, None) };
+        assert_eq!(view(&n, None, vec![]).games, Games::Missing);
+        n.config.runtime = Runtime::SteamVr;
+        assert_eq!(view(&n, None, vec![]).games, Games::Ready);
     }
 
     #[test]
