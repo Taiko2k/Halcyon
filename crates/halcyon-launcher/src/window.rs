@@ -237,26 +237,27 @@ impl GamesRow {
     }
 }
 
-/// Applies Halcyon's audio profile for VR.
-struct AudioRow {
+/// Applies Halcyon's audio profile for VR. It is in the top of the window.
+struct AudioSwitch {
     all: gtk::Box,
     switch: gtk::Switch,
     ours: Rc<Cell<bool>>,
 }
 
-impl AudioRow {
+impl AudioSwitch {
     fn new() -> Self {
-        let all = gtk::Box::new(gtk::Orientation::Horizontal, px(14));
+        let all = gtk::Box::builder().spacing(px(8)).valign(gtk::Align::Center).build();
         all.add_css_class("audio");
-        let icon = Icon::new(&icon::SPEAKER);
-        icon.set_width_request(px(26));
-        icon.set_valign(gtk::Align::Center);
-        icon.add_css_class("own");
-        let name = label("name");
-        name.set_text("VR audio");
-        name.set_hexpand(true);
+        let name = gtk::Label::new(Some("VR audio"));
         let (switch, ours) = switch("VR audio", |on| app::act(Act::VrAudio(on)));
-        all.append(&icon);
+        // The switch is small: its name can be clicked, too.
+        let (click, s) = (gtk::GestureClick::new(), switch.clone());
+        click.connect_released(move |_, _, _, _| {
+            if s.is_sensitive() {
+                s.activate();
+            }
+        });
+        name.add_controller(click);
         all.append(&name);
         all.append(&switch);
         Self { all, switch, ours }
@@ -446,7 +447,7 @@ pub struct Window {
     plugins: gtk::Box,
     locked: gtk::Label,
     plugin_rows: RefCell<Vec<(Extra, PluginRow)>>,
-    audio: AudioRow,
+    audio: AudioSwitch,
     games: GamesRow,
     main: gtk::Box,
     settings: Page,
@@ -510,7 +511,7 @@ impl Window {
             round(&icon::CROSS, "Close", move || w.close())
         };
 
-        // ---- the top: mark, windows, jobs, menu, close
+        // ---- the top: mark, audio, windows, jobs, menu, close
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         top.add_css_class("top");
         let mark = Icon::new(&icon::MARK);
@@ -533,6 +534,8 @@ impl Window {
         let to = pages.clone();
         let menu = Menu::new(move |page| to.go(page));
         top.append(&mark);
+        let audio = AudioSwitch::new();
+        top.append(&audio.all);
         top.append(&recall);
         top.append(&jobs);
         top.append(&menu.button);
@@ -575,8 +578,6 @@ impl Window {
         main.append(&launch);
         main.append(&state);
         main.append(&notice);
-        let audio = AudioRow::new();
-        main.append(&audio.all);
 
         // ---- its devices
         let floor = Floor::new();

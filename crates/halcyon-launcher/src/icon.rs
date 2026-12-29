@@ -44,7 +44,6 @@ pub const RESET: Shape = lines(17, "M5 5v5h5M5.5 10a7.5 7.5 0 1 1-1 4");
 pub const RESET_ALL: Shape = Shape { size: 20, ..RESET };
 pub const CONTROLLER: Shape = lines(22, "M16.5 6.5a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0M9.5 10.5L10 20a2 2 0 0 0 4 0l.5-9.5M12 6.5h.01");
 pub const TRACKER: Shape = lines(22, "M12 4v5M5 18l4.5-3M19 18l-4.5-3M15.5 12.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0");
-pub const SPEAKER: Shape = lines(22, "M4 9.5h3.5L12 5.500v13l-4.500-4H4ZM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11");
 pub const HOUSE: Shape = lines(22, "M4 11l8-7 8 7M6.5 9.5V20h11V9.5");
 /// For a plugin without its own.
 pub const PLUGIN: Shape = lines(22, "M5 3.5h9A1.5 1.5 0 0 1 15.5 5v7.5A1.5 1.5 0 0 1 14 14H5A1.5 1.5 0 0 1 3.5 12.5V5A1.5 1.5 0 0 1 5 3.5ZM19 9.5h.5A1.5 1.5 0 0 1 21 11v7a1.5 1.5 0 0 1-1.5 1.5H10A1.5 1.5 0 0 1 8.5 18v-.5");

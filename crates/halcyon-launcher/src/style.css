@@ -42,7 +42,7 @@ window.launcher button.big:disabled, window.launcher button.big.main:disabled { 
 .plugin .own.off { color: #A5A2AB; opacity: 0.7; }
 .plugin.missing .name { color: #85828B; }
 .name { font-size: 16px; font-weight: 500; }
-.audio { min-height: 48px; margin-top: 10px; }
+.audio { margin-right: 8px; color: #A5A2AB; font-size: 13px; }
 .no-tray { margin-top: 8px; color: #A5A2AB; font-size: 13px; }
 
 .list { padding: 0 24px 12px; }
@@ -92,6 +92,8 @@ window.launcher switch, window.launcher switch > slider { transition: none; }
 window.launcher switch { min-width: 36px; min-height: 16px; padding: 4px; border: 1px solid #7C7883; border-radius: 13px; background: none; box-shadow: none; outline: 2px solid transparent; }
 window.launcher switch > slider { min-width: 16px; min-height: 16px; margin: 0; border: 0; border-radius: 8px; background: #A5A2AB; box-shadow: none; }
 window.launcher switch > image { opacity: 0; -gtk-icon-size: 1px; margin: 0; padding: 0; }
+window.launcher .audio switch { min-width: 28px; min-height: 12px; padding: 3px; border-radius: 10px; }
+window.launcher .audio switch > slider { min-width: 12px; min-height: 12px; border-radius: 6px; }
 window.launcher switch:checked { background: #DACFF2; border-color: #DACFF2; }
 window.launcher switch:checked > slider { background: #0B0B0C; }
 
