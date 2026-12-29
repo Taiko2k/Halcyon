@@ -112,11 +112,12 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Release off a window.** Start dictating on a window, then point at the empty sky: the panel keeps showing the
       starting window and the text is typed there on release. Pointing at another window instead types into that one.
 - [ ] **Dictate into nothing.** Point at the empty sky for the whole dictation: after release the widget says "Not typed: the laser pointed at nothing".
-- [ ] **Several agents.** Settings, Agents tab: switch two on. Each has an orb with a label (sign, name, status); the
+- [ ] **Experiments.** Settings, Agents tab: with both kinds off, it says to turn one on under Experiments. Local agents (contained) offers Local, Cloud agents (uncontained) the others. Turning a kind off takes its orbs away; on again, they stay off until chosen.
+- [ ] **Several agents.** With Cloud agents on, Settings, Agents tab: switch two on. Each has an orb with a label (sign, name, status); the
       chosen one's label is outlined and only its bubbles show. Double-tap B with the laser on the other orb: the outline
       and the bubbles move to it. Tap and hold B: the widget names who hears you. Ask the second while the first is
       working: it says that it waits, and starts when the first is done. Move both orbs, restart: they are where they were.
-- [ ] **Local agent.** With Ollama and a model that can see (such as `qwen3.8`): Settings, Agents tab, switch Local on and
+- [ ] **Local agent.** With Ollama and a model that can see (such as `qwen3.8`): Settings, Experiments: Local agents on; Agents tab, switch Local on and
       choose its orb. Point at a window, tap and hold B and ask what it shows; ask about a picture and a text file from the
       file manager, too. Ask "and what is left of that?" without pointing at anything new. Forget clears the bubbles.
 - [ ] **Graphics memory.** The bar at the end of the status row (AMD only) follows the System page. It fills within 2 s of a
@@ -331,7 +332,7 @@ scaffolds_tests` use a stand-in for ComfyUI, and `cargo test -p halcyon-host dec
 With a GPU, `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host photo_printer_pictures -- --ignored` draws it as the headset
 does, in every state and during a launch, and `cost_of_the_photo_printer -- --ignored --nocapture` measures it.
 
-- [ ] The Comfy printer is in the drawer only while **Experimental** is on in the settings, and comes and goes at once with the switch.
+- [ ] The Comfy printer is in the drawer only while **Misc** is on under **Experiments** in the settings, and comes and goes at once with the switch.
 - [ ] Take the photo printer from the drawer on a profile without ComfyUI: the machine is dark, with an amber "?" in the window and the count, only Comfy is lit, and "Ask the agent" is open beside it.
 - [ ] Press it with a cloud agent chosen: it looks for an installation, then asks whether to use one or set one up. Answer by voice.
 - [ ] Drop ComfyUI's folder anywhere on the Comfy cartridge, then once more by a wire to its ring: the printer starts it and shows its models.

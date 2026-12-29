@@ -27,6 +27,10 @@
 //!
 //! `halcyon_disable_grip_drag = true` (top level): the grip leaves windows that have a bar alone.
 //!
+//! `halcyon_local_agents = true` and `halcyon_cloud_agents = true` (top level) let agents of that kind
+//! be turned on. Turning a kind off turns its agents off, too. A file from before these has a kind on
+//! if one of its agents is.
+//!
 //! `halcyon_experimental = true` (top level) offers gizmos that are still experimental in the drawer.
 //!
 //! Two more keys hold the preferred audio devices (pactl names, unset = desktop default):
@@ -96,6 +100,12 @@ pub struct Values {
     /// Windows with a bar are dragged by it only, not with the grip.
     #[serde(default)]
     pub disable_grip_drag: bool,
+    /// Agents that run on this computer may be turned on.
+    #[serde(default)]
+    pub local_agents: bool,
+    /// So may those of online services.
+    #[serde(default)]
+    pub cloud_agents: bool,
     /// Offer gizmos that are still experimental.
     #[serde(default)]
     pub experimental: bool,
@@ -103,7 +113,14 @@ pub struct Values {
 
 impl Default for Values {
     fn default() -> Self {
-        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, experimental: false }
+        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false }
+    }
+}
+
+impl Values {
+    /// Those of `agents` whose kind may be turned on.
+    fn allowed(&self, agents: AgentSet) -> AgentSet {
+        agents.iter().filter(|b| if *b == Backend::Local { self.local_agents } else { self.cloud_agents }).collect()
     }
 }
 
@@ -140,6 +157,8 @@ pub struct Overrides {
     pub screenshot_shortcut: Option<bool>,
     pub web_covers: Option<bool>,
     pub disable_grip_drag: Option<bool>,
+    pub local_agents: Option<bool>,
+    pub cloud_agents: Option<bool>,
     pub experimental: Option<bool>,
 }
 
@@ -169,6 +188,11 @@ struct File {
     /// Windows with a bar are dragged by it only (default false).
     #[serde(default)]
     halcyon_disable_grip_drag: bool,
+    /// Agents of this kind may be turned on (unset: whether one was on before there was this).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    halcyon_local_agents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    halcyon_cloud_agents: Option<bool>,
     /// Offer gizmos that are still experimental (default false).
     #[serde(default)]
     halcyon_experimental: bool,
@@ -233,11 +257,12 @@ impl Default for Feedback {
 /// Parses a settings file: the values and the file's version (0 = none given).
 fn parse(text: &str) -> Result<(Values, u32)> {
     let f: File = toml::from_str(text).context("not a valid settings file")?;
-    let v = Values {
+    let on = f.components.on();
+    let mut v = Values {
         language: f.language,
         afterglow: f.afterglow,
         afterglow_unavailable: false,
-        agents_on: f.components.on(),
+        agents_on: on,
         agent_backend: f.components.agent_backend.parse().unwrap_or_default(),
         sounds: f.feedback.sounds,
         system_volume: f.feedback.system_volume.min(100),
@@ -248,8 +273,11 @@ fn parse(text: &str) -> Result<(Values, u32)> {
         screenshot_shortcut: f.halcyon_screenshot_shortcut,
         web_covers: f.halcyon_web_covers,
         disable_grip_drag: f.halcyon_disable_grip_drag,
+        local_agents: f.halcyon_local_agents.unwrap_or(on.has(Backend::Local)),
+        cloud_agents: f.halcyon_cloud_agents.unwrap_or(on.iter().any(|b| b != Backend::Local)),
         experimental: f.halcyon_experimental,
     };
+    v.agents_on = v.allowed(on);
     Ok((v, f.version))
 }
 
@@ -277,6 +305,8 @@ fn render(v: &Values, audio: &[Option<String>; 2], voice_size: Option<halcyon_vo
         halcyon_screenshot_shortcut: v.screenshot_shortcut,
         halcyon_web_covers: v.web_covers,
         halcyon_disable_grip_drag: v.disable_grip_drag,
+        halcyon_local_agents: Some(v.local_agents),
+        halcyon_cloud_agents: Some(v.cloud_agents),
         halcyon_experimental: v.experimental,
         voice_model_size: voice_size.map(|m| m.as_str().to_string()),
         components: Components { local_model: local_model.map(Into::into), ..Components::of(v) },
@@ -409,6 +439,8 @@ impl Store {
             screenshot_shortcut: o.screenshot_shortcut.unwrap_or(s.screenshot_shortcut),
             web_covers: o.web_covers.unwrap_or(s.web_covers),
             disable_grip_drag: o.disable_grip_drag.unwrap_or(s.disable_grip_drag),
+            local_agents: o.local_agents.unwrap_or(s.local_agents),
+            cloud_agents: o.cloud_agents.unwrap_or(s.cloud_agents),
             experimental: o.experimental.unwrap_or(s.experimental),
         }
     }
@@ -495,7 +527,19 @@ impl Store {
         set(patch.screenshot_shortcut, &mut s.screenshot_shortcut, &mut o.screenshot_shortcut);
         set(patch.web_covers, &mut s.web_covers, &mut o.web_covers);
         set(patch.disable_grip_drag, &mut s.disable_grip_drag, &mut o.disable_grip_drag);
+        set(patch.local_agents, &mut s.local_agents, &mut o.local_agents);
+        set(patch.cloud_agents, &mut s.cloud_agents, &mut o.cloud_agents);
         set(patch.experimental, &mut s.experimental, &mut o.experimental);
+        s.agents_on = s.allowed(s.agents_on);
+        // The command line may have turned on others; they stay until their kind is turned off.
+        if let Some(on) = &mut o.agents_on {
+            for b in Backend::ALL {
+                let kind = if b == Backend::Local { patch.local_agents } else { patch.cloud_agents };
+                if kind == Some(false) {
+                    on.set(b, false);
+                }
+            }
+        }
         let change = Change { old, new: self.effective() };
         self.pending = true;
         self.save()?;
@@ -674,7 +718,7 @@ mod tests {
         let d = dir("roundtrip");
         let p = d.join("halcyon").join("settings.toml");
         let mut s = Store::load(Some(p.clone()), Overrides::default());
-        let c = s.set(r#"{"agents_on":["codex"],"key_sounds":false}"#).unwrap();
+        let c = s.set(r#"{"cloud_agents":true,"agents_on":["codex"],"key_sounds":false}"#).unwrap();
         assert!(c.old.agents_on.is_empty() && !c.new.agents_on.is_empty() && !c.new.key_sounds);
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains("version = 1") && text.contains("[components]") && text.contains("agent = true"), "{text}");
@@ -732,7 +776,7 @@ mod tests {
         std::fs::write(&p, text).unwrap();
         let mut s = Store::load(Some(p.clone()), Overrides::default());
         assert!(s.effective().agents_on.is_empty());
-        let c = s.set(r#"{"agents_on":["codex"]}"#).unwrap();
+        let c = s.set(r#"{"cloud_agents":true,"agents_on":["codex"]}"#).unwrap();
         assert!(!c.new.agents_on.is_empty(), "the session still changes");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text, "never overwritten");
     }
@@ -785,7 +829,7 @@ mod tests {
         let v = parse("version = 1\n[components]\nagent = true\nagent_backend = \"future\"\n").unwrap().0;
         assert!(!v.agents_on.is_empty() && v.agent_backend == Backend::Codex);
         // Several at once, each by itself; an older version still sees that one is on.
-        s.set(r#"{"agents_on":["claude","qwen"]}"#).unwrap();
+        s.set(r#"{"cloud_agents":true,"agents_on":["claude","qwen"]}"#).unwrap();
         assert_eq!(load(Overrides::default()).effective().agents_on, [Backend::Claude, Backend::Qwen].into_iter().collect());
         let mut other = load(Overrides::default());
         other.set(r#"{"agents_on":[]}"#).unwrap();
@@ -876,6 +920,35 @@ mod tests {
         let load = || Store::load(Some(p.clone()), Overrides::default());
         assert!(load().set(r#"{"experimental":true}"#).unwrap().new.experimental);
         assert!(load().effective().experimental);
+    }
+
+    #[test]
+    fn agents_need_their_kind_to_be_on() {
+        let p = dir("kinds").join("settings.toml");
+        let load = |o| Store::load(Some(p.clone()), o);
+        let set = |b: &[Backend]| b.iter().copied().collect::<AgentSet>();
+        let mut s = load(Overrides::default());
+        assert!(!s.effective().local_agents && !s.effective().cloud_agents);
+        assert!(s.set(r#"{"agents_on":["codex","local"]}"#).unwrap().new.agents_on.is_empty());
+        s.set(r#"{"local_agents":true}"#).unwrap();
+        assert!(s.effective().agents_on.is_empty(), "each is still turned on by itself");
+        assert_eq!(s.set(r#"{"agents_on":["codex","local"]}"#).unwrap().new.agents_on, set(&[Backend::Local]));
+        s.set(r#"{"cloud_agents":true}"#).unwrap();
+        s.set(r#"{"agents_on":["codex","local"]}"#).unwrap();
+        assert_eq!(load(Overrides::default()).effective(), s.effective());
+        // Off turns them off, and they don't come back by themselves.
+        assert_eq!(s.set(r#"{"cloud_agents":false}"#).unwrap().new.agents_on, set(&[Backend::Local]));
+        assert_eq!(s.set(r#"{"cloud_agents":true}"#).unwrap().new.agents_on, set(&[Backend::Local]));
+        // Those of the command line are on for the session, until their kind is turned off.
+        let mut given = load(Overrides { agents_on: Some(set(&[Backend::Claude, Backend::Local])), ..Default::default() });
+        given.set(r#"{"sounds":false}"#).unwrap();
+        assert!(given.effective().agents_on.has(Backend::Claude));
+        assert_eq!(given.set(r#"{"cloud_agents":false}"#).unwrap().new.agents_on, set(&[Backend::Local]));
+        // Files from before: what was on stays on.
+        let v = parse("version = 1\n[components]\nagents = [\"claude\"]\n").unwrap().0;
+        assert!(v.cloud_agents && !v.local_agents && v.agents_on == set(&[Backend::Claude]));
+        let v = parse("halcyon_cloud_agents = false\n[components]\nagents = [\"claude\"]\n").unwrap().0;
+        assert!(v.agents_on.is_empty());
     }
 
     #[test]

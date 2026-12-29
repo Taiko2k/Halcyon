@@ -15,7 +15,7 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Drag and drop files between windows and place them in 3D space.
  - Preview and manage files and folders with the built in file manager.
  - Organise files with the help of your local LLM
- - Optional voice agents (Codex, Claude, Gemini or Qwen) that can change Halcyon itself while you use it. They are off until you turn them on; [what they may do](BUILDING.md#agents)
+ - Optional voice agents (Codex, Claude, Gemini or Qwen) that can change Halcyon itself while you use it. They are off until you turn them on under **Experiments** in the settings; [what they may do](BUILDING.md#agents)
  - Playspace mover
  - Dictation support
  - Audio device patchbay with auto switching

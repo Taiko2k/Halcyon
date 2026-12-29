@@ -49,6 +49,8 @@ pub struct Values {
     pub screenshot_shortcut: bool,
     pub web_covers: bool,
     pub disable_grip_drag: bool,
+    pub local_agents: bool,
+    pub cloud_agents: bool,
     pub experimental: bool,
     /// Whether the host can decode `CommandKind::Sound`.
     pub ui_sound_commands: bool,
@@ -56,7 +58,7 @@ pub struct Values {
 
 impl Default for Values {
     fn default() -> Self {
-        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, experimental: false, ui_sound_commands: false }
+        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, ui_sound_commands: false }
     }
 }
 
@@ -107,6 +109,7 @@ enum Tab {
     General,
     Agents,
     Display,
+    Experiments,
 }
 
 /// What a button of a suggested model does.
@@ -135,9 +138,13 @@ impl Agents {
         self.agents_on.iter().any(|a| a == id)
     }
 
-    /// Codex and Claude always, the others when they are installed (or on).
-    fn offered(&self) -> impl Iterator<Item = &AgentChoice> {
-        self.agents.iter().filter(|a| a.installed || self.on(&a.id) || matches!(a.id.as_str(), "codex" | "claude" | "local"))
+    /// Of the kinds that the experiments allow: Codex, Claude and Local always, the others when
+    /// they are installed. One that is on is always there.
+    fn offered(&self, v: Values) -> impl Iterator<Item = &AgentChoice> {
+        self.agents.iter().filter(move |a| {
+            let kind = if a.id == "local" { v.local_agents } else { v.cloud_agents };
+            self.on(&a.id) || kind && (a.installed || matches!(a.id.as_str(), "codex" | "claude" | "local"))
+        })
     }
 }
 
@@ -150,10 +157,13 @@ pub enum Field {
     ScreenshotShortcut,
     WebCovers,
     DisableGripDrag,
+    LocalAgents,
+    CloudAgents,
     Experimental,
 }
 
 const CONTROLS: [Field; 3] = [Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag];
+const EXPERIMENTS: [Field; 3] = [Field::LocalAgents, Field::CloudAgents, Field::Experimental];
 const FEEDBACK: [Field; 3] = [Field::Sounds, Field::KeySounds, Field::HoverHaptics];
 
 impl Field {
@@ -166,6 +176,8 @@ impl Field {
             Field::ScreenshotShortcut => "screenshot_shortcut",
             Field::WebCovers => "web_covers",
             Field::DisableGripDrag => "disable_grip_drag",
+            Field::LocalAgents => "local_agents",
+            Field::CloudAgents => "cloud_agents",
             Field::Experimental => "experimental",
         }
     }
@@ -179,7 +191,9 @@ impl Field {
             Field::ScreenshotShortcut => ("settings-screenshot", Some("settings-screenshot-help")),
             Field::WebCovers => ("settings-web-covers", Some("settings-web-covers-help")),
             Field::DisableGripDrag => ("settings-disable-grip-drag", Some("settings-disable-grip-drag-help")),
-            Field::Experimental => ("settings-experimental", None),
+            Field::LocalAgents => ("settings-local-agents", Some("settings-local-agents-help")),
+            Field::CloudAgents => ("settings-cloud-agents", Some("settings-cloud-agents-help")),
+            Field::Experimental => ("settings-experimental", Some("settings-experimental-help")),
         }
     }
 
@@ -192,6 +206,8 @@ impl Field {
             Field::ScreenshotShortcut => v.screenshot_shortcut,
             Field::WebCovers => v.web_covers,
             Field::DisableGripDrag => v.disable_grip_drag,
+            Field::LocalAgents => v.local_agents,
+            Field::CloudAgents => v.cloud_agents,
             Field::Experimental => v.experimental,
         }
     }
@@ -205,6 +221,8 @@ impl Field {
             Field::ScreenshotShortcut => v.screenshot_shortcut = on,
             Field::WebCovers => v.web_covers = on,
             Field::DisableGripDrag => v.disable_grip_drag = on,
+            Field::LocalAgents => v.local_agents = on,
+            Field::CloudAgents => v.cloud_agents = on,
             Field::Experimental => v.experimental = on,
         }
     }
@@ -361,6 +379,7 @@ impl Page {
     /// The host's values (also its answer to a switch).
     pub fn set_values(&mut self, v: Values) {
         self.rebuild |= self.values.afterglow != v.afterglow || self.values.afterglow_unavailable != v.afterglow_unavailable
+            || (self.values.local_agents, self.values.cloud_agents) != (v.local_agents, v.cloud_agents)
             || self.values.language != v.language || self.values.ui_language != v.ui_language;
         self.values = v;
         for (id, f) in &self.switches {
@@ -662,7 +681,13 @@ impl Page {
     fn agent_choices(&mut self, card: Id) {
         let ui = &mut self.ui;
         let language = self.values.ui_language;
-        let line = match self.agents.offered().find(|a| self.agents.on(&a.id) && !a.installed) {
+        let values = self.values;
+        let help = ui.text_style("card_help");
+        if self.agents.offered(values).next().is_none() {
+            ui.label_styled(card, &language.text("settings-agents-none"), help, 0.0, true);
+            return;
+        }
+        let line = match self.agents.offered(values).find(|a| self.agents.on(&a.id) && !a.installed) {
             Some(missing) => {
                 let mut args = FluentArgs::new();
                 args.set("program", if missing.id == "local" { "ollama" } else { missing.id.as_str() });
@@ -670,12 +695,11 @@ impl Page {
             }
             None => language.text("settings-voice-agent-help"),
         };
-        let help = ui.text_style("card_help");
         ui.label_styled(card, &line, help, 0.0, true);
         let row = ui.add(card, Div::new().row().w_pct(1.0).gap(ui.dim("space.xs")));
-        for a in self.agents.offered() {
+        for (i, a) in self.agents.offered(values).enumerate() {
             // What stays on this computer stands apart.
-            if a.id == "local" {
+            if a.id == "local" && i > 0 {
                 ui.add(row, Div::new().w(1.0).h(40.0).no_shrink().fill(Fill::Solid(ui.color("card_rule"))));
             }
             let button = Div::new().w(0.0).grow(1.0).h(40.0).center().radius(ui.dim("radius.md")).press(ui.fill("press_fill")).lift(LIFT);
@@ -839,7 +863,7 @@ impl Page {
         let root = ui.root();
         let page = ui.add(root, Div::new().col().w(width).pad(pad).gap(gap));
         let tabs = ui.add(page, Div::new().row().gap(ui.dim("space.xs")));
-        for (tab, label) in [(Tab::General, "settings-tab-general"), (Tab::Agents, "settings-agent"), (Tab::Display, "settings-display")] {
+        for (tab, label) in [(Tab::General, "settings-tab-general"), (Tab::Agents, "settings-agent"), (Tab::Display, "settings-display"), (Tab::Experiments, "settings-experiments")] {
             let button = Div::new().h(44.0).pad_xy(ui.dim("space.lg"), 0.0).center().card(ui.theme(), smoke).radius(ui.dim("radius.md")).press(ui.fill("press_fill")).lift(LIFT);
             let button = if self.tab == tab { button.fill(ui.fill("selected_fill")).border(2.0, ui.color("selected_border")) } else { button };
             let id = ui.add(tabs, button);
@@ -862,12 +886,15 @@ impl Page {
             return;
         }
         if self.tab == Tab::Display {
-            let [first, second, third] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
+            let [first, second] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
             self.display_card(first, smoke);
             self.about_card(second, smoke);
-            let ui = &mut self.ui;
-            let experimental = ui.add(third, Div::new().col().w_pct(1.0).pad(ui.dim("space.lg")).card(ui.theme(), smoke));
-            self.switch_rows(experimental, &[Field::Experimental]);
+            return;
+        }
+        if self.tab == Tab::Experiments {
+            let column = ui.add(board, Div::new().col().w(2.0 * column_w + gap).gap(gap));
+            let experiments = Self::card(ui, column, &language.text("settings-experiments"), smoke);
+            self.switch_rows(experiments, &EXPERIMENTS);
             return;
         }
         let [first, second, third] = std::array::from_fn(|_| ui.add(board, Div::new().col().w(column_w).gap(gap)));
@@ -1117,8 +1144,12 @@ mod tests {
     fn every_setting_is_on_the_board_and_sends_its_own_key() {
         assert!(Values::default().screenshot_shortcut);
         let mut p = opened();
-        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag, Field::WebCovers, Field::Experimental] {
-            turn_to(&mut p, if matches!(field, Field::WebCovers | Field::Experimental) { Tab::Display } else { Tab::General });
+        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag, Field::WebCovers, Field::LocalAgents, Field::CloudAgents, Field::Experimental] {
+            turn_to(&mut p, match field {
+                Field::WebCovers => Tab::Display,
+                f if EXPERIMENTS.contains(&f) => Tab::Experiments,
+                _ => Tab::General,
+            });
             let xy = p.page.switch_center(field).unwrap_or_else(|| panic!("{field:?} is missing"));
             let on = !field.get(&p.page.values);
             let mut out = Output::default();
@@ -1139,7 +1170,7 @@ mod tests {
         assert_eq!(set_settings(&out), [r#"{"language":"ja"}"#]);
 
         p.event(&settings(r#"{"language":"ja","ui_language":"ja"}"#), &mut out);
-        for tab in [Tab::Display, Tab::Agents, Tab::General] {
+        for tab in [Tab::Display, Tab::Experiments, Tab::Agents, Tab::General] {
             turn_to(&mut p, tab);
             let [w, h] = p.page.ui.current().unwrap().size;
             let frame = MainFrame::default().size;
@@ -1157,9 +1188,9 @@ mod tests {
         let frame = MainFrame::default().size;
         assert!(h / w <= frame.y / frame.x, "the board is {w} x {h} px, the window {frame} m");
         let display = p.page.ui.current().unwrap();
-        // Three tabs, three cards and nothing behind them.
+        // Four tabs, three cards and nothing behind them.
         let cards = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Glass { .. })).count();
-        assert_eq!(cards, 6);
+        assert_eq!(cards, 7);
         assert!(display.prims.iter().all(|p| !matches!(p, halcyon_ui::display::Primitive::Rect { rect, fill, .. } if rect.w > w * 0.5 && *fill != Fill::None)));
     }
 
@@ -1172,7 +1203,7 @@ mod tests {
         let signal = |current: &[&str], all: bool| {
             let agents: Vec<_> = [("codex", "Codex", true), ("claude", "Claude", all), ("gemini", "Gemini", all), ("qwen", "Qwen", true)]
                 .map(|(id, name, installed)| serde_json::json!({ "id": id, "name": name, "installed": installed })).into();
-            settings(&serde_json::json!({ "agents_on": current, "agents": agents }).to_string())
+            settings(&serde_json::json!({ "cloud_agents": true, "agents_on": current, "agents": agents }).to_string())
         };
         p.event(&signal(&["codex"], false), &mut out);
         show(&mut p);
@@ -1285,6 +1316,18 @@ mod tests {
         p.event(&tell(&["local"], 0, ""), &mut out);
         p.page.build();
         assert!(p.page.model_buttons.is_empty());
+    }
+
+    #[test]
+    fn agents_are_offered_once_their_kind_is_on() {
+        let mut p = opened();
+        let agents = [("codex", "Codex"), ("claude", "Claude"), ("local", "Local")].map(|(id, name)| serde_json::json!({ "id": id, "name": name, "installed": true }));
+        let mut out = Output::default();
+        for (local, cloud, there) in [(false, false, vec![]), (true, false, vec!["local"]), (false, true, vec!["codex", "claude"]), (true, true, vec!["codex", "claude", "local"])] {
+            p.event(&settings(&serde_json::json!({ "local_agents": local, "cloud_agents": cloud, "agents": agents }).to_string()), &mut out);
+            turn_to(&mut p, Tab::Agents);
+            assert_eq!(p.page.agent_buttons.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), there);
+        }
     }
 
     #[test]

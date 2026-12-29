@@ -30,7 +30,7 @@ Speech models are offered for download in the headset the first time you use dic
 
 ## Agents
 
-All agents are off until you turn them on in Halcyon's settings.
+All agents are off at first. In Halcyon's settings, turn on **Local agents** or **Cloud agents** under **Experiments**, then choose the ones you want under **Agents**. Turning a kind off again turns off its agents, too.
 
 - **Local** uses a model in Ollama on your computer.
 - **Codex, Claude, Gemini and Qwen** use the command line program of that name and your account with it. What you say to them, and the names of the windows and controls you point at, go to that service. They work in this folder and can change Halcyon's own files without asking. Other actions, such as most commands, show an Allow/Deny bubble first, but some are allowed in advance: Codex runs commands in its sandbox, and Claude may run `cargo`. Use `git diff` to see what they changed.
