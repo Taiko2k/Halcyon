@@ -1071,7 +1071,6 @@ impl Module for Dashboard {
                         self.st.over_game = *g;
                         self.kb.set_over_game(*g);
                         self.games.set_over_game(*g);
-                        self.gizmos.set_over_game(*g);
                         self.pages.set_over_game(*g);
                         self.extra.page.set_over_game(*g);
                         self.rebuild = true;

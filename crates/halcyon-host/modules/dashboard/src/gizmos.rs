@@ -43,7 +43,6 @@ pub struct Drawer {
     cells: Vec<Id>,
     hovered: Option<usize>,
     lasers: Lasers<usize>,
-    over_game: bool,
     rebuild: bool,
     /// The panel at the host: its pose and size.
     sent: Option<(Pose, [f32; 2])>,
@@ -58,7 +57,7 @@ impl Default for Drawer {
 impl Drawer {
     pub fn new() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
-        Self { gizmos: Vec::new(), open: false, ui, cells: Vec::new(), hovered: None, lasers: Lasers::default(), over_game: false, rebuild: true, sent: None }
+        Self { gizmos: Vec::new(), open: false, ui, cells: Vec::new(), hovered: None, lasers: Lasers::default(), rebuild: true, sent: None }
     }
 
     /// The host's `Gizmos` signal.
@@ -76,11 +75,6 @@ impl Drawer {
             self.cells.clear();
             self.forget_host();
         }
-    }
-
-    pub fn set_over_game(&mut self, g: bool) {
-        self.rebuild |= g != self.over_game;
-        self.over_game = g;
     }
 
     /// After a reload or theme change: everything is sent again.
@@ -145,15 +139,15 @@ impl Drawer {
 
     fn build(&mut self) {
         self.rebuild = false;
-        let smoke = if self.over_game { 1.0 } else { 0.0 };
         let ui = &mut self.ui;
+        ui.set_halo(Some((ui.color("files_halo"), crate::files::HALO.1)));
         ui.clear();
         self.cells.clear();
         let root = ui.root();
         let [width, height, icon, pad, gap, gutter, label_gap] =
             ["w", "h", "icon", "pad", "gap", "gutter", "label_gap"].map(|key| ui.dim(&format!("gizmo_drawer.{key}")));
         let outer = ui.add(root, Div::new().col().pad(gutter));
-        let sheet = ui.add(outer, Div::new().row().items(Align::START).gap(gap).pad(pad).card(ui.theme(), smoke).radius(ui.dim("radius.lg")));
+        let sheet = ui.add(outer, Div::new().row().items(Align::START).gap(gap).pad(pad).radius(ui.dim("radius.lg")).fill(ui.fill("files_plate")).border(1.0, ui.color("files_plate_rim")));
         // Columns of about the same length.
         let rows = self.gizmos.len().div_ceil(self.gizmos.len().div_ceil(ROWS).max(1));
         let mut column = sheet;

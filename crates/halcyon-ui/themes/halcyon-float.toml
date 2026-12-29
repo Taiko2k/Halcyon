@@ -90,8 +90,8 @@ card_rule = "#DACFF224"     # lines between the rows of a card, outlines inside 
 # The sheet behind the file manager: barely there, a little lighter at its top (the last two digits
 # are the opacity). Colours are mixed in linear light, where a pale colour shows far more over the
 # dark than its opacity says, and a dark one less over something bright.
-files_plate_top = "#232F3539"
-files_plate_body = "#1A232939"
+files_plate_top = "#1E1E2239"
+files_plate_body = "#16161939"
 files_plate_rim = "#E9EEF505"
 files_halo = "#000000E1"       # the shadow of its letters and symbols
 

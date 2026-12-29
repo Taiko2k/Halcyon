@@ -968,6 +968,7 @@ impl Page {
         let ui = &mut self.ui;
         let [margin, tab_w, tab_h, tab_gap, disc, icon, sheet_gap, sheet_h, radius, pad_x, pad_y] =
             ["margin", "tab_w", "tab_h", "tab_gap", "disc", "icon", "sheet_gap", "sheet_h", "radius", "pad_x", "pad_y"].map(|d| ui.dim(&format!("settings_page.{d}")));
+        ui.set_halo(Some((ui.color("files_halo"), crate::files::HALO.1)));
         let width = ui.dim("page.width");
         let root = ui.root();
         let page = ui.add(root, Div::new().col().items(Align::CENTER).w(width).pad(margin).gap(sheet_gap));
@@ -994,7 +995,8 @@ impl Page {
             ui.label_styled(button, &language.text(name), style, 0.0, false);
             self.tabs.push((button, tab));
         }
-        let sheet = ui.add(page, Div::new().col().size(width - 2.0 * margin, sheet_h).no_shrink().pad_xy(pad_x, pad_y).card(ui.theme(), smoke).radius(radius));
+        let sheet = ui.add(page, Div::new().col().size(width - 2.0 * margin, sheet_h).no_shrink().pad_xy(pad_x, pad_y).radius(radius)
+            .fill(ui.fill("files_plate")).border(1.0, ui.color("files_plate_rim")));
         let board = ui.add(sheet, Div::new().col().w_pct(1.0).no_shrink());
         self.board = Some(board);
         match self.tab {

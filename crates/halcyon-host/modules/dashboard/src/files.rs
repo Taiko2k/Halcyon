@@ -26,7 +26,7 @@ const MM: f32 = 0.001;
 /// The preview has no plate, and that of the page (`files_plate` in the theme) is very faint: this
 /// shadow in the shape of letters and symbols, its colour and blur in px, keeps them legible over a
 /// bright sky or window. On the page its colour is `files_halo`.
-const HALO: (Rgba, f32) = (Rgba([0, 0, 0, 225]), 3.6);
+pub(crate) const HALO: (Rgba, f32) = (Rgba([0, 0, 0, 225]), 3.6);
 /// What is closest to the edge of the page has room for its shadow, px.
 const EDGE: f32 = 10.0;
 /// A shortcut, the bar with the way to the folder, and the line below the files, px.
