@@ -94,7 +94,7 @@ fn about(part: Part) -> &'static str {
         Part::Gnome | Part::Kde => "Brings your desktop windows into VR",
         Part::Envision => "Lets Envision start Halcyon",
         Part::SteamVr => "Starts Halcyon with SteamVR",
-        Part::Menu => "Adds Halcyon to the app menu and Envision",
+        Part::Menu => "Adds Halcyon to other launchers",
     }
 }
 
