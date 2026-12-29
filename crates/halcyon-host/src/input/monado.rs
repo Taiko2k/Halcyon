@@ -89,28 +89,25 @@ fn dl<T: Copy>(h: *mut c_void, name: &str) -> Result<T> {
     Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
 }
 
-/// dlopens libmonado (`LIBMONADO_PATH`, the system library, Envision prefixes); returns the
-/// handle and the path that worked. The handle is never closed (dlopen refcounts it).
-fn open_libmonado() -> Result<(*mut c_void, String)> {
-    let mut candidates: Vec<String> = Vec::new();
-    if let Ok(p) = std::env::var("LIBMONADO_PATH") {
-        candidates.push(p);
-    }
+/// Where libmonado may be, the first choice first: `LIBMONADO_PATH`, the system library, then
+/// Envision's prefixes (~/.local/share/envision/prefixes/*/lib{,64}/libmonado.so).
+fn libmonado_candidates(set: Option<String>, home: Option<PathBuf>) -> Vec<String> {
+    let mut candidates: Vec<String> = set.into_iter().collect();
     candidates.extend(["libmonado.so.25", "libmonado.so", "/usr/lib/libmonado.so"].map(String::from));
-    if let Some(home) = std::env::var_os("HOME") {
-        // Envision-built prefixes: ~/.local/share/envision/prefixes/*/lib{,64}/libmonado.so
-        let base = PathBuf::from(home).join(".local/share/envision/prefixes");
-        if let Ok(rd) = std::fs::read_dir(base) {
-            for e in rd.flatten() {
-                for lib in ["lib", "lib64"] {
-                    let p = e.path().join(lib).join("libmonado.so");
-                    if p.exists() {
-                        candidates.insert(0, p.display().to_string());
-                    }
-                }
-            }
-        }
-    }
+    let prefixes = home.and_then(|h| std::fs::read_dir(h.join(".local/share/envision/prefixes")).ok());
+    let mut built: Vec<_> = prefixes.into_iter().flatten().flatten()
+        .flat_map(|e| ["lib", "lib64"].map(|lib| e.path().join(lib).join("libmonado.so")))
+        .filter(|p| p.exists())
+        .collect();
+    built.sort();
+    candidates.extend(built.iter().map(|p| p.display().to_string()));
+    candidates
+}
+
+/// dlopens the first libmonado that loads; returns the handle and the path that worked. The
+/// handle is never closed (dlopen refcounts it).
+fn open_libmonado() -> Result<(*mut c_void, String)> {
+    let candidates = libmonado_candidates(std::env::var("LIBMONADO_PATH").ok(), std::env::var_os("HOME").map(PathBuf::from));
     for c in &candidates {
         let cs = CString::new(c.as_str())?;
         let h = unsafe { libc::dlopen(cs.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
@@ -594,5 +591,25 @@ mod battery_tests {
         let mut v = vec![b("tracker", 52), b("right", 14), b("head", 68), b("left", 90)];
         sort_batteries(&mut v);
         assert_eq!(v.iter().map(|b| b.role).collect::<Vec<_>>(), ["head", "left", "right", "tracker"]);
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    #[test]
+    fn a_set_path_then_the_system_library_come_before_built_ones() {
+        let home = std::env::temp_dir().join(format!("halcyon-libmonado-{}", std::process::id()));
+        let built = ["a/lib", "b/lib64"].map(|p| home.join(".local/share/envision/prefixes").join(p));
+        for d in &built {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("libmonado.so"), "").unwrap();
+        }
+        let all = libmonado_candidates(Some("/mine/libmonado.so".into()), Some(home.clone()));
+        std::fs::remove_dir_all(&home).unwrap();
+        let built = built.map(|d| d.join("libmonado.so").display().to_string());
+        assert_eq!(all, ["/mine/libmonado.so", "libmonado.so.25", "libmonado.so", "/usr/lib/libmonado.so", &built[0], &built[1]]);
+        assert_eq!(libmonado_candidates(None, None)[0], "libmonado.so.25");
     }
 }
