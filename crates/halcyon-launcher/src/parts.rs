@@ -24,16 +24,18 @@ pub enum Part {
     Gnome,
     /// Its bridge to KDE Plasma.
     Kde,
+    /// Halcyon in Envision's list of plugins. It is shown as one with the menu entry.
     Envision,
     SteamVr,
-    /// The launcher in the desktop's app menu. It is there or not; it can't be off.
+    /// Halcyon's desktop files: the launcher's in the app menu, and the plugin's for Envision. Off,
+    /// neither is there.
     Menu,
 }
 
 /// As they are shown: the bridge that is needed here, then the other desktop's.
-pub fn all() -> [Part; 5] {
+pub fn all() -> [Part; 4] {
     let [ours, other] = if kde() { [Part::Kde, Part::Gnome] } else { [Part::Gnome, Part::Kde] };
-    [ours, other, Part::Envision, Part::SteamVr, Part::Menu]
+    [ours, other, Part::SteamVr, Part::Menu]
 }
 
 /// The bridge to the desktop that runs.
@@ -131,6 +133,10 @@ impl Places {
         self.data.join("applications/halcyon.desktop")
     }
 
+    fn envision_settings(&self) -> PathBuf {
+        self.config.join("envision/envision.json")
+    }
+
     fn menu_entry(&self) -> PathBuf {
         self.data.join("applications/org.halcyon.Launcher.desktop")
     }
@@ -212,7 +218,14 @@ impl Parts {
     pub fn look(&self, part: Part) -> Look {
         let state = if self.later.contains_key(&part) { State::Wait } else { self.state(part) };
         let old = part == Part::Gnome && state == State::On && self.old();
-        Look { state, old, trouble: self.trouble.get(&part).cloned() }
+        let mut look = Look { state, old, trouble: self.trouble.get(&part).cloned() };
+        if part == Part::Menu {
+            if self.later.contains_key(&Part::Envision) {
+                look.state = State::Wait;
+            }
+            look.trouble = look.trouble.or_else(|| self.trouble.get(&Part::Envision).cloned());
+        }
+        look
     }
 
     fn state(&self, part: Part) -> State {
@@ -228,17 +241,24 @@ impl Parts {
                 }
             }
             Part::Gnome => self.extension(),
-            Part::Menu => match entry(&p.menu_entry(), "Exec") {
-                None => State::None,
-                Some(exec) if !same(Path::new(&exec), &p.programs.join("halcyon-launcher")) => State::Broken,
-                Some(_) => State::On,
-            },
+            Part::Menu => {
+                let plugin = self.state(Part::Envision);
+                let launcher = entry(&p.menu_entry(), "Exec");
+                let moved = launcher.as_ref().is_some_and(|exec| !same(Path::new(exec), &p.programs.join("halcyon-launcher")));
+                match launcher {
+                    _ if moved || plugin == State::Broken => State::Broken,
+                    None if plugin == State::None => State::None,
+                    // Whether Envision starts it may also be chosen there.
+                    Some(_) => on(plugin != State::None),
+                    None => State::Off,
+                }
+            }
             Part::Envision => {
                 let Some(exec) = entry(&p.envision_entry(), "Exec") else { return State::None };
                 if !same(Path::new(&exec), &p.root.join("tools/halcyon-host-run.sh")) {
                     return State::Broken;
                 }
-                let list = read(&p.config.join("envision/envision.json"));
+                let list = read(&p.envision_settings());
                 on(list.is_some_and(|l| l["xr_plugins"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|s| Path::new(s) == p.envision_entry())))))
             }
             Part::SteamVr => {
@@ -301,8 +321,13 @@ impl Parts {
 
     /// Does it, or notes it for when it can be done. Takes a while.
     pub fn set(&mut self, part: Part, want: Want) {
+        let want = if (part, want) == (Part::Menu, Want::Off) { Want::Removed } else { want };
         self.trouble.remove(&part);
         self.later.remove(&part);
+        if part == Part::Menu {
+            self.trouble.remove(&Part::Envision);
+            self.later.remove(&Part::Envision);
+        }
         if part.keeper().is_some_and(|k| !processes(k).is_empty()) {
             self.later.insert(part, want);
             return;
@@ -323,6 +348,19 @@ impl Parts {
             log::warn!("{}: {why}", part.name());
             self.trouble.insert(part, why);
         }
+        if part == Part::Menu {
+            self.follow(want);
+        }
+    }
+
+    /// Has Envision's list of plugins go with the menu entry, where that makes a difference.
+    fn follow(&mut self, want: Want) {
+        let (now, used) = (self.state(Part::Envision), self.places.envision_settings().is_file());
+        match want {
+            Want::Installed | Want::On if used && now == State::Off => self.set(Part::Envision, Want::On),
+            Want::Removed if now != State::None => self.set(Part::Envision, Want::Removed),
+            _ => {}
+        }
     }
 
     /// Does what has waited, where nothing is in the way any more.
@@ -336,7 +374,10 @@ impl Parts {
     fn install(&self, part: Part) -> Result<(), String> {
         match part {
             Part::Kde => self.run("bash", &["tools/install-kde.sh"]),
-            Part::Menu => self.run("bash", &["tools/install-launcher.sh"]),
+            Part::Menu => {
+                self.run("bash", &["tools/install-launcher.sh"])?;
+                self.run("bash", &["tools/install-envision-host-plugin.sh"])
+            }
             Part::Gnome => {
                 self.run("bash", &["tools/install-extension.sh"])?;
                 // For after the next login; a shell that doesn't know it yet can't be asked.
@@ -356,8 +397,8 @@ impl Parts {
     fn turn(&self, part: Part, on: bool) -> Result<(), String> {
         let p = &self.places;
         match part {
-            // There is no switch for it.
-            Part::Menu => Ok(()),
+            // Off, it is removed instead.
+            Part::Menu => self.install(part),
             Part::Kde => {
                 if on {
                     return self.run("bash", &["tools/install-kde.sh"]);
@@ -387,7 +428,7 @@ impl Parts {
                 Ok(())
             }
             Part::Envision => {
-                let file = p.config.join("envision/envision.json");
+                let file = p.envision_settings();
                 let mut conf = read(&file).filter(Value::is_object).ok_or("Start Envision once first")?;
                 let own = p.envision_entry();
                 let mut list: Vec<Value> = conf["xr_plugins"].as_array().cloned().unwrap_or_default();
@@ -484,22 +525,86 @@ mod tests {
         fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
     }
 
+    /// Not through `set`, which would wait for the Envision that may run here.
     #[test]
-    fn the_menu_entry_comes_and_goes() {
+    fn the_menu_entry_is_both_files() {
         let mut p = parts("menu");
         let bin = p.places.programs.join("halcyon-launcher");
         assert_eq!(p.look(Part::Menu).state, State::None);
-        fs::write(p.places.menu_entry(), "[Desktop Entry]\nExec=\"/moved/halcyon-launcher\"\n").unwrap();
-        assert_eq!(p.look(Part::Menu).state, State::Broken);
-        fs::write(&bin, "").unwrap();
-        fs::write(p.places.menu_entry(), format!("[Desktop Entry]\nExec=\"{}\"\n", bin.display())).unwrap();
-        assert_eq!(p.look(Part::Menu).state, State::On);
         // Not built, it says why.
-        fs::remove_file(p.places.menu_entry()).unwrap();
-        fs::remove_file(&bin).unwrap();
         p.set(Part::Menu, Want::Installed);
         assert!(p.look(Part::Menu).trouble.is_some_and(|t| t.contains("not built")));
+        let (menu, plugin) = (p.places.menu_entry(), p.places.envision_entry());
+        let to = |file: &Path, exec: &Path| fs::write(file, format!("[Desktop Entry]\nExec=\"{}\"\nName=x\n", exec.display())).unwrap();
+        let run = p.places.root.join("tools/halcyon-host-run.sh");
+        fs::write(&bin, "").unwrap();
+        // Only one of them is not all of it.
+        to(&menu, &bin);
+        assert_eq!(p.state(Part::Menu), State::Off);
+        to(&plugin, &run);
+        assert_eq!(p.state(Part::Menu), State::On);
+        for moved in [&menu, &plugin] {
+            to(&menu, &bin);
+            to(&plugin, &run);
+            to(moved, Path::new("/moved/x"));
+            assert_eq!(p.state(Part::Menu), State::Broken);
+        }
+        fs::remove_file(&menu).unwrap();
+        to(&plugin, &run);
+        assert_eq!(p.state(Part::Menu), State::Off);
+        // What waits for Envision is shown here.
+        p.later.insert(Part::Envision, Want::Off);
+        assert_eq!(p.look(Part::Menu).state, State::Wait);
         fs::remove_dir_all(p.places.programs.parent().unwrap()).unwrap();
+    }
+
+    /// With the real scripts. HOME has to be an empty folder, XDG_DATA_HOME and XDG_CONFIG_HOME must
+    /// not be set, and no Envision may be seen: `unshare --user --map-current-user --pid --fork --mount-proc`
+    #[test]
+    #[ignore = "it installs into HOME"]
+    fn the_menu_entry_for_real() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert!(fs::read_dir(&home).unwrap().next().is_none(), "HOME is not empty");
+        assert!(std::env::var_os("XDG_DATA_HOME").is_none() && std::env::var_os("XDG_CONFIG_HOME").is_none());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let programs = home.join("target/release");
+        fs::create_dir_all(&programs).unwrap();
+        let bin = programs.join("halcyon-launcher");
+        fs::write(&bin, "").unwrap();
+        fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let mut p = Parts::new(Places { root, programs, data: home.join(".local/share"), config: home.join(".config") }, None);
+        let look = |p: &Parts| { let l = p.look(Part::Menu); assert_eq!(l.trouble, None); l.state };
+        // Without Envision, too.
+        for (want, state) in [(Want::On, State::On), (Want::Off, State::None)] {
+            p.set(Part::Menu, want);
+            assert_eq!(look(&p), state);
+        }
+        let list = p.places.envision_settings();
+        write(&list, &json!({"xr_plugins": ["/other.desktop"]})).unwrap();
+        let count = || read(&list).unwrap()["xr_plugins"].as_array().unwrap().len();
+        for (want, n) in [(Want::On, 2), (Want::Off, 1)] {
+            p.set(Part::Menu, want);
+            assert_eq!(count(), n, "{want:?}");
+        }
+        assert!(!p.places.menu_entry().exists() && !p.places.envision_entry().exists());
+        // While Envision runs, its list waits.
+        let sleep = home.join("envision");
+        fs::copy("/usr/bin/sleep", &sleep).unwrap();
+        let mut envision = Command::new(&sleep).arg("60").spawn().unwrap();
+        while processes("envision").is_empty() {
+            std::thread::yield_now();
+        }
+        p.set(Part::Menu, Want::On);
+        assert!((count(), look(&p)) == (1, State::Wait) && p.places.menu_entry().exists() && p.places.envision_entry().exists());
+        envision.kill().unwrap();
+        envision.wait().unwrap();
+        p.catch_up();
+        assert_eq!((count(), look(&p)), (2, State::On));
+        // The user has turned it off in Envision, and here afterwards.
+        p.turn(Part::Envision, false).unwrap();
+        assert_eq!(look(&p), State::On);
+        p.set(Part::Menu, Want::Off);
+        assert_eq!((count(), look(&p)), (1, State::None));
     }
 
     #[test]

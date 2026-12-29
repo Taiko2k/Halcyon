@@ -912,9 +912,9 @@ mod tests {
     fn the_other_bridge_is_shown_if_it_is_there() {
         let shown = |n: &Now| view(n, None, vec![]).parts.iter().map(|r| r.shown).collect::<Vec<_>>();
         let mut n = now(State::None, None);
-        assert_eq!(shown(&n), [true, false, true, true, true]);
+        assert_eq!(shown(&n), [true, false, true, true]);
         n.parts.insert(parts::all()[1], Look { state: State::Off, ..Look::default() });
-        assert_eq!(shown(&n), [true; 5]);
+        assert_eq!(shown(&n), [true; 4]);
     }
 
     #[test]

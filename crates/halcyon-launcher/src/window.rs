@@ -89,7 +89,7 @@ fn about(part: Part) -> &'static str {
         Part::Gnome | Part::Kde => "Brings your desktop windows into VR",
         Part::Envision => "Lets Envision start Halcyon",
         Part::SteamVr => "Starts Halcyon with SteamVR",
-        Part::Menu => "Shows Halcyon in the app menu",
+        Part::Menu => "Adds Halcyon to the app menu and Envision",
     }
 }
 
@@ -102,13 +102,7 @@ impl Row {
         install.set_valign(gtk::Align::Center);
         let bin = round(&icon::BIN, &format!("Uninstall {}", part.name()), confirm);
         let (switch, ours) = switch(part.name(), move |on| {
-            app::act(Act::Set(part, match (part, on) {
-                // It is there or not.
-                (Part::Menu, true) => Want::Installed,
-                (Part::Menu, false) => Want::Removed,
-                (_, true) => Want::On,
-                (_, false) => Want::Off,
-            }));
+            app::act(Act::Set(part, if on { Want::On } else { Want::Off }));
         });
         all.append(&text.all);
         all.append(&install);
@@ -123,8 +117,8 @@ impl Row {
             (_, Some(why)) => (why.as_str(), true),
             (State::Broken, _) => ("Halcyon was moved", true),
             (State::Wait, _) => (match self.part {
-                Part::Gnome | Part::Kde | Part::Menu => "Log out to finish",
-                Part::Envision => "Quit Envision to finish",
+                Part::Gnome | Part::Kde => "Log out to finish",
+                Part::Envision | Part::Menu => "Quit Envision to finish",
                 Part::SteamVr => "Quit SteamVR to finish",
             }, true),
             (State::On, _) if look.old => ("Log out and back in to apply the update", true),
@@ -132,14 +126,15 @@ impl Row {
         };
         self.sub.set_text(text);
         set_class(&self.sub, "warn", warn);
-        let menu = self.part == Part::Menu;
-        let missing = matches!(look.state, State::None | State::Broken) && !(menu && look.state == State::None);
+        // This one has only a switch.
+        let plain = self.part == Part::Menu && look.state == State::None;
+        let missing = matches!(look.state, State::None | State::Broken) && !plain;
         let there = matches!(look.state, State::On | State::Off);
         self.install.set_visible(missing);
         self.install.set_label(if look.state == State::Broken { "Repair" } else { "Install" });
         set_class(&self.install, "main", self.part == parts::bridge());
-        self.bin.set_visible(there && !menu);
-        self.switch.set_visible(there || (menu && !missing));
+        self.bin.set_visible(there && self.part != Part::Menu);
+        self.switch.set_visible(there || plain);
         for w in [self.install.upcast_ref::<gtk::Widget>(), self.bin.upcast_ref(), self.switch.upcast_ref()] {
             w.set_sensitive(!working);
         }
@@ -750,7 +745,7 @@ mod tests {
             stale: false,
             running: false,
             windows: 0,
-            parts: [State::On, State::None, State::Off, State::None, State::On].into_iter().enumerate().map(|(i, state)| PartRow { look: Look { state, ..Look::default() }, working: false, shown: i != 1 }).collect(),
+            parts: [State::On, State::None, State::None, State::On].into_iter().enumerate().map(|(i, state)| PartRow { look: Look { state, ..Look::default() }, working: false, shown: i != 1 }).collect(),
             jobs: vec![],
             no_tray: false,
         }

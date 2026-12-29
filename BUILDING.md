@@ -65,7 +65,7 @@ Moving and copying files and converting videos happens in the launcher, so this 
 
 ## Uninstalling
 
-The bin buttons in the launcher's **Setup** remove one part each; turning off **Menu entry** removes that. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
+The bin buttons in the launcher's **Setup** remove one part each. **Menu entry** is both the launcher in the app menu and the Halcyon plugin in Envision: turning it off removes both. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
 
 ```sh
 tools/uninstall.py
