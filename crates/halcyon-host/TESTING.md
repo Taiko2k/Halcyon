@@ -112,7 +112,7 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Release off a window.** Start dictating on a window, then point at the empty sky: the panel keeps showing the
       starting window and the text is typed there on release. Pointing at another window instead types into that one.
 - [ ] **Dictate into nothing.** Point at the empty sky for the whole dictation: after release the widget says "Not typed: the laser pointed at nothing".
-- [ ] **Experiments.** Settings, Agents tab: with both kinds off, it says to turn one on under Experiments. Local agents (contained) offers Local, Cloud agents (uncontained) the others. Turning a kind off takes its orbs away; on again, they stay off until chosen.
+- [ ] **Experiments.** Settings, Experiments tab: with both kinds of agents off, there is no Agents tab; it appears as soon as one is on. Local agents (contained) offers Local, Cloud agents (uncontained) the others. Turning a kind off takes its orbs away; on again, they stay off until chosen.
 - [ ] **Several agents.** With Cloud agents on, Settings, Agents tab: switch two on. Each has an orb with a label (sign, name, status); the
       chosen one's label is outlined and only its bubbles show. Double-tap B with the laser on the other orb: the outline
       and the bubbles move to it. Tap and hold B: the widget names who hears you. Ask the second while the first is

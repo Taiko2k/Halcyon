@@ -25,7 +25,6 @@ settings-author = 制作：Taiko2k
 settings-license = GNU GPL バージョン 3 以降
 settings-missing-program = プログラム「{ $program }」がインストールされていません。
 settings-voice-agent-help = オンにしたエージェントごとにオーブが表示されます。話す相手は、オーブを指して B を2回押して選びます。
-settings-agents-none = 先に「実験」でローカルまたはクラウドのエージェントをオンにしてください。その後、ここで選べます。
 settings-local-model = Local エージェントのモデル
 settings-local-model-none = Ollama に使えるモデルがまだありません。
 settings-ollama-down = Ollama が起動していません。起動すると、ここにモデルが表示されます。

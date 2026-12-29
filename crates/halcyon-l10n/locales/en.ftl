@@ -26,7 +26,6 @@ settings-author = by Taiko2k
 settings-license = GNU GPL v3 or later
 settings-missing-program = The `{ $program }` program is not installed.
 settings-voice-agent-help = Each one that is on has an orb. Double-tap B on an orb to choose who you talk to.
-settings-agents-none = Turn on local or cloud agents under Experiments first. Then choose them here.
 settings-local-model = Model of the local agent
 settings-local-model-none = Ollama has no models that can be used yet.
 settings-ollama-down = Ollama isn't running. Start it, and the models appear here.

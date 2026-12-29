@@ -524,6 +524,8 @@ impl Page {
                 halcyon_ui::Event::Toggled(id, on) => {
                     let Some(field) = self.switches.iter().find(|(i, _)| *i == id).map(|(_, f)| *f) else { continue };
                     field.set(&mut self.values, on);
+                    // The Agents tab comes and goes with them.
+                    self.rebuild |= matches!(field, Field::LocalAgents | Field::CloudAgents);
                     out.commands.push(Command {
                         id: CommandId(0),
                         kind: CommandKind::SetSetting { key: KEY.into(), value_json: serde_json::json!({ field.key(): on }).to_string() },
@@ -683,10 +685,6 @@ impl Page {
         let language = self.values.ui_language;
         let values = self.values;
         let help = ui.text_style("card_help");
-        if self.agents.offered(values).next().is_none() {
-            ui.label_styled(card, &language.text("settings-agents-none"), help, 0.0, true);
-            return;
-        }
         let line = match self.agents.offered(values).find(|a| self.agents.on(&a.id) && !a.installed) {
             Some(missing) => {
                 let mut args = FluentArgs::new();
@@ -854,6 +852,10 @@ impl Page {
         self.ui_slider = None;
         self.ui_readout = None;
         self.rebuild = false;
+        let agents = self.agents.offered(self.values).next().is_some();
+        if self.tab == Tab::Agents && !agents {
+            self.tab = Tab::General;
+        }
         let language = self.values.ui_language;
         let smoke = if self.over_game { 1.0 } else { 0.0 };
         let ui = &mut self.ui;
@@ -864,6 +866,9 @@ impl Page {
         let page = ui.add(root, Div::new().col().w(width).pad(pad).gap(gap));
         let tabs = ui.add(page, Div::new().row().gap(ui.dim("space.xs")));
         for (tab, label) in [(Tab::General, "settings-tab-general"), (Tab::Agents, "settings-agent"), (Tab::Display, "settings-display"), (Tab::Experiments, "settings-experiments")] {
+            if tab == Tab::Agents && !agents {
+                continue;
+            }
             let button = Div::new().h(44.0).pad_xy(ui.dim("space.lg"), 0.0).center().card(ui.theme(), smoke).radius(ui.dim("radius.md")).press(ui.fill("press_fill")).lift(LIFT);
             let button = if self.tab == tab { button.fill(ui.fill("selected_fill")).border(2.0, ui.color("selected_border")) } else { button };
             let id = ui.add(tabs, button);
@@ -1169,9 +1174,10 @@ mod tests {
         click(&mut p, PAGE, (r.x + r.w * 0.5, r.y + r.h * 0.5), &mut out);
         assert_eq!(set_settings(&out), [r#"{"language":"ja"}"#]);
 
-        p.event(&settings(r#"{"language":"ja","ui_language":"ja"}"#), &mut out);
+        p.event(&settings(r#"{"language":"ja","ui_language":"ja","cloud_agents":true,"agents":[{"id":"codex","name":"Codex","installed":true}]}"#), &mut out);
         for tab in [Tab::Display, Tab::Experiments, Tab::Agents, Tab::General] {
             turn_to(&mut p, tab);
+            assert_eq!(p.page.tab, tab);
             let [w, h] = p.page.ui.current().unwrap().size;
             let frame = MainFrame::default().size;
             assert!(h / w <= frame.y / frame.x, "the Japanese {tab:?} board is {w} x {h} px");
@@ -1188,9 +1194,9 @@ mod tests {
         let frame = MainFrame::default().size;
         assert!(h / w <= frame.y / frame.x, "the board is {w} x {h} px, the window {frame} m");
         let display = p.page.ui.current().unwrap();
-        // Four tabs, three cards and nothing behind them.
+        // Three tabs (no kind of agent is on), three cards and nothing behind them.
         let cards = display.prims.iter().filter(|p| matches!(p, halcyon_ui::display::Primitive::Glass { .. })).count();
-        assert_eq!(cards, 7);
+        assert_eq!(cards, 6);
         assert!(display.prims.iter().all(|p| !matches!(p, halcyon_ui::display::Primitive::Rect { rect, fill, .. } if rect.w > w * 0.5 && *fill != Fill::None)));
     }
 
@@ -1327,6 +1333,22 @@ mod tests {
             p.event(&settings(&serde_json::json!({ "local_agents": local, "cloud_agents": cloud, "agents": agents }).to_string()), &mut out);
             turn_to(&mut p, Tab::Agents);
             assert_eq!(p.page.agent_buttons.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), there);
+            // Without any, there is no such tab.
+            assert_eq!(p.page.tabs.iter().any(|(_, t)| *t == Tab::Agents), !there.is_empty());
+            assert_eq!(p.page.tab, if there.is_empty() { Tab::General } else { Tab::Agents });
+        }
+        // It comes and goes with the switch, at once.
+        for there in [true, false] {
+            turn_to(&mut p, Tab::Experiments);
+            for field in [Field::LocalAgents, Field::CloudAgents] {
+                if field.get(&p.page.values) != there {
+                    let xy = p.page.switch_center(field).unwrap();
+                    click(&mut p, PAGE, xy, &mut out);
+                    show(&mut p);
+                }
+            }
+            assert_eq!(p.page.tabs.iter().any(|(_, t)| *t == Tab::Agents), there);
+            assert_eq!(p.page.tab, Tab::Experiments);
         }
     }
 
