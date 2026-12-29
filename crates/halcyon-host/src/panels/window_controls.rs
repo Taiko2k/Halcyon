@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use halcyon_layout::border::fade_step;
+use halcyon_layout::grab::SIDE_SLOT_GAP;
 use halcyon_layout::interact::{ButtonKind, quantize_window_scale};
 use halcyon_layout::spec::{WINDOW_SCALE_MAX, WINDOW_SCALE_MIN};
 use halcyon_proto::display::{Border, DisplayList, Fill, Image, Primitive, Radii, Rect, Rgba, Shadow};
@@ -29,6 +31,11 @@ const SLIDER_TRAVEL: f32 = 0.064;
 const ROW_DROP: f32 = 0.042;
 /// The slider's own row, under the bar of a window too narrow for both.
 const SECOND_ROW_DROP: f32 = 0.084;
+/// Centre line of the bar below a window in a side slot: in the middle of the gap to the next one.
+const SIDE_DROP: f32 = SIDE_SLOT_GAP * 0.5;
+/// A bar comes up while a laser is this close to its window, and goes once it is farther away than that.
+const NEAR: f32 = 0.10;
+const FAR: f32 = 0.16;
 const BAR_GAP: f32 = 0.012;
 /// The least half width of the bar's target.
 const BAR_MIN_HALF: f32 = 0.045;
@@ -39,11 +46,12 @@ const AMBER: Rgba = Rgba::new(255, 184, 107, 255);
 pub enum Target {
     Resize(GripTarget),
     Scale { index: usize, frame: Frame, x: f32 },
-    /// The bar that carries a detached window: `local` is the point from the window's centre.
+    /// The bar that carries a window: `local` is the point from the window's centre.
     Move { index: usize, local: Vec2, world: Vec3 },
 }
 
-/// The dashboard's grab bar (`controls.*` in the theme), for the detached windows. Metres.
+/// The dashboard's grab bar (`controls.*` in the theme), for the detached windows and those in side
+/// slots. Metres.
 struct BarStyle {
     size: Vec2,
     hit_half: Vec2,
@@ -71,13 +79,17 @@ impl BarStyle {
         if beside >= BAR_MIN_HALF {
             (self.hit_half.x.min(beside), ROW_DROP)
         } else {
-            // Clear of the resize grip at the corner.
-            let room = half_w + GRIP_GAP - GRIP_HIT.x;
-            (self.hit_half.x.min(room).max(BAR_MIN_HALF), SECOND_ROW_DROP)
+            (self.alone(half_w), SECOND_ROW_DROP)
         }
     }
 
-    fn display(&self, half: Vec2, highlight: bool) -> ([f32; 2], Vec<Primitive>) {
+    /// Its half width with no slider beside it: clear of the resize grip at the corner.
+    fn alone(&self, half_w: f32) -> f32 {
+        let room = half_w + GRIP_GAP - GRIP_HIT.x;
+        self.hit_half.x.min(room).max(BAR_MIN_HALF)
+    }
+
+    fn display(&self, half: Vec2, highlight: bool, level: f32) -> ([f32; 2], Vec<Primitive>) {
         let panel = half * 2000.0;
         let margin = self.hit_half.x * 2.0 - self.size.x;
         let size = Vec2::new(half.x * 2.0 - margin, self.size.y) * 1000.0;
@@ -85,12 +97,22 @@ impl BarStyle {
         let bar = Primitive::Rect {
             rect: Rect::new(at.x, at.y, size.x, size.y),
             radii: Radii::all(size.y / 2.0),
-            fill: if highlight { self.lit.clone() } else { self.idle.clone() },
+            fill: faded(if highlight { &self.lit } else { &self.idle }, level),
             border: None,
-            shadow: self.shadow,
+            shadow: self.shadow.map(|s| Shadow { color: s.color.with_alpha(level), ..s }),
         };
         (panel.to_array(), vec![bar])
     }
+}
+
+fn faded(fill: &Fill, level: f32) -> Fill {
+    let mut fill = fill.clone();
+    match &mut fill {
+        Fill::None => {}
+        Fill::Solid(c) => *c = c.with_alpha(level),
+        Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => stops.iter_mut().for_each(|s| s.color = s.color.with_alpha(level)),
+    }
+    fill
 }
 
 impl Default for BarStyle {
@@ -123,14 +145,15 @@ impl Control {
         }
     }
 
-    fn display(self, highlight: bool, bar: &BarStyle) -> PanelDesc {
+    /// `level`: how far a bar has come up.
+    fn display(self, highlight: bool, bar: &BarStyle, level: f32) -> PanelDesc {
         let (size, rotation, prims) = match self.kind {
             Kind::Grip { .. } => {
                 let color = if highlight { Rgba::new(168, 216, 255, 255) } else { IVORY };
                 ([32.0, 32.0], self.frame.rot, corner_mark(color))
             }
             Kind::Bar { half, .. } => {
-                let (size, prims) = bar.display(half, highlight);
+                let (size, prims) = bar.display(half, highlight, level);
                 (size, self.frame.rot, prims)
             }
             Kind::Slider { value } => {
@@ -205,6 +228,10 @@ pub struct WindowControls {
     drag: Option<Drag>,
     panel_count: usize,
     bar: BarStyle,
+    /// How far the bar of each window has come up, 0 to 1; those of the others can't be seen.
+    levels: HashMap<String, f32>,
+    /// The window in the main slot: the module draws its bar.
+    main: Option<String>,
 }
 
 impl WindowControls {
@@ -214,6 +241,32 @@ impl WindowControls {
             Ok(theme) => self.bar = BarStyle::of(&theme),
             Err(e) => log::warn!("[ui] theme rejected for the window bars: {e}"),
         }
+    }
+
+    pub fn set_main(&mut self, window: Option<&str>) {
+        if self.main.as_deref() != window {
+            self.main = window.map(Into::into);
+        }
+    }
+
+    /// Each frame: the bars of the windows a laser is on or close to come up, the others go.
+    /// `carried`: the window each hand holds by its bar.
+    pub fn fade(&mut self, panels: &[WinPanel], rays: [Option<(Vec3, Vec3)>; 2], carried: [Option<&str>; 2], dt: f32) {
+        let mut levels = HashMap::new();
+        for p in panels.iter().filter(|p| super::buttons::eligible(p)) {
+            let was = self.levels.get(&p.window).copied().unwrap_or(0.0);
+            let reach = Vec2::new(p.size.0, p.size.1) * 0.5 + if was > 0.0 { FAR } else { NEAR };
+            let near = |(origin, dir): (Vec3, Vec3)| {
+                let inverse = p.rot.inverse();
+                surface::ray_hit(inverse * (origin - p.pos), inverse * dir, p.curve_radius).is_some_and(|(_, x, y)| x.abs() <= reach.x && y.abs() <= reach.y)
+            };
+            let on = carried.contains(&Some(p.window.as_str())) || rays.into_iter().flatten().any(near);
+            let level = fade_step(was, on, dt);
+            if level > 0.0 {
+                levels.insert(p.window.clone(), level);
+            }
+        }
+        self.levels = levels;
     }
 
     /// Detached copies keep their physical size when the number of logical
@@ -312,8 +365,13 @@ impl WindowControls {
                 });
             }
             let (bar_half, slider_drop) = self.bar.fit(half.x);
-            if panel.instance == WindowInstance::Detached {
-                let centre = Vec2::new(0.0, -half.y - ROW_DROP);
+            let bar = match panel.instance {
+                WindowInstance::Detached => Some((ROW_DROP, bar_half)),
+                WindowInstance::Tile if self.main.as_ref() != Some(&panel.window) => Some((SIDE_DROP, self.bar.alone(half.x))),
+                _ => None,
+            };
+            if let Some((drop, bar_half)) = bar {
+                let centre = Vec2::new(0.0, -half.y - drop);
                 controls.push(Control {
                     index,
                     frame: frame_at(panel, centre),
@@ -408,8 +466,18 @@ impl WindowControls {
             });
         }
         let mut descs = Vec::new();
-        for control in self.controls(panels, layout, preview) {
+        // The bars come and go, so they are last: the others keep their panels.
+        let mut controls = self.controls(panels, layout, preview);
+        controls.sort_by_key(|c| matches!(c.kind, Kind::Bar { .. }));
+        for control in controls {
             let panel = &panels[control.index];
+            let level = match control.kind {
+                Kind::Bar { .. } => self.levels.get(&panel.window).copied().unwrap_or(0.0),
+                _ => 1.0,
+            };
+            if level <= 0.0 {
+                continue;
+            }
             let highlight = match control.kind {
                 Kind::Grip { preview } => {
                     preview
@@ -430,7 +498,7 @@ impl WindowControls {
                             .any(|hit| matches!(hit, Some(Target::Scale { index, .. }) if *index == control.index))
                 }
             };
-            descs.push((super::windows::family_of(panel), control.display(highlight, &self.bar)));
+            descs.push((super::windows::family_of(panel), control.display(highlight, &self.bar, level)));
         }
         if let Some(buttons) = overlay_buttons {
             for (panel, button, alpha, hover) in buttons.visible(panels) {
@@ -602,19 +670,56 @@ mod tests {
     }
 
     #[test]
-    fn only_detached_windows_have_a_bar() {
-        let controls = WindowControls::default();
+    fn floating_windows_and_those_in_side_slots_have_a_bar() {
+        let mut controls = WindowControls::default();
+        controls.set_main(Some("main"));
         let y = -0.3 - ROW_DROP;
         let pick = |p: WinPanel| controls.pick(&[p], &Value::Null, None, Vec3::new(0.1, y, 0.0), Vec3::NEG_Z);
         let Some((_, Target::Move { index: 0, local, world })) = pick(panel("a", WindowInstance::Detached)) else { panic!("no bar") };
         assert!(local.abs_diff_eq(Vec2::new(0.1, y), 1e-5));
         assert!(world.abs_diff_eq(Vec3::new(0.1, y, -1.0), 2e-3));
-        for instance in [WindowInstance::Tile, WindowInstance::DockedLeft, WindowInstance::DockedRight] {
+        let at_side = |p| controls.pick(&[p], &Value::Null, None, Vec3::new(0.1, -0.3 - SIDE_DROP, 0.0), Vec3::NEG_Z);
+        assert!(matches!(at_side(panel("a", WindowInstance::Tile)), Some((_, Target::Move { .. }))));
+        assert!(at_side(panel("main", WindowInstance::Tile)).is_none(), "the module draws that one");
+        for instance in [WindowInstance::DockedLeft, WindowInstance::DockedRight] {
             assert!(pick(panel("a", instance)).is_none());
         }
+        // It stays in the gap to the window below.
+        assert!(SIDE_DROP + controls.bar.hit_half.y <= SIDE_SLOT_GAP && SIDE_DROP >= controls.bar.hit_half.y);
         let mut popup = panel("menu", WindowInstance::Detached);
         popup.popup_of = Some("a".into());
         assert!(pick(popup).is_none());
+    }
+
+    #[test]
+    fn a_bar_fades_once_the_laser_is_away_from_its_window() {
+        for instance in [WindowInstance::Tile, WindowInstance::Detached] {
+            let mut controls = WindowControls::default();
+            let windows = [panel("a", instance)];
+            controls.apply_scales(&mut windows.clone());
+            let at = |x: f32| [None, Some((Vec3::new(x, 0.0, 0.0), Vec3::NEG_Z))];
+            let bars = |c: &mut WindowControls| {
+                let mut retained = Retained::default();
+                c.sync(&mut retained, &windows, &Value::Null, None, [None; 2], [None; 2], None).len()
+            };
+            let without = bars(&mut controls);
+            // Not yet close enough, then close enough.
+            controls.fade(&windows, at(0.5 + NEAR + 0.01), [None; 2], 1.0);
+            assert_eq!(bars(&mut controls), without);
+            controls.fade(&windows, at(0.5 + NEAR - 0.01), [None; 2], 0.05);
+            assert!((0.1..0.9).contains(&controls.levels["a"]), "it comes up little by little");
+            controls.fade(&windows, at(0.0), [None; 2], 1.0);
+            assert_eq!((controls.levels["a"], bars(&mut controls)), (1.0, without + 1));
+            // A little farther away it stays, so it doesn't flicker at the edge.
+            controls.fade(&windows, at(0.5 + FAR - 0.01), [None; 2], 1.0);
+            assert_eq!(controls.levels["a"], 1.0);
+            controls.fade(&windows, at(0.5 + FAR + 0.01), [Some("a"), None], 1.0);
+            assert_eq!(controls.levels["a"], 1.0, "held");
+            controls.fade(&windows, at(0.5 + FAR + 0.01), [None; 2], 0.05);
+            assert!((0.1..0.9).contains(&controls.levels["a"]));
+            controls.fade(&windows, [None; 2], [None; 2], 1.0);
+            assert_eq!(bars(&mut controls), without);
+        }
     }
 
     #[test]

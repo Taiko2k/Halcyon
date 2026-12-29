@@ -1245,6 +1245,7 @@ fn run_inner(
         if !idle {
             win_panels = placement::resolve_all(win_layout, &frames, window_curve, design_distance);
             window_controls.apply_scales(&mut win_panels);
+            window_controls.set_main(stage.main_window());
         }
         // A built-in page covers the row without changing the extension's tiled windows.
         let page_open = dashboard_module.is_some_and(|module| [6, 20, 21, crate::files::browser::PANEL.0].into_iter().any(|id| {
@@ -1552,7 +1553,10 @@ fn run_inner(
                 }
             }
             if focused && windows_shown && !win_grab.holding(h) && !files.carries(h) {
-                if let Some((t, target)) = window_controls.pick(shown_panels, &layout_json, resize_preview.as_ref(), origin, dir).filter(|(t, _)| *t < len) {
+                if let Some((t, target)) = window_controls.pick(shown_panels, &layout_json, resize_preview.as_ref(), origin, dir).filter(|(t, _)| *t < len)
+                    // The bar of a window in a side slot can cross the buttons of a narrow one below it.
+                    .filter(|(_, target)| bhit[h].is_none() || !matches!(target, WindowControl::Move { .. }))
+                {
                     len = t;
                     raw[h] = None;
                     mhit[h] = None;
@@ -2039,7 +2043,7 @@ fn run_inner(
                 // A firmer squeeze on a desktop window: detach / move / dock gestures.
                 InputEvent::WindowGrip { hand } if visible && grip_panel[hand].is_none() && mhit[hand].is_none() => {
                     if let (Some((hit, i)), Some((origin, _)), false) = (raw[hand], rays[hand], win_grab.holding(hand))
-                        && !(settings.effective().disable_grip_drag && window_grab::has_bar(&win_panels[i], stage.main_window()))
+                        && !(settings.effective().disable_grip_drag && window_grab::has_bar(&win_panels[i]))
                     {
                         let (_, acts) = win_grab.begin(hand, &win_panels[i], hit.px, hit.world, origin);
                         window_grab_actions(acts, cmd_tx.as_ref(), &mut haptics, &mut stage, now);
@@ -2411,6 +2415,12 @@ fn run_inner(
             }
         }
         borders.update(dt as f32);
+        window_controls.fade(
+            shown_panels,
+            [0, 1].map(|h| rays[h].filter(|_| visible && focused && !win_grab.holding(h) && !files.carries(h))),
+            [0, 1].map(|h| win_grab.bar_held(h).map(|(window, _)| window)),
+            dt as f32,
+        );
         buttons.update(dt as f32, resizer.is_dragging() || win_grab.holding(0) || win_grab.holding(1));
 
         // ---- game input blocking: engaged = overlay over a game and a hand on Halcyon (laser on a

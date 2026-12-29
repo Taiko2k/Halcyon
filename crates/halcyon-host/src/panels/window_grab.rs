@@ -13,9 +13,10 @@
 //!   stays open while its window is carried, and takes it back (`SetPin(id, "")`). Released
 //!   near the other hand's wrist it docks there (`SetPin(id, "left" | "right")`); anywhere else
 //!   it stays where it is.
-//! * Hold the trigger on the bar under a detached window (`panels/window_controls.rs`): the
-//!   same carry, held by the bar. The window in the main slot has such a bar too, right of the
-//!   dashboard's (the module draws it); it comes out after [`BAR_PULL`] in any direction.
+//! * Hold the trigger on the bar under a detached window or one in a side slot
+//!   (`panels/window_controls.rs`): the same carry, held by the bar. The window in the main slot
+//!   has such a bar too, right of the dashboard's (the module draws it). A window in a slot comes
+//!   out after [`BAR_PULL`] in any direction.
 //! * Grip a wrist-docked copy: it undocks into a detached window under the laser.
 //!
 //! The module places detached windows relative to the anchor at a default spot; the host keeps
@@ -48,14 +49,10 @@ pub enum Action {
     Click(usize),
 }
 
-/// Whether there is a bar to drag `panel` by: under a floating window, and under the one in the main
-/// slot (`main`). The others can only be gripped.
-pub fn has_bar(panel: &WinPanel, main: Option<&str>) -> bool {
-    match panel.instance {
-        WindowInstance::Detached => true,
-        WindowInstance::Tile => main == Some(panel.window.as_str()),
-        WindowInstance::DockedLeft | WindowInstance::DockedRight => false,
-    }
+/// Whether there is a bar to drag `panel` by: under a floating window and under those in the slots.
+/// The ones on a wrist can only be gripped.
+pub fn has_bar(panel: &WinPanel) -> bool {
+    matches!(panel.instance, WindowInstance::Detached | WindowInstance::Tile)
 }
 
 /// How far a docked window's bar moves before the window comes out: a mere click leaves it there.
@@ -379,10 +376,10 @@ impl WindowGrab {
         (true, out)
     }
 
-    /// Trigger down on the bar of the detached `panel`, `local` metres from its centre (outside
-    /// the window). False when the window is already held or is not a detached one.
+    /// Trigger down on the bar of `panel`, detached or in a side slot, `local` metres from its centre
+    /// (outside the window). False when the window is already held or is on a wrist.
     pub fn begin_bar(&mut self, hand: usize, panel: &WinPanel, local: Vec2, world: Vec3, origin: Vec3) -> bool {
-        if panel.instance != WindowInstance::Detached || self.grabs.get(hand).is_none_or(Option::is_some) {
+        if !has_bar(panel) || self.grabs.get(hand).is_none_or(Option::is_some) {
             return false;
         }
         let [x, y, w, h] = panel.source;
@@ -1126,18 +1123,31 @@ pub(crate) mod tests {
         assert!(g.holding(0));
         g.release_button(0, Source::Grip);
         assert!(!g.holding(0));
-        for instance in [WindowInstance::Tile, WindowInstance::DockedLeft] {
+        for instance in [WindowInstance::DockedLeft, WindowInstance::DockedRight] {
             assert!(!g.begin_bar(0, &panel("b", instance, a.pos), bar, a.pos, origin));
         }
     }
 
     #[test]
-    fn only_floating_windows_and_the_main_one_have_a_bar() {
+    fn all_windows_but_those_on_a_wrist_have_a_bar() {
         let at = |instance| panel("a", instance, Vec3::ZERO);
-        assert!(has_bar(&at(WindowInstance::Detached), None));
-        assert!(has_bar(&at(WindowInstance::Tile), Some("a")));
-        assert!(!has_bar(&at(WindowInstance::Tile), Some("b")), "in a side slot");
-        assert!(!has_bar(&at(WindowInstance::DockedLeft), Some("a")));
+        assert!(has_bar(&at(WindowInstance::Detached)));
+        assert!(has_bar(&at(WindowInstance::Tile)));
+        assert!(!has_bar(&at(WindowInstance::DockedLeft)));
+    }
+
+    #[test]
+    fn the_bar_of_a_window_in_a_side_slot_pulls_it_out() {
+        let mut panels = vec![panel("a", WindowInstance::Tile, Vec3::new(0.9, 1.68, -1.3))];
+        let (before, origin) = (panels[0].pos, Vec3::new(0.2, 1.3, -0.4));
+        let bar = before - Vec3::Y * 0.255;
+        let mut g = WindowGrab::default();
+        assert!(g.begin_bar(1, &panels[0], Vec2::new(0.0, -0.255), bar, origin));
+        assert!(g.update(frame(&mut panels, 1, origin, bar + Vec3::X * 0.02 - origin, [None, None])).is_empty(), "a click leaves it there");
+        assert_eq!(panels[0].pos, before);
+        let acts = g.update(frame(&mut panels, 1, origin, bar + Vec3::X * 0.1 - origin, [None, None]));
+        assert_eq!(acts[0], Action::SetPin { window: "a".into(), mode: "detached" });
+        assert!(g.moving(1) && panels[0].pos.distance(before) < 0.25);
     }
 
     #[test]
