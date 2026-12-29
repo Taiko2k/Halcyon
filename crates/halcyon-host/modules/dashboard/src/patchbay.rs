@@ -39,6 +39,10 @@ const DEFAULT_BORDER: Rgba = Rgba::new(233, 238, 245, 132);
 const WIRE_DIM: Rgba = Rgba::new(40, 47, 58, 255);
 const BLUE: Rgba = Rgba::new(113, 189, 247, 255);
 const AMBER: Rgba = Rgba::new(255, 179, 107, 255);
+/// The most a microphone can be boosted, dB; the host's limit too.
+const MAX_BOOST: f32 = 30.0;
+/// The box a microphone's menu button opens.
+const BOOST_BOX: [f32; 2] = [272.0, 104.0];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Node {
@@ -50,6 +54,9 @@ struct Node {
     ins: usize,
     outs: usize,
     volume: Option<u16>,
+    /// dB; only microphones have one.
+    #[serde(default)]
+    boost: Option<u8>,
 }
 
 impl Graph {
@@ -126,6 +133,10 @@ enum Target {
     Card(u32),
     Output(u32),
     Volume(u32, f32, f32),
+    BoostMenu(u32),
+    /// The box itself: a press on it doesn't close it.
+    BoostBox,
+    Boost(u32, f32, f32),
     Remove(u32, u32),
 }
 
@@ -134,6 +145,7 @@ enum Menu {
     Profile,
     Devices(usize),
     Add,
+    Boost(u32),
     Wire(u32, u32, Vec2),
 }
 
@@ -142,6 +154,12 @@ enum Drag {
     Cable(u32),
     Card(u32, Vec2),
     Volume(u32, f32, f32),
+    Boost(u32, f32, f32),
+}
+
+/// What a boost slider that starts at `left` is at under `x`, dB.
+fn boost_at(x: f32, left: f32, width: f32) -> u8 {
+    ((x - left) / width * MAX_BOOST).round().clamp(0.0, MAX_BOOST) as u8
 }
 
 #[derive(Clone, Copy)]
@@ -453,8 +471,14 @@ impl Patchbay {
             let title_h = if node.volume.is_some() { TITLE_H + 1.0 } else { CARD[1] };
             let icon = self.ui.add(card, at(Rect::new(10.0, 0.0, 13.0, title_h)).center());
             self.ui.icon(icon, node.icon(), 12.0, Some("text_variant"));
-            let name = halcyon_ui::shorten(&node.name, if is_default { 19 } else { 21 });
-            let name_w = if is_default { 122.0 } else { 134.0 };
+            // A microphone's menu button is between its name and the default's dot.
+            let boost = node.boost.filter(|_| self.editable());
+            let (chars, name_w) = match (boost.is_some(), is_default) {
+                (true, _) => (16, 106.0),
+                (false, true) => (19, 122.0),
+                (false, false) => (21, 134.0),
+            };
+            let name = halcyon_ui::shorten(&node.name, chars);
             label(&mut self.ui, card, &name, 28.0, 0.0, name_w, title_h, "patch_title");
             if is_default {
                 shape(&mut self.ui, card, Rect::new(155.0, title_h * 0.5 - 3.0, 6.0, 6.0), 3.0, INK);
@@ -470,6 +494,19 @@ impl Patchbay {
                 shape(&mut self.ui, card, Rect::new(CARD[0] - 4.0, 8.0, 3.0, CARD[1] - 16.0), 1.5, color);
             }
             self.view_target(card_rect, Target::Card(node.id));
+            if let Some(boost) = boost {
+                let target = Target::BoostMenu(node.id);
+                let color = match boost {
+                    _ if self.hover == Some(target) || self.menu == Some(Menu::Boost(node.id)) => INK,
+                    0 => DEFAULT_BORDER,
+                    _ => AMBER,
+                };
+                for i in 0..3 {
+                    let y = title_h * 0.5 - 6.0 + i as f32 * 5.0;
+                    shape(&mut self.ui, card, Rect::new(144.0, y, 3.0, 3.0), 1.5, color);
+                }
+                self.view_target(Rect::new(p.x + 135.0, p.y, 21.0, title_h), target);
+            }
             if node.outs > 0 {
                 self.view_target(
                     Rect::new(p.x + CARD[0] - 13.0, p.y + PORT_Y - 13.0, 28.0, 26.0),
@@ -572,6 +609,9 @@ impl Patchbay {
 
     fn build_menu(&mut self, root: Id) {
         let Some(menu) = self.menu else { return };
+        if let Menu::Boost(id) = menu {
+            return self.build_boost(root, id);
+        }
         let (x, y, w, rows): (f32, f32, f32, Vec<(String, Target)>) = match menu {
             Menu::Profile => {
                 let mut rows: Vec<_> = self
@@ -605,6 +645,7 @@ impl Patchbay {
                     .collect();
                 (670.0, 67.0, 250.0, rows)
             }
+            Menu::Boost(_) => return,
             Menu::Wire(out, input, p) => (
                 p.x.clamp(0.0, 750.0),
                 p.y.clamp(0.0, 510.0),
@@ -615,17 +656,7 @@ impl Patchbay {
         let entries = rows.len();
         let offset = self.menu_scroll.min(entries.saturating_sub(8));
         let height = entries.min(8).max(1) as f32 * 29.0 + 10.0;
-        let box_rect = Rect::new(x, y, w, height);
-        // The cards' material, thicker: a menu lies over cards and wires.
-        let mut glass = self.ui.theme().glass("patch_node", 0.0);
-        glass.opacity_base = 0.94;
-        let outline = self.ui.color("card_border");
-        let panel = self.ui.add(
-            root,
-            at(box_rect).glass(glass).border(1.0, outline),
-        );
-        self.targets
-            .retain(|(r, _)| r.intersect(&box_rect).w <= 0.0 || r.intersect(&box_rect).h <= 0.0);
+        let panel = self.menu_box(root, Rect::new(x, y, w, height));
         if entries == 0 {
             label(
                 &mut self.ui,
@@ -667,6 +698,48 @@ impl Patchbay {
         }
     }
 
+    /// A menu's box, with nothing under it left to aim at.
+    fn menu_box(&mut self, root: Id, rect: Rect) -> Id {
+        // The cards' material, thicker: a menu lies over cards and wires.
+        let mut glass = self.ui.theme().glass("patch_node", 0.0);
+        glass.opacity_base = 0.94;
+        let outline = self.ui.color("card_border");
+        self.targets
+            .retain(|(r, _)| r.intersect(&rect).w <= 0.0 || r.intersect(&rect).h <= 0.0);
+        self.ui.add(root, at(rect).glass(glass).border(1.0, outline))
+    }
+
+    fn build_boost(&mut self, root: Id, id: u32) {
+        let node = self.graph.nodes.iter().find(|n| n.id == id);
+        let (Some(boost), Some(p), true) = (node.and_then(|n| n.boost), self.placed(id), self.editable()) else {
+            self.menu = None; // unplugged, or another profile
+            return;
+        };
+        let [w, h] = BOOST_BOX;
+        let below = p.y + TITLE_H + 3.0;
+        // Above the card when there is no room under its title.
+        let y = if below + h <= SIZE[1] - 4.0 { below } else { p.y - h - 3.0 };
+        let rect = Rect::new((p.x + 135.0).min(SIZE[0] - w - 4.0), y.max(VIEW.y), w, h);
+        let panel = self.menu_box(root, rect);
+        self.targets.push((rect, Target::BoostBox));
+        let (x, width) = (20.0, w - 40.0);
+        let left = rect.x + x;
+        let boost = match (self.drag, self.cursor) {
+            (Some((_, _, Drag::Boost(..))), Some(c)) => boost_at(c.x, left, width),
+            _ => boost,
+        };
+        label(&mut self.ui, panel, "Boost", 12.0, 7.0, 90.0, 20.0, "patch_name");
+        label(&mut self.ui, panel, &format!("+{boost} dB"), w - 62.0, 7.0, 54.0, 20.0, "patch_name");
+        let fill = width * f32::from(boost) / MAX_BOOST;
+        shape(&mut self.ui, panel, Rect::new(x, 41.0, width, 2.0), 1.0, BORDER);
+        shape(&mut self.ui, panel, Rect::new(x, 41.0, fill, 2.0), 1.0, AMBER);
+        shape(&mut self.ui, panel, Rect::new(x + fill - 6.0, 36.0, 12.0, 12.0), 6.0, INK);
+        for (i, text) in ["Boosts this microphone past 100%.", "High values can distort and add noise."].into_iter().enumerate() {
+            label(&mut self.ui, panel, text, 12.0, 58.0 + i as f32 * 18.0, w - 16.0, 18.0, "patch_detail");
+        }
+        self.targets.push((Rect::new(left - 10.0, rect.y + 30.0, width + 20.0, 24.0), Target::Boost(id, left, width)));
+    }
+
     fn at_point(&self, p: Vec2) -> Option<Target> {
         self.targets
             .iter()
@@ -698,6 +771,8 @@ impl Patchbay {
             Target::Profile => self.menu(Menu::Profile),
             Target::Devices(kind) if self.editable() => self.menu(Menu::Devices(kind)),
             Target::AddNode => self.menu(Menu::Add),
+            Target::BoostMenu(id) if self.editable() => self.menu(Menu::Boost(id)),
+            Target::BoostBox => {}
             Target::PickProfile(i) => {
                 if let Some(name) = self.graph.profiles.get(i) {
                     Self::send(next, out, "audio.profile", json!({"name":name}));
@@ -757,7 +832,7 @@ impl Patchbay {
                             self.dirty = true;
                         }
                     }
-                    Some(Drag::Volume(..)) => self.dirty = true,
+                    Some(Drag::Volume(..) | Drag::Boost(..)) => self.dirty = true,
                     Some(Drag::Cable(_)) => self.redraw = true,
                     None => {}
                 }
@@ -782,6 +857,10 @@ impl Patchbay {
                     Some(Target::Volume(id, x, width)) if self.editable() && button == Button::Primary => {
                         self.drag = Some((hand, button, Drag::Volume(id, x, width)));
                         self.menu = None;
+                        self.dirty = true;
+                    }
+                    Some(Target::Boost(id, x, width)) if button == Button::Primary => {
+                        self.drag = Some((hand, button, Drag::Boost(id, x, width)));
                         self.dirty = true;
                     }
                     Some(Target::Card(id))
@@ -834,6 +913,16 @@ impl Patchbay {
                             if let Some(last) = (x >= 0.0).then_some(p).or(self.cursor) {
                                 let volume = ((last.x - left) / width * 100.0).round().clamp(0.0, 100.0) as u16;
                                 Self::send(next, out, "audio.node_volume", json!({"id":id,"volume":volume}));
+                            }
+                        }
+                        Drag::Boost(id, left, width) => {
+                            if let Some(last) = (x >= 0.0).then_some(p).or(self.cursor) {
+                                let boost = boost_at(last.x, left, width);
+                                // Shown at once: the host's graph follows a little later.
+                                if let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == id) {
+                                    node.boost = Some(boost);
+                                }
+                                Self::send(next, out, "audio.mic_boost", json!({"id":id,"db":boost}));
                             }
                         }
                         _ => {}
@@ -1128,6 +1217,53 @@ mod tests {
     }
 
     #[test]
+    fn a_microphones_menu_boosts_that_microphone() {
+        let mic = |id: u32, boost: u8| json!({"id":id,"key":format!("mic{id}"),"name":"A microphone with a long name","kind":"mic","active":true,"ins":0,"outs":2,"volume":100,"boost":boost});
+        let app = json!({"id":3,"key":"app","name":"App","kind":"app","active":true,"ins":0,"outs":2,"volume":100,"boost":null});
+        let graph = |profile: &str| json!({"nodes":[mic(1, 0), mic(2, 0), app],"links":[],"defaults":[null,1],"profile":profile,"profiles":["VR","Desktop"]}).to_string();
+        let mut bay = Patchbay::new();
+        bay.set_graph(&graph("VR"));
+        bay.build();
+        let rect = |bay: &Patchbay, t: fn(&Target) -> bool| bay.targets.iter().filter(|(_, x)| t(x)).map(|(r, _)| *r).collect::<Vec<_>>();
+        assert_eq!(rect(&bay, |t| matches!(t, Target::BoostMenu(_))).len(), 2, "not on the app");
+        let button = bay.targets.iter().find(|(_, t)| *t == Target::BoostMenu(2)).unwrap().0;
+        let (mut next, mut out) = (1, Output::default());
+        let mut press = |bay: &mut Patchbay, from: Vec2, to: Vec2| {
+            for (p, kind) in [(from, PointerKind::Down(Button::Primary)), (to, PointerKind::Move), (to, PointerKind::Up(Button::Primary))] {
+                bay.pointer(Hand::Right, p.x, p.y, kind, &mut next, &mut out);
+                bay.build();
+            }
+        };
+        let middle = Vec2::new(button.x + button.w * 0.5, button.y + button.h * 0.5);
+        press(&mut bay, middle, middle);
+        assert!(bay.menu == Some(Menu::Boost(2)));
+        let area = rect(&bay, |t| *t == Target::BoostBox)[0];
+        assert!(area.x >= 0.0 && area.x + area.w <= SIZE[0] && area.y + area.h <= SIZE[1]);
+        let text = Vec2::new(area.x + 40.0, area.y + area.h - 12.0);
+        press(&mut bay, text, text);
+        assert!(bay.menu == Some(Menu::Boost(2)), "a press beside the slider doesn't close it");
+        let slider = rect(&bay, |t| matches!(t, Target::Boost(..)))[0];
+        let y = slider.y + slider.h * 0.5;
+        press(&mut bay, Vec2::new(slider.x + 10.0, y), Vec2::new(slider.x + slider.w * 0.5, y));
+        assert_eq!(bay.graph.nodes.iter().map(|n| n.boost).collect::<Vec<_>>(), [Some(0), Some(15), None]);
+        press(&mut bay, Vec2::new(slider.x + 10.0, y), Vec2::new(slider.x + slider.w + 60.0, y));
+        let sent: Vec<_> = out
+            .commands
+            .iter()
+            .filter_map(|c| match &c.kind {
+                CommandKind::Host { name, args_json } => Some((name.as_str(), args_json.clone())),
+                _ => None,
+            })
+            .collect();
+        let call = |db: u8| ("audio.mic_boost", json!({"id":2,"db":db}).to_string());
+        assert_eq!(sent, [call(15), call(30)]);
+        // The Desktop profile is not edited.
+        bay.set_graph(&graph("Desktop"));
+        bay.build();
+        assert!(bay.menu.is_none() && rect(&bay, |t| matches!(t, Target::BoostMenu(_))).is_empty());
+    }
+
+    #[test]
     fn the_add_button_is_clear_of_the_default_input_box() {
         let mut bay = Patchbay::new();
         bay.set_graph(&graph(false));
@@ -1253,6 +1389,7 @@ mod tests {
             ins,
             outs,
             volume: None,
+            boost: None,
         };
         for (kind, ins, outs, column, icon) in [
             ("app", 0, 2, 0, "icon:apps"),

@@ -30,6 +30,9 @@ pub struct Node {
     key: String,
     active: bool,
     volume: Option<u16>,
+    /// Multiplies `volume` and is not part of it: PipeWire keeps the two apart, and volume sliders
+    /// only move the other one. A new node has 1.
+    gain: Option<f32>,
     /// "Audio/Sink", "Stream/Output/Audio", ...
     pub class: String,
     #[serde(skip)]
@@ -87,6 +90,7 @@ fn graph_from_objects(objs: &[Value]) -> Graph {
                         .or_else(|| p["volume"].as_f64())?;
                     Some((v.cbrt() * 100.0).round().clamp(0.0, 150.0) as u16)
                 });
+                let gain = info["params"]["Props"].as_array().into_iter().flatten().find_map(|p| p["volume"].as_f64());
                 let mut key = p["node.name"]
                     .as_str()
                     .map(str::to_string)
@@ -106,6 +110,7 @@ fn graph_from_objects(objs: &[Value]) -> Graph {
                     key,
                     active: info["state"].as_str() == Some("running"),
                     volume,
+                    gain: gain.map(|v| v as f32),
                     outs: Vec::new(),
                     ins: Vec::new(),
                 });
@@ -219,6 +224,7 @@ mod tests {
             key: "mic".into(),
             active: true,
             volume: None,
+            gain: None,
             class: "Audio/Source".into(),
             outs: vec![Port {
                 id: 9,
@@ -299,6 +305,7 @@ impl Graph {
                 };
                 json!({
                     "id": n.id, "name": n.name, "key": n.key, "kind": kind, "volume": n.volume,
+                    "boost": n.gain.filter(|_| kind == "mic").map(decibels),
                     "ins": n.ins.len(), "outs": n.outs.len(),
                     "active": n.active || defaults.iter().flatten().any(|key| key == &n.key)
                         || self.links.iter().any(|link| link.out_node == n.id || link.in_node == n.id),
@@ -314,12 +321,29 @@ impl Graph {
     }
 }
 
+/// The most a microphone can be boosted, dB.
+const MAX_BOOST: u8 = 30;
+
+fn gain_of(decibels: u8) -> f32 {
+    10f32.powf(f32::from(decibels) / 20.0)
+}
+
+fn decibels(gain: f32) -> u8 {
+    (20.0 * gain.max(1.0).log10()).round().min(f32::from(MAX_BOOST)) as u8
+}
+
+fn same_gain(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.01 * a.max(b)
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Profile {
     routes: Vec<(Route, bool)>,
     defaults: Defaults,
     volumes: BTreeMap<String, u16>,
+    /// Microphones and their boost, dB; those without one are left out.
+    boosts: BTreeMap<String, u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -351,13 +375,14 @@ struct Change<T> {
 struct Recovery {
     defaults: [Option<Change<String>>; 2],
     volumes: BTreeMap<String, Change<u16>>,
+    gains: BTreeMap<String, Change<f32>>,
     /// Whether each route was, and is now, connected.
     routes: Vec<(Route, Change<bool>)>,
 }
 
 impl Recovery {
     fn is_empty(&self) -> bool {
-        self.defaults.iter().all(Option::is_none) && self.volumes.is_empty() && self.routes.is_empty()
+        self.defaults.iter().all(Option::is_none) && self.volumes.is_empty() && self.gains.is_empty() && self.routes.is_empty()
     }
 
     /// Takes over a default the settings page's recovery could not restore (`slot`).
@@ -433,6 +458,30 @@ impl Backend {
             }
         } else {
             command("wpctl", &["set-volume", &node.to_string(), &format!("{volume}%")])?;
+        }
+        Ok(())
+    }
+
+    fn gain(&mut self, node: u32, gain: f32) -> Result<(), String> {
+        if let Some((graph, _)) = &mut self.demo {
+            if let Some(n) = graph.nodes.iter_mut().find(|n| n.id == node) {
+                n.gain = Some(gain);
+            }
+        } else {
+            // PipeWire stops at 10 (20 dB) unless told otherwise. The raised limit stays with the
+            // node; it changes nothing by itself.
+            let limit = if gain > 10.0 { r#", params = [ "channelmix.max-volume" 40.0 ]"# } else { "" };
+            let props = format!("{{ volume = {gain}{limit} }}");
+            let output = std::process::Command::new("timeout")
+                .args(["2s", "pw-cli", "set-param", &node.to_string(), "Props", &props])
+                .env("LC_ALL", "C")
+                .output()
+                .map_err(|e| format!("pw-cli: {e}"))?;
+            // It ends with 0 also when it failed.
+            let error = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() || error.contains("Error") {
+                return Err(format!("pw-cli: {}", error.trim()));
+            }
         }
         Ok(())
     }
@@ -522,6 +571,8 @@ enum Request {
     Route(u32, u32, bool),
     Default(usize, u32),
     Volume(u32, u16),
+    /// A microphone and its boost, dB.
+    Boost(u32, u8),
     Shutdown(mpsc::Sender<()>),
 }
 
@@ -538,6 +589,7 @@ struct Session {
     pending_profile: Profile,
     routes_to_restore: BTreeMap<Route, bool>,
     volumes_to_restore: BTreeMap<String, u16>,
+    gains_to_restore: BTreeMap<String, f32>,
     changed_defaults: BTreeSet<usize>,
     last_graph: Graph,
     defaults: Defaults,
@@ -600,6 +652,7 @@ impl Session {
             pending_profile: Profile::default(),
             routes_to_restore: BTreeMap::new(),
             volumes_to_restore: BTreeMap::new(),
+            gains_to_restore: BTreeMap::new(),
             changed_defaults: BTreeSet::new(),
         };
         if let Err(e) = session.refresh() {
@@ -644,6 +697,17 @@ impl Session {
             if failed {
                 self.volumes_to_restore.insert(key.clone(), change.original);
                 self.recovery.volumes.insert(key, change);
+            }
+        }
+        for (key, change) in crashed.gains {
+            // A microphone that was unplugged since comes back without the boost.
+            if let Some(node) = self.last_graph.nodes.iter().find(|n| n.key == key)
+                && node.gain.is_some_and(|gain| same_gain(gain, change.set))
+                && let Err(e) = self.backend.gain(node.id, change.original)
+            {
+                log::warn!("[patchbay] recovering a microphone's gain: {e}");
+                self.gains_to_restore.insert(key.clone(), change.original);
+                self.recovery.gains.insert(key, change);
             }
         }
         // Setting a default moves streams, so look at the links afterwards.
@@ -754,6 +818,12 @@ impl Session {
                     self.pending_profile.routes.push((route.clone(), *desired));
                 }
             }
+            // Plugged in again, a microphone is a new node without its boost.
+            for (key, boost) in &profile.boosts {
+                if graph.nodes.iter().any(|n| &n.key == key && n.gain.is_some_and(|gain| same_gain(gain, 1.0))) {
+                    self.pending_profile.boosts.insert(key.clone(), *boost);
+                }
+            }
         }
         self.last_graph = graph;
         Ok(())
@@ -838,6 +908,20 @@ impl Session {
         )
     }
 
+    fn set_boost(&mut self, key: &str, boost: u8) -> Result<(), String> {
+        let Some(node) = self.last_graph.nodes.iter().find(|n| n.key == key) else {
+            return Ok(());
+        };
+        let (id, set) = (node.id, gain_of(boost));
+        let original = *self.gains_to_restore.entry(key.to_string()).or_insert(node.gain.unwrap_or(1.0));
+        self.recorded(
+            |recovery| {
+                recovery.gains.insert(key.to_string(), Change { original, set });
+            },
+            |session| session.backend.gain(id, set),
+        )
+    }
+
     fn restore(&mut self) {
         if self.desktop.is_none() {
             return;
@@ -901,7 +985,17 @@ impl Session {
                 self.volumes_to_restore.insert(key, volume); // unplugged or closed for now
             }
         }
+        for (key, gain) in std::mem::take(&mut self.gains_to_restore) {
+            // An unplugged microphone has lost the boost already.
+            if let Some(node) = self.last_graph.nodes.iter().find(|node| node.key == key)
+                && let Err(e) = self.backend.gain(node.id, gain)
+            {
+                self.gains_to_restore.insert(key, gain);
+                log::warn!("[patchbay] restoring a microphone's gain: {e}");
+            }
+        }
         // Whatever is still to be restored stays on disk for the next start.
+        self.recovery.gains.retain(|key, _| self.gains_to_restore.contains_key(key));
         self.recovery.volumes.retain(|key, _| self.volumes_to_restore.contains_key(key));
         self.recovery.routes.retain(|(route, _)| self.routes_to_restore.contains_key(route));
         self.save_recovery();
@@ -916,6 +1010,7 @@ impl Session {
         self.pending_profile.defaults.iter().any(Option::is_some)
             || !self.pending_profile.routes.is_empty()
             || !self.pending_profile.volumes.is_empty()
+            || !self.pending_profile.boosts.is_empty()
     }
 
     fn apply_pending(&mut self) -> Result<(), String> {
@@ -947,6 +1042,15 @@ impl Session {
                 }
             } else {
                 self.pending_profile.volumes.insert(key, value);
+            }
+        }
+        for (key, boost) in queued.boosts {
+            if self.last_graph.nodes.iter().any(|n| n.key == key) {
+                if let Err(e) = self.set_boost(&key, boost) {
+                    error = Some(e);
+                }
+            } else {
+                self.pending_profile.boosts.insert(key, boost);
             }
         }
         error.map_or(Ok(()), Err)
@@ -1056,6 +1160,21 @@ impl Session {
                     .volumes
                     .insert(key, value);
             }
+            Request::Boost(id, boost) => {
+                let node = self.last_graph.node(id).ok_or("Microphone is no longer available")?;
+                if !node.class.starts_with("Audio/Source") {
+                    return Err("Only a microphone can be boosted".into());
+                }
+                let key = node.key.clone();
+                self.pending_profile.boosts.remove(&key);
+                self.set_boost(&key, boost)?;
+                let boosts = &mut self.profiles.saved.get_mut(&self.profiles.selected).unwrap().boosts;
+                if boost > 0 {
+                    boosts.insert(key, boost);
+                } else {
+                    boosts.remove(&key);
+                }
+            }
         }
         self.save()?;
         self.refresh()
@@ -1104,12 +1223,12 @@ impl Audio {
         std::thread::spawn(move || {
             let mut last_error = None;
             loop {
-                let has_saved_links = session
+                let to_keep_up = session
                     .profiles
                     .saved
                     .get(&session.profiles.selected)
-                    .is_some_and(|profile| !profile.routes.is_empty());
-                let request = if session.waiting_for_nodes() || (session.activated && has_saved_links) {
+                    .is_some_and(|profile| !profile.routes.is_empty() || !profile.boosts.is_empty());
+                let request = if session.waiting_for_nodes() || (session.activated && to_keep_up) {
                     match requests.recv_timeout(Duration::from_secs(2)) {
                         Ok(request) => request,
                         Err(mpsc::RecvTimeoutError::Timeout) => Request::Refresh,
@@ -1161,6 +1280,7 @@ impl Audio {
                 | "audio.disconnect"
                 | "audio.default"
                 | "audio.node_volume"
+                | "audio.mic_boost"
         )
     }
 
@@ -1190,6 +1310,7 @@ impl Audio {
                 id("id")?,
             ),
             "audio.node_volume" => Request::Volume(id("id")?, id("volume")?.min(100) as u16),
+            "audio.mic_boost" => Request::Boost(id("id")?, id("db")?.min(u32::from(MAX_BOOST)) as u8),
             _ => return Err("Unknown audio request".into()),
         };
         worker.send(request).map_err(|e| e.to_string())?;
@@ -1244,6 +1365,7 @@ fn demo() -> (Graph, Defaults) {
             class: class.into(),
             active: id <= 7,
             volume: Some(volume),
+            gain: Some(1.0),
             ins: if inputs { ports(0) } else { vec![] },
             outs: if outputs { ports(2) } else { vec![] },
         });
@@ -1329,6 +1451,77 @@ mod profile_tests {
         next.restore();
         next.refresh().unwrap();
         assert!(!linked(&next.last_graph, 1, 6));
+    }
+
+    fn gain(session: &Session, id: u32) -> f32 {
+        session.last_graph.node(id).unwrap().gain.unwrap()
+    }
+
+    #[test]
+    fn a_boost_is_for_one_microphone_and_belongs_to_the_profile() {
+        let mut session = Session::new(true);
+        session.run(Request::Refresh).unwrap();
+        session.run(Request::Boost(8, 30)).unwrap();
+        assert!((gain(&session, 8) - 31.62).abs() < 0.01);
+        assert_eq!(gain(&session, 3), 1.0, "not the default microphone");
+        assert_eq!(session.last_graph.node(8).unwrap().volume, Some(75), "the volume is another thing");
+        assert!(session.run(Request::Boost(5, 10)).is_err(), "speakers are not boosted");
+        session.run(Request::Default(1, 8)).unwrap();
+        session.run(Request::Default(1, 3)).unwrap();
+        assert_eq!(gain(&session, 3), 1.0, "nor does it follow the default");
+        session.run(Request::Profile("Desktop".into())).unwrap();
+        session.run(Request::Refresh).unwrap();
+        assert_eq!(gain(&session, 8), 1.0);
+        session.run(Request::Profile("VR".into())).unwrap();
+        assert_eq!(decibels(gain(&session, 8)), 30);
+
+        let saved = serde_json::to_string(&session.profiles).unwrap();
+        session.restore();
+        session.last_graph = session.backend.dump().unwrap();
+        assert_eq!(gain(&session, 8), 1.0, "gone when Halcyon exits");
+        let mut next = Session::new(true);
+        next.profiles = serde_json::from_str(&saved).unwrap();
+        next.run(Request::Refresh).unwrap();
+        assert_eq!(decibels(gain(&next, 8)), 30, "and back when it starts");
+        next.run(Request::Boost(8, 0)).unwrap();
+        next.run(Request::Refresh).unwrap();
+        assert_eq!(gain(&next, 8), 1.0);
+        assert!(next.profiles.saved["VR"].boosts.is_empty());
+    }
+
+    #[test]
+    fn a_microphone_plugged_in_again_gets_its_boost_back() {
+        let mut session = Session::new(true);
+        session.run(Request::Refresh).unwrap();
+        session.run(Request::Boost(8, 12)).unwrap();
+        let nodes = |s: &mut Session| std::mem::take(&mut s.backend.demo.as_mut().unwrap().0.nodes);
+        let (mut mic, others): (Vec<_>, Vec<_>) = nodes(&mut session).into_iter().partition(|n| n.id == 8);
+        session.backend.demo.as_mut().unwrap().0.nodes = others;
+        session.run(Request::Refresh).unwrap();
+        mic[0].id = 20;
+        mic[0].gain = Some(1.0);
+        session.backend.demo.as_mut().unwrap().0.nodes.append(&mut mic);
+        session.run(Request::Refresh).unwrap();
+        assert_eq!(decibels(gain(&session, 20)), 12);
+        session.restore();
+        session.last_graph = session.backend.dump().unwrap();
+        assert_eq!(gain(&session, 20), 1.0);
+    }
+
+    #[test]
+    fn a_crash_does_not_leave_a_microphone_boosted() {
+        let files = Files::new("boost");
+        let recovery = files.0.join("recovery.json");
+        let mut session = Session::open(Backend { demo: Some(demo()) }, None, Some(recovery.clone()), None);
+        session.run(Request::Refresh).unwrap();
+        session.run(Request::Boost(8, 20)).unwrap();
+        let graph = session.backend.demo.take();
+        drop(session);
+        assert!(recovery.exists());
+        let mut next = Session::open(Backend { demo: graph }, None, Some(recovery.clone()), None);
+        next.refresh().unwrap();
+        assert_eq!(gain(&next, 8), 1.0);
+        assert!(!recovery.exists());
     }
 
     struct Files(PathBuf);

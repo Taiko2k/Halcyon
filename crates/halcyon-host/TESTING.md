@@ -105,6 +105,10 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Dictate into a window.** Point at a text field in a window, hold right B (about 0.3 s, then speak): the ring
       turns red, a panel near your right hand shows `Dictating -> <App> - <title>`, a level meter and the words as they
       are recognised (about once a second). Release: "Sent" and the final text; the window is focused and the text typed.
+- [ ] **Microphone boost.** Audio routing, VR profile: the three dots on a microphone open a Boost slider, 0 to +30 dB.
+  The voice gets louder in a recorder or a game, only from that microphone. It is gone after Halcyon exits
+  (`pw-dump`: the node's `volume` is 1.0 again) and back after the next start, and also after unplugging the
+  microphone and plugging it in again. The Desktop profile has no dots.
 - [ ] **First dictation, and after 5 minutes without one.** Speak as soon as the ring is red: the panel may say
       "Getting ready, just keep talking" for a moment, and the first words are in the text.
 - [ ] **Cancel.** Hold B, speak, tap A (right A, or X on the left): ring back to normal, widget says "Cancelled",
