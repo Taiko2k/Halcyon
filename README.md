@@ -1,8 +1,8 @@
 # ![Halcyon XR](data/branding/halcyon-xr-slim.png)
 
-Welcome to Halcyon, a VR dashboard overlay.
+Welcome to Halcyon, a VR dashboard overlay and VR launcher for Linux..
 
-Halcyon acts as a shell and window manager to use your computer in VR. It works on Linux (GNOME or KDE Plasma) with Monado (OpenXR) or SteamVR (OpenVR).
+Halcyon Dashboard acts as a shell and window manager to use your computer in VR. It works on Linux (GNOME or KDE Plasma) with Monado (OpenXR) or SteamVR (OpenVR).
 
 Window management is achieved via a bridge extension to your GNOME or KDE desktop.
 
@@ -15,12 +15,21 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Drag and drop files between windows and place them in 3D space.
  - Preview and manage files and folders with the built in file manager.
  - Organise files with the help of your local LLM
- - Optional voice agents (Codex, Claude, Gemini or Qwen) that can change Halcyon itself while you use it. They are off until you turn them on under **Experiments** in the settings; [what they may do](BUILDING.md#agents)
  - Playspace mover
  - Dictation support
  - Audio device patchbay with auto switching
 
 Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible.
+
+## Halcyon Launcher
+
+<p align="center">
+  <img src="data/branding/halcyon-launcher-stopped.png" width="48%" align="top" alt="The launcher before VR starts, with the Launch VR (Monado) button and switches for Halcyon Dashboard and openhouse">
+  <img src="data/branding/halcyon-launcher-running.png" width="48%" align="top" alt="The launcher while VR runs, with a Stop button and the battery levels of the controllers and trackers">
+</p>
+
+Halcyon Launcher acts as a central location to launch, setup and configure your VR session. Easily launch VR from its tray icon.
+
 
 ## Build and run
 
@@ -54,10 +63,6 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
 
 In the launcher's menu, open **Setup** and install the GNOME extension (then log out and back in) or the KDE bridge. Choose Monado or SteamVR in the same menu, then press **Launch VR**. If VR runs already, turn on **Halcyon Dashboard** in the list instead. The first time, your desktop asks you to approve it. If it doesn't start, see [the log](BUILDING.md#if-it-doesnt-start).
 
-<p align="center">
-  <img src="data/branding/halcyon-launcher-stopped.png" width="48%" align="top" alt="The launcher before VR starts, with the Launch VR (Monado) button and switches for Halcyon Dashboard and openhouse">
-  <img src="data/branding/halcyon-launcher-running.png" width="48%" align="top" alt="The launcher while VR runs, with a Stop button and the battery levels of the controllers and trackers">
-</p>
 
 ## Controls
 
