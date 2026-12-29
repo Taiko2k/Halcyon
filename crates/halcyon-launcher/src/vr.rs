@@ -17,12 +17,6 @@ const ENDS: Duration = Duration::from_secs(15);
 /// Characters of a reason that are shown.
 const LONGEST: usize = 240;
 
-/// The VR runtime that is up, the one that Halcyon would choose first.
-pub fn runtime() -> Option<&'static str> {
-    let monado = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| PathBuf::from(d).join("monado_comp_ipc").exists());
-    if monado { Some("Monado") } else { (!processes("vrserver").is_empty()).then_some("SteamVR") }
-}
-
 pub fn running() -> Option<i32> {
     processes(HOST).first().copied()
 }

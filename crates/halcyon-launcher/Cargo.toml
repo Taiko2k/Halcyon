@@ -1,6 +1,6 @@
 [package]
 name = "halcyon-launcher"
-description = "Halcyon's launcher: a small window and a tray icon that start Halcyon, set it up, and do its longer work"
+description = "Halcyon's launcher: a small window and a tray icon that start VR with Halcyon and other plugins, set them up, and do Halcyon's longer work"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

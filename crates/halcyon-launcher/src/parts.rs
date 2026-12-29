@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -73,7 +72,7 @@ impl Part {
             Part::Gnome => "GNOME extension",
             Part::Envision => "Envision",
             Part::SteamVr => "SteamVR",
-            Part::Menu => "Desktop menu entry",
+            Part::Menu => "Menu entry",
         }
     }
 
@@ -93,7 +92,9 @@ pub fn processes(name: &str) -> Vec<i32> {
     let all = fs::read_dir("/proc").into_iter().flatten().flatten();
     all.filter_map(|e| {
         let pid: i32 = e.file_name().to_str()?.parse().ok()?;
-        let ours = e.metadata().ok()?.uid() == uid && fs::read_to_string(e.path().join("comm")).ok()?.trim_end() == name;
+        // The folder of one with special rights, such as Monado's, is root's; what it says of itself is right.
+        let owner = || fs::read_to_string(e.path().join("status")).ok()?.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse::<u32>().ok());
+        let ours = fs::read_to_string(e.path().join("comm")).ok()?.trim_end() == name && owner() == Some(uid);
         ours.then_some(pid)
     }).collect()
 }
@@ -103,11 +104,11 @@ pub struct Places {
     pub root: PathBuf,
     /// With its programs.
     pub programs: PathBuf,
-    data: PathBuf,
-    config: PathBuf,
+    pub data: PathBuf,
+    pub config: PathBuf,
 }
 
-fn base(var: &str, otherwise: &str) -> PathBuf {
+pub fn base(var: &str, otherwise: &str) -> PathBuf {
     let set = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
     set.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(otherwise))
 }
@@ -139,7 +140,7 @@ impl Places {
     }
 
     /// SteamVR's folder for settings.
-    fn steamvr(&self) -> Option<PathBuf> {
+    pub fn steamvr(&self) -> Option<PathBuf> {
         let list = read(&self.config.join("openvr/openvrpaths.vrpath"))?;
         list["config"].as_array()?.iter().filter_map(Value::as_str).map(PathBuf::from).find(|p| p.is_dir())
     }
@@ -149,12 +150,12 @@ impl Places {
     }
 }
 
-fn read(file: &Path) -> Option<Value> {
+pub fn read(file: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
 /// Through a link, and never half of it.
-fn write(file: &Path, value: &Value) -> Result<(), String> {
+pub fn write(file: &Path, value: &Value) -> Result<(), String> {
     let why = |e: std::io::Error| format!("{} can't be written: {e}", file.file_name().unwrap_or_default().to_string_lossy());
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     if let Some(p) = real.parent() {

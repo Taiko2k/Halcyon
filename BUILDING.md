@@ -11,13 +11,13 @@ The [README](README.md) has the short version. This is the rest.
 - **Without SteamVR:** `tools/build-host.sh --no-openvr`.
 - **Rust from your distribution:** instead of `rustup target add`, install its WASM package (Arch: `rust-wasm`, Fedora: `rust-std-static-wasm32-unknown-unknown`).
 
-Halcyon loads files from this folder. If you move it, build again and press **Repair** in the launcher.
+Halcyon loads files from this folder. If you move it, build again and press **Repair** in the launcher's **Setup**.
 
 It always builds into `target/host`, even if you have set `CARGO_TARGET_DIR` for other projects.
 
 ## If it doesn't start
 
-The launcher shows the reason. The full log is `$XDG_RUNTIME_DIR/halcyon-host.log` (usually `/run/user/1000/halcyon-host.log`); it is deleted when you log out, so copy it first if you want to report a problem. When you start `tools/halcyon-host-run.sh` in a terminal, the log is shown there, too.
+The launcher shows the reason. The full log is `$XDG_RUNTIME_DIR/halcyon-host.log` (usually `/run/user/1000/halcyon-host.log`); it is deleted when you log out, so copy it first if you want to report a problem. The logs of Monado and of plugins, when the launcher started them, are in `$XDG_STATE_HOME/halcyon` (usually `~/.local/state/halcyon`). When you start `tools/halcyon-host-run.sh` in a terminal, the log is shown there, too.
 
 ## Optional programs
 
@@ -37,9 +37,18 @@ All agents are off at first. In Halcyon's settings, turn on **Local agents** or 
 
 ## The launcher
 
-`tools/start-launcher.sh` shows the launcher's window. To start it from your app menu instead, choose **Install desktop menu entry** in its menu. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
+`tools/start-launcher.sh` shows the launcher's window. To start it from your app menu instead, turn on **Menu entry** in its **Setup**. There is only ever one: starting it again brings back its window. When Halcyon is started any other way, it starts the launcher in the tray only (`--no-launcher` prevents that).
 
 GNOME shows tray icons only with an extension such as AppIndicator. Without a tray, the launcher shows its window instead.
+
+**Launch VR** starts the runtime chosen in the menu, then Halcyon and the plugins that are on. **Stop** ends what the launcher has started. It leaves alone a Monado or SteamVR that something else started, but Halcyon and plugins can still be switched on for it. If the launcher crashes, VR goes on and the next launcher takes it over; quitting it ends VR, after asking.
+
+- **Plugins** are the programs Envision lists, too: a desktop file with `X-XR-Plugin=true`, and optionally `X-XR-Plugin-Exec` and `X-XR-Plugin-Execution-Time` (`after-start` or `after-stop`). Which ones are on is separate from Envision.
+- **Settings** are passed to Monado as environment variables, whose names are shown. Only what you change is set, except `STEAMVR_LH_ENABLE`, which is on if SteamVR is installed: Monado then uses SteamVR's lighthouse driver for tracking. They apply when VR starts. The headset's display modes can be chosen after the first launch, as only Monado knows them.
+- **OpenVR** chooses between [xrizer](https://github.com/Supreeeme/xrizer) and [OpenComposite](https://gitlab.com/znixian/OpenOVR), which run games made for SteamVR on Monado. They are looked for in `/opt`, `/usr/lib`, `/usr/share`, the same folders in `/usr/local`, and `$XDG_DATA_HOME`.
+- **While Monado runs**, `openxr/1/active_runtime.json` and the runtime in `openvr/openvrpaths.vrpath` (both in `$XDG_CONFIG_HOME`) lead to it. Afterwards they are put back.
+
+Steam runs many games in a container that doesn't see Monado. For these, set the game's launch options to `PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1 %command%`.
 
 Moving and copying files and converting videos happens in the launcher, so this goes on if Halcyon stops. Videos that finish while Halcyon is gone are put in `Videos/Halcyon`.
 
@@ -56,7 +65,7 @@ Moving and copying files and converting videos happens in the launcher, so this 
 
 ## Uninstalling
 
-The launcher's bin buttons remove one part each, and its menu removes the desktop menu entry. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
+The bin buttons in the launcher's **Setup** remove one part each; turning off **Menu entry** removes that. To remove everything, quit Halcyon and its launcher, Envision and SteamVR, then run:
 
 ```sh
 tools/uninstall.py

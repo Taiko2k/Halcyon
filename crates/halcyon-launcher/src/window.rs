@@ -6,16 +6,24 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{glib, pango};
 
-use crate::app::{self, Act, Go, View};
-use crate::icon::{self, Icon};
+use crate::app::{self, Act, Extra, View, Vr};
+use crate::config::Runtime;
+use crate::devices::{Device, Kind};
+use crate::icon::{self, Floor, Icon, Ring};
 use crate::jobs::{Shown, State as Job};
 use crate::parts::{self, Look, Part, State, Want};
+use crate::settings::{Page, Text};
 
-/// As high as it is in the style.
-const ROW: i32 = 72;
+const WIDE: i32 = 460;
+/// What is longer can be scrolled.
+const HIGHEST: i32 = 700;
+/// In a row.
+const DEVICES: i32 = 5;
+/// A battery is low.
+const LOW: f32 = 0.2;
 const CSS: &str = include_str!("style.css");
 
-fn label(class: &str) -> gtk::Label {
+pub fn label(class: &str) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
     if !class.is_empty() {
         l.add_css_class(class);
@@ -23,14 +31,14 @@ fn label(class: &str) -> gtk::Label {
     l
 }
 
-fn button(text: &str, classes: &[&str], act: impl Fn() + 'static) -> gtk::Button {
+pub fn button(text: &str, classes: &[&str], act: impl Fn() + 'static) -> gtk::Button {
     let b = gtk::Button::with_label(text);
     classes.iter().for_each(|c| b.add_css_class(c));
     b.connect_clicked(move |_| act());
     b
 }
 
-fn round(what: &icon::Shape, name: &str, act: impl Fn() + 'static) -> gtk::Button {
+pub fn round(what: &icon::Shape, name: &str, act: impl Fn() + 'static) -> gtk::Button {
     let b = gtk::Button::builder().child(&Icon::new(what)).valign(gtk::Align::Center).tooltip_text(name).build();
     b.add_css_class("icon");
     b.update_property(&[gtk::accessible::Property::Label(name)]);
@@ -38,10 +46,11 @@ fn round(what: &icon::Shape, name: &str, act: impl Fn() + 'static) -> gtk::Butto
     b
 }
 
-fn set_class(w: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+pub fn set_class(w: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     if on { w.add_css_class(class) } else { w.remove_css_class(class) }
 }
 
+/// A part, on the page for the setup.
 struct Row {
     part: Part,
     all: gtk::Box,
@@ -53,131 +62,285 @@ struct Row {
     ours: Rc<Cell<bool>>,
 }
 
+/// A switch that asks rather than changes by itself.
+fn switch(name: &str, act: impl Fn(bool) + 'static) -> (gtk::Switch, Rc<Cell<bool>>) {
+    let s = gtk::Switch::builder().valign(gtk::Align::Center).build();
+    s.update_property(&[gtk::accessible::Property::Label(name)]);
+    let ours = Rc::new(Cell::new(false));
+    let quiet = ours.clone();
+    s.connect_state_set(move |_, on| {
+        if !quiet.get() {
+            act(on);
+        }
+        glib::Propagation::Stop
+    });
+    (s, ours)
+}
+
+fn set_switch(s: &gtk::Switch, ours: &Cell<bool>, on: bool) {
+    ours.set(true);
+    s.set_active(on);
+    s.set_state(on);
+    ours.set(false);
+}
+
+fn about(part: Part) -> &'static str {
+    match part {
+        Part::Gnome | Part::Kde => "Brings your desktop windows into VR",
+        Part::Envision => "Lets Envision start Halcyon",
+        Part::SteamVr => "Starts Halcyon with SteamVR",
+        Part::Menu => "Shows Halcyon in the app menu",
+    }
+}
+
 impl Row {
     fn new(part: Part, confirm: impl Fn() + 'static) -> Self {
         let all = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         all.add_css_class("row");
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
-        let (name, sub) = (label("name"), label("sub"));
-        name.set_text(part.name());
-        text.append(&name);
-        text.append(&sub);
+        let text = Text::new(part.name(), about(part), "");
         let install = button("Install", &["btn"], move || app::act(Act::Set(part, Want::Installed)));
         install.set_valign(gtk::Align::Center);
         let bin = round(&icon::BIN, &format!("Uninstall {}", part.name()), confirm);
-        let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
-        switch.update_property(&[gtk::accessible::Property::Label(part.name())]);
-        let ours = Rc::new(Cell::new(false));
-        let quiet = ours.clone();
-        switch.connect_state_set(move |_, on| {
-            if !quiet.get() {
-                app::act(Act::Set(part, if on { Want::On } else { Want::Off }));
-            }
-            glib::Propagation::Stop
+        let (switch, ours) = switch(part.name(), move |on| {
+            app::act(Act::Set(part, match (part, on) {
+                // It is there or not.
+                (Part::Menu, true) => Want::Installed,
+                (Part::Menu, false) => Want::Removed,
+                (_, true) => Want::On,
+                (_, false) => Want::Off,
+            }));
         });
-        all.append(&text);
+        all.append(&text.all);
         all.append(&install);
         all.append(&bin);
         all.append(&switch);
-        Self { part, all, sub, install, bin, switch, ours }
+        Self { part, all, sub: text.about, install, bin, switch, ours }
     }
 
     fn show(&self, look: &Look, working: bool) {
         let (text, warn) = match (look.state, &look.trouble) {
             _ if working => ("One moment", false),
             (_, Some(why)) => (why.as_str(), true),
-            (State::None, _) => ("Not installed", false),
             (State::Broken, _) => ("Halcyon was moved", true),
             (State::Wait, _) => (match self.part {
                 Part::Gnome | Part::Kde | Part::Menu => "Log out to finish",
                 Part::Envision => "Quit Envision to finish",
                 Part::SteamVr => "Quit SteamVR to finish",
             }, true),
-            (State::Off, _) => ("Off", false),
             (State::On, _) if look.old => ("Log out and back in to apply the update", true),
-            (State::On, _) => (match self.part {
-                Part::Gnome | Part::Kde => "On",
-                Part::Envision => "Starts with Envision",
-                Part::SteamVr => "Starts with SteamVR",
-                Part::Menu => "Installed",
-            }, false),
+            _ => (about(self.part), false),
         };
         self.sub.set_text(text);
         set_class(&self.sub, "warn", warn);
-        let missing = matches!(look.state, State::None | State::Broken);
+        let menu = self.part == Part::Menu;
+        let missing = matches!(look.state, State::None | State::Broken) && !(menu && look.state == State::None);
         let there = matches!(look.state, State::On | State::Off);
         self.install.set_visible(missing);
         self.install.set_label(if look.state == State::Broken { "Repair" } else { "Install" });
         set_class(&self.install, "main", self.part == parts::bridge());
-        self.bin.set_visible(there);
-        self.switch.set_visible(there);
+        self.bin.set_visible(there && !menu);
+        self.switch.set_visible(there || (menu && !missing));
         for w in [self.install.upcast_ref::<gtk::Widget>(), self.bin.upcast_ref(), self.switch.upcast_ref()] {
             w.set_sensitive(!working);
         }
-        self.ours.set(true);
-        self.switch.set_active(look.state == State::On);
-        self.switch.set_state(look.state == State::On);
-        self.ours.set(false);
+        set_switch(&self.switch, &self.ours, look.state == State::On);
     }
 }
 
-/// What is seldom needed.
+/// On the main page.
+struct PluginRow {
+    all: gtk::Box,
+    icon: gtk::Widget,
+    sub: gtk::Label,
+    switch: gtk::Switch,
+    ours: Rc<Cell<bool>>,
+}
+
+impl PluginRow {
+    fn new(p: &Extra, halcyon: bool) -> Self {
+        let all = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        all.add_css_class("plugin");
+        if !p.about.is_empty() {
+            all.set_tooltip_text(Some(&p.about));
+        }
+        let known = || gtk::gdk::Display::default().is_some_and(|d| gtk::IconTheme::for_display(&d).has_icon(&p.icon));
+        let icon: gtk::Widget = if halcyon {
+            Icon::new(&icon::MARK_SMALL).upcast()
+        } else if p.icon.starts_with('/') && std::path::Path::new(&p.icon).is_file() {
+            gtk::Image::builder().file(&p.icon).pixel_size(26).build().upcast()
+        } else if !p.icon.is_empty() && known() {
+            gtk::Image::builder().icon_name(&p.icon).pixel_size(26).build().upcast()
+        } else {
+            Icon::new(&icon::PLUGIN).upcast()
+        };
+        icon.set_width_request(26);
+        icon.set_valign(gtk::Align::Center);
+        icon.add_css_class("own");
+        let text = Text::new(&p.name, "", "");
+        let id = p.id.clone();
+        let (switch, ours) = switch(&p.name, move |on| app::act(Act::Plugin(id.clone(), on)));
+        all.append(&icon);
+        all.append(&text.all);
+        all.append(&switch);
+        Self { all, icon, sub: text.about, switch, ours }
+    }
+
+    fn show(&self, p: &Extra, busy: bool) {
+        self.sub.set_text(p.trouble.as_deref().unwrap_or_default());
+        self.sub.set_visible(p.trouble.is_some());
+        set_class(&self.sub, "warn", true);
+        set_class(&self.icon, "off", !p.on);
+        self.switch.set_sensitive(!busy);
+        set_switch(&self.switch, &self.ours, p.on);
+    }
+}
+
+/// One device: how full its battery is, and where it is.
+struct Dial {
+    all: gtk::Box,
+    ring: Ring,
+    charge: gtk::Label,
+    label: gtk::Label,
+}
+
+impl Dial {
+    fn new(kind: Kind) -> Self {
+        let ring = Ring::new();
+        ring.set_halign(gtk::Align::Center);
+        let over = gtk::Overlay::builder().child(&ring).halign(gtk::Align::Center).build();
+        let inside = Icon::new(match kind {
+            Kind::Controller => &icon::CONTROLLER,
+            Kind::Tracker => &icon::TRACKER,
+        });
+        inside.add_css_class("own");
+        inside.set_halign(gtk::Align::Center);
+        inside.set_valign(gtk::Align::Center);
+        over.add_overlay(&inside);
+        let charge = gtk::Label::new(None);
+        charge.add_css_class("charge");
+        let label = gtk::Label::builder().ellipsize(pango::EllipsizeMode::End).build();
+        label.add_css_class("sub");
+        let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        all.add_css_class("dial");
+        all.append(&over);
+        all.append(&charge);
+        all.append(&label);
+        Self { all, ring, charge, label }
+    }
+
+    fn show(&self, d: &Device) {
+        self.ring.set(d.charge);
+        self.charge.set_text(&d.charge.map_or("–".into(), |c| format!("{:.0}%", c * 100.0)));
+        self.label.set_text(&d.label);
+        set_class(&self.all, "low", d.charge.is_some_and(|c| c < LOW) && !d.charging);
+        self.all.set_tooltip_text(Some(&if d.charging { format!("{}, charging", d.name) } else { d.name.clone() }));
+    }
+}
+
+/// The runtime, and what is seldom needed.
 struct Menu {
     button: gtk::MenuButton,
-    entry: gtk::Button,
-    /// Why the entry could not be changed.
-    trouble: gtk::Label,
-    /// The entry is there.
-    there: Rc<Cell<bool>>,
+    /// Each with its tick and whether it is missing.
+    runtimes: Vec<(Runtime, Icon, gtk::Label)>,
 }
 
 impl Menu {
-    fn new(over: &gtk::Window) -> Self {
+    fn new(go: impl Fn(&'static str) + Clone + 'static) -> Self {
         let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let pop = gtk::Popover::builder().child(&all).has_arrow(false).halign(gtk::Align::End).build();
+        let pop = gtk::Popover::builder().child(&all).has_arrow(false).halign(gtk::Align::End).width_request(220).build();
         pop.add_css_class("choices");
         let item = |text: &str, act: Box<dyn Fn()>| {
+            let inside = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let name = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build();
+            inside.append(&name);
+            let b = gtk::Button::builder().child(&inside).build();
+            b.add_css_class("choice");
             let shut = pop.clone();
-            let b = button(text, &["choice"], move || {
+            b.connect_clicked(move |_| {
                 shut.popdown();
                 act();
             });
-            if let Some(l) = b.child().and_downcast::<gtk::Label>() {
-                l.set_xalign(0.0);
-            }
             all.append(&b);
-            b
+            inside
         };
-        item("Open data folder", Box::new(|| app::act(Act::Data)));
-        let there = Rc::new(Cell::new(false));
-        let (is, w) = (there.clone(), over.clone());
-        let entry = item("", Box::new(move || {
-            if is.get() {
-                ask(&w, "Uninstall the desktop menu entry?", "Uninstall", || app::act(Act::Set(Part::Menu, Want::Removed)));
-            } else {
-                app::act(Act::Set(Part::Menu, Want::Installed));
-            }
-        }));
-        let trouble = label("sub");
-        trouble.add_css_class("warn");
-        trouble.set_max_width_chars(28);
-        all.append(&trouble);
+        let runtimes = Runtime::ALL.into_iter().map(|r| {
+            let inside = item(r.name(), Box::new(move || app::act(Act::Runtime(r))));
+            let (missing, tick) = (gtk::Label::new(Some("Not installed")), Icon::new(&icon::TICK));
+            missing.add_css_class("sub");
+            tick.add_css_class("own");
+            inside.append(&missing);
+            inside.append(&tick);
+            (r, tick, missing)
+        }).collect();
+        let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+        all.append(&line);
+        for (name, page) in [("Settings", SETTINGS), ("Setup", SETUP)] {
+            let go = go.clone();
+            let inside = item(name, Box::new(move || go(page)));
+            let on = Icon::new(&icon::ON);
+            on.add_css_class("own");
+            inside.append(&on);
+        }
+        item("Data folder", Box::new(|| app::act(Act::Data)));
+        item("Quit", Box::new(|| app::act(Act::Quit)));
         let button = gtk::MenuButton::builder().child(&Icon::new(&icon::MENU)).popover(&pop).valign(gtk::Align::Center).tooltip_text("Menu").build();
         button.add_css_class("opens");
         button.update_property(&[gtk::accessible::Property::Label("Menu")]);
-        Self { button, entry, trouble, there }
+        Self { button, runtimes }
     }
 
-    fn show(&self, look: &Look, working: bool) {
-        self.there.set(look.state == State::On);
-        self.entry.set_label(match look.state {
-            State::On => "Uninstall desktop menu entry",
-            State::Broken => "Repair desktop menu entry",
-            _ => "Install desktop menu entry",
+    fn show(&self, v: &View) {
+        for (r, tick, missing) in &self.runtimes {
+            tick.set_visible(*r == v.config.runtime);
+            missing.set_visible(!v.there.has(*r));
+        }
+    }
+}
+
+const MAIN: &str = "main";
+const SETTINGS: &str = "settings";
+const ADVANCED: &str = "advanced";
+const SETUP: &str = "setup";
+
+/// The pages, and what is above them.
+#[derive(Clone)]
+struct Pages {
+    window: gtk::Window,
+    stack: gtk::Stack,
+    heads: gtk::Stack,
+    title: gtk::Label,
+    /// What each would like to be high, and the window was last made for.
+    high: Rc<Cell<i32>>,
+}
+
+impl Pages {
+    fn go(&self, page: &'static str) {
+        self.title.set_text(match page {
+            SETTINGS => "Settings",
+            ADVANCED => "Advanced",
+            _ => "Setup",
         });
-        self.entry.set_sensitive(!working);
-        self.trouble.set_text(look.trouble.as_deref().unwrap_or_default());
-        self.trouble.set_visible(look.trouble.is_some());
+        self.heads.set_visible_child_name(if page == MAIN { MAIN } else { "other" });
+        self.stack.set_visible_child_name(page);
+        app::refresh();
+    }
+
+    fn at(&self) -> String {
+        self.stack.visible_child_name().map(Into::into).unwrap_or_default()
+    }
+
+    fn back(&self) {
+        self.go(if self.at() == ADVANCED { SETTINGS } else { MAIN });
+    }
+
+    /// Makes the window as high as `parts` together, if that has changed since. The user can still change it.
+    fn fit(&self, parts: &[&gtk::Box]) {
+        let head = self.heads.measure(gtk::Orientation::Vertical, WIDE).1;
+        let high = parts.iter().map(|p| p.measure(gtk::Orientation::Vertical, WIDE).1).sum::<i32>() + head;
+        let high = high.min(HIGHEST);
+        if self.high.replace(high) != high {
+            self.window.set_default_size(WIDE, high);
+        }
     }
 }
 
@@ -190,11 +353,26 @@ struct JobRow {
 
 pub struct Window {
     window: gtk::Window,
-    title: gtk::Label,
-    sub: gtk::Label,
+    pages: Pages,
     menu: Menu,
-    go: gtk::Button,
-    exit: gtk::Button,
+    launch: gtk::Button,
+    state: gtk::Box,
+    dot: gtk::Box,
+    running: gtk::Label,
+    elsewhere: gtk::Label,
+    stop: gtk::Button,
+    notice: gtk::Label,
+    /// Instead of devices.
+    none: gtk::Overlay,
+    why_none: gtk::Label,
+    grid: gtk::Grid,
+    dials: RefCell<Vec<(Kind, Dial)>>,
+    plugins: gtk::Box,
+    plugin_rows: RefCell<Vec<(Extra, PluginRow)>>,
+    main: gtk::Box,
+    settings: Page,
+    advanced: Page,
+    setup: gtk::Box,
     rows: Vec<Row>,
     recall: gtk::Button,
     tray: gtk::Label,
@@ -241,11 +419,20 @@ impl Window {
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
         }
-        let window = gtk::Window::builder().title("Halcyon").default_width(480).default_height(590).build();
+        let window = gtk::Window::builder().title("Halcyon").default_width(WIDE).default_height(490).build();
         window.add_css_class("launcher");
+        let heads = gtk::Stack::builder().hhomogeneous(true).build();
+        let stack = gtk::Stack::builder().vhomogeneous(false).build();
+        let title = label("page");
+        title.set_hexpand(true);
+        let pages = Pages { window: window.clone(), stack: stack.clone(), heads: heads.clone(), title: title.clone(), high: Rc::default() };
+        let close = || {
+            let w = window.clone();
+            round(&icon::CROSS, "Close", move || w.close())
+        };
 
-        // ---- the top: mark, jobs, close
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        // ---- the top: mark, windows, jobs, menu, close
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         top.add_css_class("top");
         let mark = Icon::new(&icon::MARK);
         mark.add_css_class("mark");
@@ -259,34 +446,84 @@ impl Window {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(420).width_request(300).build();
         let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).halign(gtk::Align::End).build();
+        pop.add_css_class("jobs");
         let jobs = gtk::MenuButton::builder().child(&over).popover(&pop).valign(gtk::Align::Center).tooltip_text("Jobs").build();
         jobs.add_css_class("opens");
         jobs.update_property(&[gtk::accessible::Property::Label("Jobs")]);
-        let w = window.clone();
+        let recall = round(&icon::RECALL, "Recall windows", || app::act(Act::Recall));
+        let to = pages.clone();
+        let menu = Menu::new(move |page| to.go(page));
         top.append(&mark);
-        let menu = Menu::new(&window);
-        top.append(&menu.button);
+        top.append(&recall);
         top.append(&jobs);
-        top.append(&round(&icon::CROSS, "Close", move || w.close()));
-        window.set_titlebar(Some(&gtk::WindowHandle::builder().child(&top).build()));
+        top.append(&menu.button);
+        top.append(&close());
 
-        // ---- Halcyon itself
+        // ---- or, on the other pages: back, name, close
+        let other = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        other.add_css_class("top");
+        other.add_css_class("other");
+        let to = pages.clone();
+        other.append(&round(&icon::BACK, "Back", move || to.back()));
+        other.append(&title);
+        other.append(&close());
+        heads.add_named(&top, Some(MAIN));
+        heads.add_named(&other, Some("other"));
+        window.set_titlebar(Some(&gtk::WindowHandle::builder().child(&heads).build()));
+
+        // ---- VR
         let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
         main.add_css_class("main-part");
-        let (title, sub) = (label("title"), label("sub"));
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        line.add_css_class("go");
-        let go = button("Launch Halcyon", &["big", "main"], || app::act(Act::Go));
-        go.set_hexpand(true);
-        let exit = button("Exit", &["big"], || app::act(Act::Exit));
-        line.append(&go);
-        line.append(&exit);
-        main.append(&title);
-        main.append(&sub);
-        main.append(&line);
+        let launch = button("", &["big", "main"], || app::act(Act::Launch));
+        let state = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let card = gtk::Box::builder().spacing(12).hexpand(true).build();
+        card.add_css_class("card");
+        let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
+        dot.add_css_class("dot");
+        let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+        let (running, elsewhere) = (label("running"), label("sub"));
+        elsewhere.set_text("Started outside the launcher");
+        words.append(&running);
+        words.append(&elsewhere);
+        card.append(&dot);
+        card.append(&words);
+        let stop = button("Stop", &["big"], || app::act(Act::Stop));
+        state.append(&card);
+        state.append(&stop);
+        let notice = label("notice");
+        notice.set_selectable(true);
+        notice.set_can_focus(false);
+        main.append(&launch);
+        main.append(&state);
+        main.append(&notice);
+
+        // ---- its devices
+        let floor = Floor::new();
+        floor.set_height_request(104);
+        let none = gtk::Overlay::builder().child(&floor).overflow(gtk::Overflow::Hidden).build();
+        none.add_css_class("floor");
+        let line = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+        let why_none = gtk::Label::new(None);
+        line.append(&Icon::new(&icon::CONTROLLER));
+        line.append(&why_none);
+        none.add_overlay(&line);
+        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(16).build();
+        grid.add_css_class("dials");
+        main.append(&none);
+        main.append(&grid);
+
+        // ---- and what starts with it
+        let plugins = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        plugins.add_css_class("plugins");
+        main.append(&plugins);
+        let tray = gtk::Label::new(Some("No tray found"));
+        tray.add_css_class("no-tray");
+        main.append(&tray);
 
         // ---- the rest of the computer
-        let rows: Vec<Row> = parts::all().into_iter().filter(|p| *p != Part::Menu).map(|part| {
+        let setup = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        setup.add_css_class("list");
+        let rows: Vec<Row> = parts::all().into_iter().map(|part| {
             let w = window.clone();
             Row::new(part, move || {
                 let what = match part {
@@ -296,28 +533,37 @@ impl Window {
                 ask(&w, &what, "Uninstall", move || app::act(Act::Set(part, Want::Removed)));
             })
         }).collect();
-        rows.iter().for_each(|r| main.append(&r.all));
-        // Shown if it is there.
-        rows[1].all.set_visible(false);
-        let inside = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
-        inside.append(&Icon::new(&icon::RECALL));
-        inside.append(&gtk::Label::new(Some("Recall windows")));
-        let recall = gtk::Button::builder().child(&inside).vexpand(true).valign(gtk::Align::End).build();
-        recall.add_css_class("big");
-        recall.connect_clicked(|_| app::act(Act::Recall));
-        main.append(&recall);
-        let tray = gtk::Label::new(Some("No tray found"));
-        tray.add_css_class("no-tray");
-        main.append(&tray);
-        window.set_child(Some(&gtk::ScrolledWindow::builder().child(&main).hscrollbar_policy(gtk::PolicyType::Never).build()));
+        rows.iter().for_each(|r| setup.append(&r.all));
 
+        let to = pages.clone();
+        let settings = Page::new(Some(Box::new(move || to.go(ADVANCED))));
+        let advanced = Page::new(None);
+        let scrolled = |w: &gtk::Box| gtk::ScrolledWindow::builder().child(w).hscrollbar_policy(gtk::PolicyType::Never).build();
+        stack.add_named(&scrolled(&main), Some(MAIN));
+        stack.add_named(&settings.all, Some(SETTINGS));
+        stack.add_named(&advanced.all, Some(ADVANCED));
+        stack.add_named(&scrolled(&setup), Some(SETUP));
+        window.set_child(Some(&stack));
+
+        let (keys, to) = (gtk::EventControllerKey::new(), pages.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape && to.at() != MAIN {
+                to.back();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
         window.connect_close_request(|w| {
             if app::closing() {
                 w.set_visible(false);
             }
             glib::Propagation::Stop
         });
-        Self { window, title, sub, menu, go, exit, rows, recall, tray, badge, list, jobs: RefCell::new(None) }
+        Self {
+            window, pages, menu, launch, state, dot, running, elsewhere, stop, notice, none, why_none, grid, dials: RefCell::default(),
+            plugins, plugin_rows: RefCell::default(), main, settings, advanced, setup, rows, recall, tray, badge, list, jobs: RefCell::new(None),
+        }
     }
 
     pub fn visible(&self) -> bool {
@@ -329,43 +575,102 @@ impl Window {
             self.window.set_startup_id(t);
         }
         if !self.visible() {
-            self.go.grab_focus();
+            self.pages.go(MAIN);
+            if !self.launch.grab_focus() {
+                self.stop.grab_focus();
+            }
         }
         self.window.present();
     }
 
-    pub fn ask_quit(&self, jobs: usize) {
-        let what = if jobs == 1 { "Quit and cancel the job?".into() } else { format!("Quit and cancel {jobs} jobs?") };
+    pub fn hide(&self) {
+        self.window.set_visible(false);
+    }
+
+    /// `vr`: it was started here and ends, too.
+    pub fn ask_quit(&self, jobs: usize, vr: bool) {
+        let count = if jobs == 1 { "the job".to_owned() } else { format!("{jobs} jobs") };
+        let what = match (vr, jobs) {
+            (true, 0) => "Quit and stop VR?".into(),
+            (true, _) => format!("Quit, stop VR and cancel {count}?"),
+            _ => format!("Quit and cancel {count}?"),
+        };
         ask(&self.window, &what, "Quit", || app::act(Act::QuitNow));
     }
 
     pub fn show(&self, v: &View) {
-        self.title.set_text(if v.running { "Halcyon is running" } else { "Halcyon is off" });
-        self.sub.set_text(&v.sub.0);
-        set_class(&self.sub, "warn", v.sub.1);
-        self.go.set_label(if v.running { "Restart Halcyon" } else { "Launch Halcyon" });
-        self.go.set_sensitive(v.go == Go::Ready);
-        self.exit.set_visible(v.running);
-        self.exit.set_sensitive(v.go != Go::Busy);
-        for (part, p) in parts::all().into_iter().zip(&v.parts) {
-            let Some(r) = self.rows.iter().find(|r| r.part == part) else {
-                self.menu.show(&p.look, p.working);
-                continue;
-            };
+        self.menu.show(v);
+        self.launch.set_visible(v.vr == Vr::Off);
+        self.launch.set_label(&app::named("Launch", v.config.runtime));
+        self.launch.set_sensitive(v.can_launch());
+        self.state.set_visible(v.vr != Vr::Off);
+        set_class(&self.dot, "wait", !matches!(v.vr, Vr::On(_)));
+        self.running.set_text(match v.vr {
+            Vr::Starting => "Starting",
+            Vr::Stopping => "Stopping",
+            _ => "Running",
+        });
+        self.elsewhere.set_visible(v.vr == Vr::On(false));
+        self.stop.set_visible(v.vr != Vr::On(false));
+        self.stop.set_sensitive(v.vr != Vr::Stopping);
+        self.notice.set_text(v.notice.as_deref().unwrap_or_default());
+        self.notice.set_visible(v.notice.is_some());
+
+        self.show_devices(v);
+        self.show_plugins(v);
+        self.settings.show(v);
+        self.advanced.show(v);
+        for (r, p) in self.rows.iter().zip(&v.parts) {
             r.show(&p.look, p.working);
-            if r.all.get_visible() != p.shown {
-                r.all.set_visible(p.shown);
-                // The window has room for the usual rows.
-                let (w, h) = self.window.default_size();
-                self.window.set_default_size(w, if p.shown { h + ROW } else { h - ROW });
-            }
+            r.all.set_visible(p.shown);
         }
         self.recall.set_sensitive(v.windows > 0);
         self.tray.set_visible(v.no_tray);
-        if let Some(main) = self.tray.parent() {
-            set_class(&main, "trayless", v.no_tray);
-        }
         self.show_jobs(&v.jobs);
+        match self.pages.at().as_str() {
+            SETTINGS => self.pages.fit(&[&self.settings.list, &self.settings.foot]),
+            ADVANCED => self.pages.fit(&[&self.advanced.list, &self.advanced.foot]),
+            SETUP => self.pages.fit(&[&self.setup]),
+            _ => self.pages.fit(&[&self.main]),
+        }
+    }
+
+    fn show_devices(&self, v: &View) {
+        let on = matches!(v.vr, Vr::On(_));
+        let devices: &[Device] = if on { &v.devices } else { &[] };
+        self.none.set_visible(devices.is_empty());
+        self.why_none.set_text(if on && v.deviceless { "SteamVR shows its devices" } else { "No devices" });
+        self.grid.set_visible(!devices.is_empty());
+        let mut dials = self.dials.borrow_mut();
+        if !dials.iter().map(|d| d.0).eq(devices.iter().map(|d| d.kind)) {
+            while let Some(w) = self.grid.first_child() {
+                self.grid.remove(&w);
+            }
+            *dials = devices.iter().map(|d| (d.kind, Dial::new(d.kind))).collect();
+            for (i, (_, d)) in (0..).zip(dials.iter()) {
+                self.grid.attach(&d.all, i % DEVICES, i / DEVICES, 1, 1);
+            }
+            // As wide as if all were there.
+            for i in dials.len() as i32..DEVICES {
+                self.grid.attach(&gtk::Box::new(gtk::Orientation::Horizontal, 0), i, 0, 1, 1);
+            }
+        }
+        dials.iter().zip(devices).for_each(|((_, w), d)| w.show(d));
+    }
+
+    fn show_plugins(&self, v: &View) {
+        let mut rows = self.plugin_rows.borrow_mut();
+        let same = |a: &Extra, b: &Extra| (&a.id, &a.name, &a.icon, &a.about) == (&b.id, &b.name, &b.icon, &b.about);
+        if rows.len() != v.plugins.len() || !rows.iter().zip(&v.plugins).all(|((a, _), b)| same(a, b)) {
+            while let Some(w) = self.plugins.first_child() {
+                self.plugins.remove(&w);
+            }
+            // Halcyon is the first.
+            *rows = v.plugins.iter().enumerate().map(|(i, p)| (p.clone(), PluginRow::new(p, i == 0))).collect();
+            rows.iter().for_each(|(_, r)| self.plugins.append(&r.all));
+        }
+        let busy = matches!(v.vr, Vr::Starting | Vr::Stopping);
+        rows.iter().zip(&v.plugins).for_each(|((_, r), p)| r.show(p, busy));
     }
 
     fn show_jobs(&self, jobs: &[Shown]) {
@@ -420,5 +725,102 @@ impl Window {
         all.append(&round(&icon::CROSS, if failed { "Remove" } else { "Cancel" }, move || app::act(Act::Cancel(id))));
         self.list.append(&all);
         JobRow { id, failed, text, bar }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::app::{Row as PartRow, There};
+    use crate::config::Config;
+
+    fn view(vr: Vr) -> View {
+        let extra = |id: &str, name: &str, on| Extra { id: id.into(), name: name.into(), about: String::new(), icon: String::new(), on, trouble: None };
+        View {
+            vr,
+            config: Config::default(),
+            there: There { monado: true, steamvr: true, openvr: [true; 2] },
+            notice: None,
+            deviceless: false,
+            devices: vec![],
+            plugins: vec![extra("halcyon", "Halcyon", true), extra("a.desktop", "OpenHouse", true), extra("b.desktop", "WayVR", false)],
+            modes: vec!["5088×2544, 75 Hz".into(), "3840×1920, 90 Hz".into()],
+            stale: false,
+            running: false,
+            windows: 0,
+            parts: [State::On, State::None, State::Off, State::None, State::On].into_iter().enumerate().map(|(i, state)| PartRow { look: Look { state, ..Look::default() }, working: false, shown: i != 1 }).collect(),
+            jobs: vec![],
+            no_tray: false,
+        }
+    }
+
+    fn devices(n: usize) -> Vec<Device> {
+        let all = [("Left", Some(0.82)), ("Right", Some(0.14)), ("Waist", Some(0.64)), ("Left foot", Some(0.71)), ("Right foot", None), ("Chest", Some(1.0)), ("Left knee", Some(0.4)), ("Right knee", Some(0.55)), ("Left elbow", Some(0.05)), ("Right elbow", Some(0.9))];
+        all[..n].iter().enumerate().map(|(i, (label, charge))| Device { kind: if i < 2 { Kind::Controller } else { Kind::Tracker }, label: (*label).into(), name: "Device".into(), charge: *charge, charging: false }).collect()
+    }
+
+    /// Pictures of all the pages, in the folder PICTURES. Needs a display:
+    /// `PICTURES=/tmp/x cargo test -p halcyon-launcher pictures -- --ignored`
+    #[test]
+    #[ignore = "it opens windows"]
+    fn pictures() {
+        let to = std::path::PathBuf::from(std::env::var_os("PICTURES").expect("PICTURES"));
+        gtk::init().unwrap();
+        let w = Window::new();
+        let take = |name: &str, page: &'static str, v: &View| {
+            w.pages.go(page);
+            w.window.present();
+            w.show(v);
+            let wait = |ms| {
+                let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                while std::time::Instant::now() < end {
+                    glib::MainContext::default().iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            wait(400);
+            let node = (0..20).find_map(|_| {
+                let s = gtk::Snapshot::new();
+                gtk::WidgetPaintable::new(Some(&w.window)).snapshot(&s, w.window.width().into(), w.window.height().into());
+                s.to_node().or_else(|| { wait(100); None })
+            });
+            let r = w.window.renderer().unwrap();
+            r.render_texture(node.expect(name), None).save_to_png(to.join(format!("{name}.png"))).unwrap();
+        };
+        let off = view(Vr::Off);
+        take("stopped", MAIN, &off);
+        let mut v = view(Vr::On(true));
+        v.devices = devices(5);
+        v.jobs = vec![Shown { id: 1, label: "a.mp4".into(), state: Job::Waiting }];
+        v.windows = 2;
+        take("running", MAIN, &v);
+        v.devices = devices(10);
+        take("ten", MAIN, &v);
+        take("elsewhere", MAIN, &view(Vr::On(false)));
+        take("starting", MAIN, &view(Vr::Starting));
+        let mut v = view(Vr::Off);
+        v.there = There::default();
+        v.notice = Some("Monado isn't installed".into());
+        v.plugins[0].trouble = Some("Install the GNOME extension first".into());
+        take("missing", MAIN, &v);
+        take("settings-missing", SETTINGS, &v);
+        take("settings", SETTINGS, &off);
+        let mut v = view(Vr::On(true));
+        v.stale = true;
+        v.there.openvr = [true, false];
+        v.config.values = BTreeMap::from([("XRT_COMPOSITOR_SCALE_PERCENTAGE", "120"), ("U_PACING_COMP_MIN_TIME_MS", "7"), ("XRT_DEBUG_GUI", "true"), ("XRT_COMPOSITOR_DESIRED_MODE", "1"), ("LH_STICK_DEADZONE", "0.1")].map(|(k, v)| (k.to_owned(), v.to_owned())));
+        v.config.variables = vec![("U_PACING_LIVE_STATS".into(), "1".into())];
+        take("settings-running", SETTINGS, &v);
+        take("advanced", ADVANCED, &v);
+        take("setup", SETUP, &off);
+        w.pages.go(MAIN);
+        w.menu.button.popup();
+        take("menu-open", MAIN, &off);
+        let pop = w.menu.button.popover().unwrap();
+        let s = gtk::Snapshot::new();
+        gtk::WidgetPaintable::new(Some(&pop)).snapshot(&s, pop.width().into(), pop.height().into());
+        w.window.renderer().unwrap().render_texture(s.to_node().unwrap(), None).save_to_png(to.join("menu.png")).unwrap();
     }
 }

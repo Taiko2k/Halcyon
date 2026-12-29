@@ -7,15 +7,19 @@ use std::os::fd::IntoRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use halcyon_jobs::temp::Temp;
 
+use crate::config::{Config, HALCYON, OpenVr, Runtime};
+use crate::devices::{self, Device, Link};
 use crate::jobs::{Jobs, Shown, State as Job, World, thread};
 use crate::parts::{self, Look, Part, Parts, Places, State, Want};
+use crate::plugins::{self, Plugin};
+use crate::runtime::{self, STOP, STOPPED, Session, Started};
 use crate::server::{Host, Server};
 use crate::tray::{Item, Owner, Tray, notify};
 use crate::vr::{self, Environment};
@@ -28,10 +32,12 @@ const STARTS: Duration = Duration::from_secs(10);
 
 /// The window waits no longer than this for the first look.
 const FIRST: Duration = Duration::from_millis(700);
+/// Settings are saved when they have not changed for this long.
+const SAVES: Duration = Duration::from_millis(400);
 
 const SHOW: i32 = 1;
 const GO: i32 = 2;
-const EXIT: i32 = 3;
+const HALCYON_AGAIN: i32 = 3;
 const RECALL: i32 = 4;
 const JOBS: i32 = 5;
 const QUIT: i32 = 6;
@@ -39,10 +45,21 @@ const LINE: i32 = 7;
 /// And the number of the job.
 const CANCEL: i32 = 1000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Act {
-    Go,
-    Exit,
+    Launch,
+    Stop,
+    /// VR, with the settings as they are now.
+    Restart,
+    RestartHalcyon,
+    Plugin(String, bool),
+    Runtime(Runtime),
+    OpenVr(OpenVr),
+    /// A setting of Monado, by its variable. None: as Monado has it.
+    Value(&'static str, Option<String>),
+    Variables(Vec<(String, String)>),
+    /// The settings of a page; true for the advanced ones.
+    Reset(bool),
     Recall,
     /// Opens the folder with Halcyon's data.
     Data,
@@ -54,11 +71,12 @@ pub enum Act {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Go {
-    Ready,
-    /// Something is to be done first.
-    No,
-    Busy,
+pub enum Vr {
+    Off,
+    Starting,
+    Stopping,
+    /// And whether it was started here.
+    On(bool),
 }
 
 /// Of a part.
@@ -70,26 +88,84 @@ pub struct Row {
     pub shown: bool,
 }
 
+/// Of a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extra {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub icon: String,
+    pub on: bool,
+    pub trouble: Option<String>,
+}
+
 pub struct View {
+    pub vr: Vr,
+    pub config: Config,
+    pub there: There,
+    /// What went wrong, or what is missing.
+    pub notice: Option<String>,
+    /// The runtime that runs doesn't say which devices there are.
+    pub deviceless: bool,
+    pub devices: Vec<Device>,
+    pub plugins: Vec<Extra>,
+    /// The headset's display modes, once Monado has listed them.
+    pub modes: Vec<String>,
+    /// VR runs with other settings than these.
+    pub stale: bool,
+    /// Halcyon runs.
     pub running: bool,
-    /// And whether it is a warning.
-    pub sub: (String, bool),
-    pub go: Go,
     pub windows: usize,
     pub parts: Vec<Row>,
     pub jobs: Vec<Shown>,
     pub no_tray: bool,
 }
 
+impl View {
+    pub fn can_launch(&self) -> bool {
+        self.vr == Vr::Off && self.there.has(self.config.runtime)
+    }
+}
+
+/// What is installed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct There {
+    pub monado: bool,
+    pub steamvr: bool,
+    /// As in [`OpenVr::ALL`].
+    pub openvr: [bool; 2],
+}
+
+impl There {
+    pub fn has(self, runtime: Runtime) -> bool {
+        match runtime {
+            Runtime::Monado => self.monado,
+            Runtime::SteamVr => self.steamvr,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Now {
+    /// Halcyon's.
     pid: Option<i32>,
-    runtime: Option<&'static str>,
+    runtime: Option<Runtime>,
+    /// The VR that was started here.
+    started: Option<Started>,
+    modes: Vec<String>,
+    devices: Vec<Device>,
+    config: Config,
+    there: There,
+    plugins: Vec<Plugin>,
     parts: BTreeMap<Part, Look>,
     working: Option<Part>,
-    /// Halcyon is being started or ended.
-    busy: Option<&'static str>,
+    /// VR is being started or ended.
+    busy: Option<Vr>,
+    /// Halcyon is being ended, so that is no trouble.
+    ending: bool,
     trouble: Option<String>,
+    /// Of the plugins, Halcyon's among them.
+    troubles: BTreeMap<String, String>,
     tray: Option<bool>,
 }
 
@@ -102,14 +178,25 @@ pub struct App {
     bus: Option<zbus::blocking::Connection>,
     root: PathBuf,
     data: PathBuf,
+    /// Where all programs have their data, and where the choices are kept.
+    shared: PathBuf,
+    settings: PathBuf,
+    /// SteamVR's, which knows where trackers are worn.
+    steamvr: Option<PathBuf>,
     begun: Instant,
     host: Host,
     jobs: OnceLock<Jobs>,
     tray: OnceLock<Tray>,
     now: Mutex<Now>,
+    /// Taken for as long as something is started or ended: never by the thread of the window.
+    session: Mutex<Session>,
     asks: Sender<Ask>,
+    /// The choices are still to be saved.
+    unsaved: AtomicBool,
     /// The window will hear of it.
     told: AtomicBool,
+    /// The window is open, so the devices are of interest.
+    seen: AtomicBool,
     /// The user has closed the window, though there is no tray.
     away: AtomicBool,
 }
@@ -118,6 +205,7 @@ static APP: OnceLock<Arc<App>> = OnceLock::new();
 
 thread_local! {
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+    static SAVE: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
 }
 
 fn on_main(f: impl FnOnce() + Send + 'static) {
@@ -138,31 +226,41 @@ fn first(bridge: State) -> Option<String> {
 
 fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> View {
     let running = now.pid.is_some() || told.is_some();
+    let vr = now.busy.unwrap_or(if now.runtime.is_some() { Vr::On(now.started.is_some()) } else { Vr::Off });
+    let missing = || (!now.there.has(now.config.runtime)).then(|| format!("{} isn't installed", now.config.runtime.name()));
+    let notice = match vr {
+        Vr::Off => now.trouble.clone().or_else(missing),
+        _ => None,
+    };
     let bridge = now.parts.get(&parts::bridge()).map_or(State::On, |l| l.state);
-    let sub = if let Some(b) = now.busy {
-        (b.into(), false)
-    } else if let Some(t) = now.trouble.clone().filter(|_| !running) {
-        (t, true)
-    } else if running {
-        match bridge {
-            State::None => (format!("The {} is not installed", parts::bridge().name()), true),
-            State::Off => (format!("The {} is off", parts::bridge().name()), true),
-            _ => (told.map(|t| t.runtime.clone()).filter(|r| !r.is_empty()).or(now.runtime.map(Into::into)).unwrap_or_default(), false),
-        }
-    } else if let Some(f) = first(bridge) {
-        (f, false)
-    } else {
-        (now.runtime.map_or("Start Monado or SteamVR first".into(), |r| format!("{r} is ready")), false)
+    let halcyon = Extra {
+        id: HALCYON.into(),
+        name: "Halcyon".into(),
+        about: "VR dashboard".into(),
+        icon: String::new(),
+        // It may have been started elsewhere, or have ended.
+        on: if matches!(vr, Vr::On(_)) || running { running } else { now.config.has(HALCYON) },
+        trouble: now.troubles.get(HALCYON).cloned().filter(|_| !running).or_else(|| first(bridge)),
     };
-    let go = match () {
-        () if now.busy.is_some() => Go::Busy,
-        () if running || (now.runtime.is_some() && first(bridge).is_none()) => Go::Ready,
-        () => Go::No,
-    };
+    let others = now.plugins.iter().map(|p| Extra {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        about: p.about.clone(),
+        icon: p.icon.clone(),
+        on: now.config.has(&p.id),
+        trouble: now.troubles.get(&p.id).cloned(),
+    });
     View {
+        vr,
+        notice,
+        deviceless: now.runtime == Some(Runtime::SteamVr),
+        devices: now.devices.clone(),
+        plugins: std::iter::once(halcyon).chain(others).collect(),
+        modes: now.modes.clone(),
+        stale: now.busy.is_none() && now.started.as_ref().is_some_and(|s| s.runtime != now.config.runtime || (s.runtime == Runtime::Monado && s.with != now.config.environment())),
+        config: now.config.clone(),
+        there: now.there,
         running,
-        sub,
-        go,
         windows: told.map_or(0, |t| t.windows),
         parts: parts::all().into_iter().map(|p| {
             let (look, working) = (now.parts.get(&p).cloned().unwrap_or_default(), now.working == Some(p));
@@ -174,10 +272,20 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
     }
 }
 
+/// "Launch VR (Monado)"
+pub fn named(what: &str, runtime: Runtime) -> String {
+    format!("{what} VR ({})", runtime.name())
+}
+
 fn menu(v: &View) -> Vec<Item> {
-    let mut m = vec![Item::new(SHOW, "Show launcher", true), Item::new(GO, if v.running { "Restart Halcyon" } else { "Launch Halcyon" }, v.go == Go::Ready)];
+    let go = match v.vr {
+        Vr::Off => Item::new(GO, named("Launch", v.config.runtime), v.can_launch()),
+        Vr::Starting | Vr::On(_) => Item::new(GO, "Stop VR", v.vr != Vr::On(false)),
+        Vr::Stopping => Item::new(GO, "Stop VR", false),
+    };
+    let mut m = vec![Item::new(SHOW, "Show launcher", true), go];
     if v.running {
-        m.push(Item::new(EXIT, "Exit Halcyon", v.go != Go::Busy));
+        m.push(Item::new(HALCYON_AGAIN, "Restart Halcyon", matches!(v.vr, Vr::On(_) | Vr::Off)));
     }
     m.push(Item::new(RECALL, "Recall windows", v.windows > 0));
     let active: Vec<_> = v.jobs.iter().filter(|j| !matches!(j.state, Job::Failed(_))).collect();
@@ -187,6 +295,16 @@ fn menu(v: &View) -> Vec<Item> {
     m.push(Item::new(LINE, "", true));
     m.push(Item::new(QUIT, "Quit", true));
     m
+}
+
+/// Waits for it, and then has a look.
+fn wait_for(mut child: std::process::Child) {
+    thread("child", move || {
+        let _ = child.wait();
+        if let Some(app) = APP.get() {
+            let _ = app.asks.send(Ask::Look);
+        }
+    });
 }
 
 impl App {
@@ -204,10 +322,12 @@ impl App {
     fn refresh(&self) {
         // One is enough for all that happens until then.
         if !self.told.swap(true, Ordering::SeqCst) {
-            on_main(|| {
-                let Some(app) = APP.get() else { return };
+            // Never at once: this may be the window itself, in the middle of something.
+            glib::idle_add_full(glib::Priority::DEFAULT, || {
+                let Some(app) = APP.get() else { return glib::ControlFlow::Break };
                 app.told.store(false, Ordering::SeqCst);
                 app.show();
+                glib::ControlFlow::Break
             });
         }
     }
@@ -222,12 +342,19 @@ impl App {
             if let Some(w) = open {
                 w.show(&v);
             }
+            self.seen.store(open.is_some(), Ordering::SeqCst);
             open.is_none()
         });
         // Nobody could find it any more, and it has nothing left to do.
-        if hidden && v.no_tray && self.away.load(Ordering::SeqCst) && !v.running && !self.active() {
+        if hidden && v.no_tray && self.away.load(Ordering::SeqCst) && !v.running && v.vr == Vr::Off && !self.active() {
             quit();
         }
+    }
+
+    /// VR that was started here runs, or is about to.
+    fn ours(&self) -> bool {
+        let n = self.now.lock().unwrap();
+        n.started.is_some() || n.busy.is_some()
     }
 
     fn active(&self) -> bool {
@@ -236,14 +363,50 @@ impl App {
 
     fn look(&self, parts: &Parts) {
         let all = parts::all().into_iter().map(|p| (p, parts.look(p))).collect();
-        let (pid, runtime) = (vr::running(), vr::runtime());
-        self.set(|n| (n.parts, n.pid, n.runtime) = (all, pid, runtime));
+        let there = There {
+            monado: runtime::monado(&self.shared).is_some(),
+            steamvr: runtime::steamvr(&self.shared),
+            openvr: OpenVr::ALL.map(|o| runtime::openvr(o, &self.shared).is_some()),
+        };
+        let found = plugins::find(&plugins::folders(&self.shared));
+        self.set(|n| (n.parts, n.there, n.plugins) = (all, there, found));
+        // Something is being started or ended otherwise, and tells of it itself.
+        match self.session.try_lock() {
+            Ok(mut s) => self.check(&mut s),
+            Err(TryLockError::Poisoned(e)) => self.check(&mut e.into_inner()),
+            Err(TryLockError::WouldBlock) => {}
+        }
     }
 
+    /// How VR stands.
+    fn check(&self, s: &mut Session) {
+        let ended = s.tidy(&self.after());
+        s.learn();
+        // SteamVR has its own ways to say so, and to be ended.
+        let why = (ended == Some(Runtime::Monado)).then(|| s.why());
+        self.publish(s);
+        if why.is_some() {
+            self.set(|n| n.trouble = why.filter(|_| n.runtime.is_none()));
+        }
+    }
+
+    fn publish(&self, s: &Session) {
+        let (pid, runtime, started, modes) = (vr::running(), runtime::running(), s.started(), s.modes());
+        self.set(|n| {
+            (n.pid, n.runtime, n.started, n.modes) = (pid, runtime, started, modes);
+            if runtime != Some(Runtime::Monado) {
+                n.devices.clear();
+            }
+        });
+    }
+
+    /// Starts Halcyon. `with`: as it was started before.
     fn begin(&self, with: Option<Environment>) {
+        self.set(|n| drop(n.troubles.remove(HALCYON)));
+        let trouble = |why: String| self.set(|n| drop(n.troubles.insert(HALCYON.into(), why)));
         let mut child = match vr::start(&self.root, with) {
             Ok(c) => c,
-            Err(e) => return self.set(|n| n.trouble = Some(format!("Halcyon can't be started: {e}"))),
+            Err(e) => return trouble(format!("Halcyon can't be started: {e}")),
         };
         let end = Instant::now() + STARTS;
         while vr::running().is_none() && Instant::now() < end && matches!(child.try_wait(), Ok(None)) {
@@ -252,52 +415,209 @@ impl App {
         thread("halcyon", move || {
             let ended = child.wait();
             let Some(app) = APP.get() else { return };
-            // When we end it, it says so by itself.
-            if !ended.is_ok_and(|s| s.success()) && app.now.lock().unwrap().busy.is_none() {
-                app.now.lock().unwrap().trouble = Some(vr::why());
+            // When we end it, that is no news.
+            if !ended.is_ok_and(|s| s.success()) && !app.now.lock().unwrap().ending {
+                app.now.lock().unwrap().troubles.insert(HALCYON.into(), vr::why());
             }
             let _ = app.asks.send(Ask::Look);
         });
     }
 
-    /// Ends the one that runs, if any, and starts one.
-    fn change(self: &Arc<Self>, start: bool) {
-        let me = self.clone();
+    /// Ends Halcyon, if it runs. Returns what it was started with.
+    fn end(&self) -> Option<Environment> {
+        let pid = self.host.now().map(|h| h.0).or_else(vr::running)?;
+        let with = vr::environment(pid);
+        self.now.lock().unwrap().ending = true;
+        vr::end(pid);
+        with
+    }
+
+    /// Does something with VR that takes a while.
+    fn work(self: &Arc<Self>, busy: Option<Vr>, what: impl FnOnce(&Arc<App>, &mut Session) -> Result<(), String> + Send + 'static) {
         {
             let mut n = self.now.lock().unwrap();
             if n.busy.is_some() {
                 return;
             }
-            n.busy = Some(if start { "Starting" } else { "Ending" });
-            n.trouble = None;
+            if busy.is_some() {
+                n.busy = busy;
+                n.trouble = None;
+            }
         }
+        STOP.store(false, Ordering::SeqCst);
         self.refresh();
+        let me = self.clone();
         thread("change", move || {
-            let pid = me.host.now().map(|h| h.0).or_else(vr::running);
-            let with = pid.and_then(vr::environment);
-            if let Some(pid) = pid {
-                vr::end(pid);
-            }
-            if start {
-                me.begin(with);
-            }
-            let (pid, runtime) = (vr::running(), vr::runtime());
-            me.set(|n| {
-                (n.busy, n.pid, n.runtime) = (None, pid, runtime);
-                if start && pid.is_none() && n.trouble.is_none() {
-                    n.trouble = Some(vr::why());
+            let mut s = me.session.lock().unwrap_or_else(|e| e.into_inner());
+            let done = what(&me, &mut s);
+            {
+                let mut n = me.now.lock().unwrap();
+                n.ending = false;
+                if busy.is_some() {
+                    n.busy = None;
                 }
-            });
+                if let Err(why) = done && why != STOPPED {
+                    n.trouble = Some(why);
+                }
+            }
+            me.publish(&s);
         });
+    }
+
+    fn launch(&self, s: &mut Session) -> Result<(), String> {
+        let config = self.now.lock().unwrap().config.clone();
+        s.launch(&config, wait_for)?;
+        let (bridge, own, found) = {
+            let mut n = self.now.lock().unwrap();
+            n.troubles.clear();
+            let state = |p| n.parts.get(&p).map_or(State::None, |l| l.state);
+            // SteamVR starts Halcyon by itself then.
+            let own = config.runtime == Runtime::SteamVr && state(Part::SteamVr) == State::On;
+            (state(parts::bridge()), own, n.plugins.clone())
+        };
+        for p in found.iter().filter(|p| !p.after && config.has(&p.id)) {
+            if let Err(why) = s.start_plugin(p, wait_for) {
+                self.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
+            }
+        }
+        if config.has(HALCYON) && first(bridge).is_none() && !own && vr::running().is_none() {
+            self.begin(None);
+        }
+        s.learn();
+        Ok(())
+    }
+
+    /// What starts when VR has ended.
+    fn after(&self) -> Vec<Plugin> {
+        let n = self.now.lock().unwrap();
+        n.plugins.iter().filter(|p| p.after && n.config.has(&p.id)).cloned().collect()
+    }
+
+    fn halt(&self, s: &mut Session) {
+        self.end();
+        s.stop(&self.after());
+        self.now.lock().unwrap().ending = false;
+    }
+
+    /// Changes what the user has chosen. It is saved a moment later. Only on the main thread.
+    fn choose(&self, change: impl FnOnce(&mut Config)) {
+        self.set(|n| change(&mut n.config));
+        self.unsaved.store(true, Ordering::SeqCst);
+        let again = glib::timeout_add_local_once(SAVES, || {
+            SAVE.take();
+            if let Some(app) = APP.get() {
+                app.save();
+            }
+        });
+        if let Some(before) = SAVE.replace(Some(again)) {
+            before.remove();
+        }
+    }
+
+    fn save(&self) {
+        if !self.unsaved.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        let config = self.now.lock().unwrap().config.clone();
+        if let Err(e) = config.save(&self.settings) {
+            log::warn!("the settings can't be saved: {e}");
+            self.set(|n| n.trouble = Some(e));
+        }
+    }
+
+    fn plugin(self: &Arc<Self>, id: String, on: bool) {
+        self.choose(|c| c.plugin(&id, on));
+        let n = self.now.lock().unwrap().clone();
+        if id == HALCYON {
+            if on && n.runtime.is_some() && n.pid.is_none() {
+                self.work(None, |me, _| { me.begin(None); Ok(()) });
+            } else if !on && (n.pid.is_some() || self.host.now().is_some()) {
+                self.work(None, |me, _| { me.end(); Ok(()) });
+            }
+            return;
+        }
+        self.set(|n| drop(n.troubles.remove(&id)));
+        let Some(p) = n.plugins.into_iter().find(|p| p.id == id) else { return };
+        if !on {
+            self.work(None, move |_, s| { s.stop_plugin(&id); Ok(()) });
+        } else if n.runtime.is_some() && !p.after {
+            self.work(None, move |me, s| {
+                if let Err(why) = s.start_plugin(&p, wait_for) {
+                    me.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
+                }
+                Ok(())
+            });
+        }
+    }
+
+    /// The devices and their batteries, while somebody looks at them.
+    fn watch(&self) {
+        let mut link: Option<Link> = None;
+        loop {
+            std::thread::sleep(if link.is_some() || !self.seen.load(Ordering::SeqCst) { LOOKS } else { LOOKS / 4 });
+            let up = { self.now.lock().unwrap().runtime == Some(Runtime::Monado) };
+            if !up || !self.seen.load(Ordering::SeqCst) {
+                link = None;
+                continue;
+            }
+            if link.is_none() {
+                let monado = runtime::monado(&self.shared);
+                link = Link::new(monado.as_ref().and_then(|m| m.service.parent()?.parent()));
+            }
+            let roles = self.steamvr.as_deref().map(devices::roles).unwrap_or_default();
+            match link.as_ref().and_then(|l| l.read(&roles)) {
+                Some((devices, headset)) => {
+                    if let (Some(h), Ok(mut s)) = (headset, self.session.try_lock()) {
+                        s.headset(&h);
+                    }
+                    if self.now.lock().unwrap().devices != devices {
+                        self.set(|n| n.devices = devices);
+                    }
+                }
+                None => link = None,
+            }
+        }
+    }
+}
+
+/// The window has changed by itself, such as to another page.
+pub fn refresh() {
+    if let Some(app) = APP.get() {
+        app.refresh();
     }
 }
 
 /// Only on the main thread.
 pub fn act(what: Act) {
     let Some(app) = APP.get() else { return };
+    let busy = app.now.lock().unwrap().busy;
     match what {
-        Act::Go => app.change(true),
-        Act::Exit => app.change(false),
+        Act::Launch => app.work(Some(Vr::Starting), |me, s| me.launch(s)),
+        Act::Stop if busy == Some(Vr::Starting) => STOP.store(true, Ordering::SeqCst),
+        Act::Stop => app.work(Some(Vr::Stopping), |me, s| { me.halt(s); Ok(()) }),
+        Act::Restart => app.work(Some(Vr::Starting), |me, s| { me.halt(s); me.launch(s) }),
+        Act::RestartHalcyon => app.work(None, |me, _| {
+            let with = me.end();
+            me.now.lock().unwrap().ending = false;
+            me.begin(with);
+            Ok(())
+        }),
+        Act::Plugin(id, on) => app.plugin(id, on),
+        Act::Runtime(r) => {
+            app.now.lock().unwrap().trouble = None;
+            app.choose(|c| c.runtime = r);
+        }
+        Act::OpenVr(o) => {
+            app.choose(|c| c.openvr = Some(o));
+            let ours = app.now.lock().unwrap().started.as_ref().is_some_and(|s| s.runtime == Runtime::Monado);
+            // Games look at it when they start, so it is right for the next one.
+            if ours {
+                app.work(None, move |me, s| s.point_openvr(runtime::openvr(o, &me.shared).as_deref()));
+            }
+        }
+        Act::Value(key, value) => app.choose(|c| c.set(key, value)),
+        Act::Variables(all) => app.choose(|c| c.variables = all),
+        Act::Reset(advanced) => app.choose(|c| c.reset(advanced)),
         Act::Recall => app.host.recall(),
         Act::Data => open(&app.data),
         Act::Set(part, want) => {
@@ -305,12 +625,20 @@ pub fn act(what: Act) {
         }
         Act::Cancel(id) => app.jobs.get().into_iter().for_each(|j| j.cancel(id)),
         Act::Retry(id) => app.jobs.get().into_iter().for_each(|j| j.retry(id)),
-        Act::Quit if app.active() => {
+        Act::Quit => {
+            let jobs = app.view().jobs.iter().filter(|j| !matches!(j.state, Job::Failed(_))).count();
+            let vr = app.ours();
+            if jobs == 0 && !vr {
+                quit();
+            }
             show(None);
-            let n = app.view().jobs.iter().filter(|j| !matches!(j.state, Job::Failed(_))).count().max(1);
-            WINDOW.with_borrow(|w| w.iter().for_each(|w| w.ask_quit(n)));
+            WINDOW.with_borrow(|w| w.iter().for_each(|w| w.ask_quit(jobs, vr)));
         }
-        Act::Quit | Act::QuitNow => quit(),
+        Act::QuitNow => {
+            // It may take a while until VR has ended.
+            WINDOW.with_borrow(|w| w.iter().for_each(Window::hide));
+            thread("quit", || quit());
+        }
     }
 }
 
@@ -334,7 +662,14 @@ fn on_signals() {
     });
 }
 
-fn quit() {
+fn quit() -> ! {
+    if let Some(app) = APP.get() {
+        app.save();
+        if app.ours() {
+            STOP.store(true, Ordering::SeqCst);
+            app.halt(&mut app.session.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
     if let Some(j) = APP.get().and_then(|a| a.jobs.get()) {
         j.stop_all();
     }
@@ -367,11 +702,11 @@ pub fn closing() -> bool {
     if app.now.lock().unwrap().tray == Some(true) {
         return true;
     }
-    if !v.running && !app.active() {
+    if !v.running && v.vr == Vr::Off && !app.active() {
         quit();
     }
     app.away.store(true, Ordering::SeqCst);
-    app.tell("The launcher stays open", "It ends when Halcyon and its jobs do. Start it again to see it.");
+    app.tell("The launcher stays open", "It ends when VR and its jobs do. Start it again to see it.");
     true
 }
 
@@ -425,8 +760,11 @@ impl Owner for App {
     fn chosen(&self, id: i32) {
         on_main(move || match id {
             SHOW => show(None),
-            GO => act(Act::Go),
-            EXIT => act(Act::Exit),
+            GO => {
+                let off = APP.get().is_some_and(|a| a.view().vr == Vr::Off);
+                act(if off { Act::Launch } else { Act::Stop });
+            }
+            HALCYON_AGAIN => act(Act::RestartHalcyon),
             RECALL => act(Act::Recall),
             QUIT => act(Act::Quit),
             id if id > CANCEL => act(Act::Cancel((id - CANCEL) as u64)),
@@ -441,7 +779,7 @@ impl Owner for App {
     fn menu(&self) -> Vec<Item> {
         {
             let mut n = self.now.lock().unwrap();
-            (n.pid, n.runtime) = (vr::running(), vr::runtime());
+            (n.pid, n.runtime) = (vr::running(), runtime::running());
         }
         menu(&self.view())
     }
@@ -465,13 +803,19 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         bus: bus.clone(),
         root: places.root.clone(),
         data: places.own_data(),
+        shared: places.data.clone(),
+        settings: Config::file(&places.config),
+        steamvr: places.steamvr(),
         begun: Instant::now(),
         host: Host::default(),
         jobs: OnceLock::new(),
         tray: OnceLock::new(),
-        now: Mutex::default(),
+        now: Mutex::new(Now { config: Config::load(&Config::file(&places.config)), ..Now::default() }),
+        session: Mutex::new(Session::new(&places)),
         asks,
+        unsaved: AtomicBool::new(false),
         told: AtomicBool::new(false),
+        seen: AtomicBool::new(false),
         away: AtomicBool::new(false),
     });
     let _ = APP.set(app.clone());
@@ -482,7 +826,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
     let changed = move || {
         // An older crash is of no interest when it runs again.
         if me.host.now().is_some() {
-            me.now.lock().unwrap().trouble = None;
+            me.now.lock().unwrap().troubles.remove(HALCYON);
         }
         me.refresh();
         let _ = me.asks.send(Ask::Look);
@@ -491,11 +835,16 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
     server.serve(socket).map_err(|e| format!("no socket: {e}"))?;
 
     let me = app.clone();
+    thread("devices", move || me.watch());
+    let me = app.clone();
+    // Nobody tells of the end of what an earlier launcher has started.
+    let adopted = app.session.lock().unwrap().started();
     let mut parts = Parts::new(places, bus.clone());
     thread("parts", move || loop {
         me.look(&parts);
         // Halcyon may still be ending, or a part waits for another program to do so.
-        let soon = parts.waits() || (me.now.lock().unwrap().pid.is_some() && me.host.now().is_none());
+        let earlier = adopted.is_some() && me.now.lock().unwrap().started == adopted;
+        let soon = earlier || parts.waits() || (me.now.lock().unwrap().pid.is_some() && me.host.now().is_none());
         let ask = if soon { asked.recv_timeout(LOOKS) } else { asked.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         match ask {
             Ok(Ask::Set(part, want)) => {
@@ -525,25 +874,38 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
 mod tests {
     use super::*;
 
-    fn now(bridge: State, runtime: Option<&'static str>) -> Now {
-        Now { runtime, parts: [(parts::bridge(), Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
+    const ALL: There = There { monado: true, steamvr: true, openvr: [true; 2] };
+
+    fn now(bridge: State, runtime: Option<Runtime>) -> Now {
+        Now { runtime, there: ALL, parts: [(parts::bridge(), Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
     }
 
     #[test]
-    fn it_says_what_is_to_be_done_first() {
-        let say = |n: &Now| {
-            let v = view(n, None, vec![]);
-            (v.sub.0, v.go)
-        };
-        let bridge = parts::bridge().name();
-        assert_eq!(say(&now(State::On, Some("Monado"))), ("Monado is ready".into(), Go::Ready));
-        assert_eq!(say(&now(State::On, None)), ("Start Monado or SteamVR first".into(), Go::No));
-        assert_eq!(say(&now(State::None, Some("Monado"))), (format!("Install the {bridge} first"), Go::No));
-        assert_eq!(say(&now(State::Wait, Some("Monado"))), ("Log out to finish".into(), Go::No));
-        assert_eq!(say(&Now { busy: Some("Starting"), ..now(State::On, Some("Monado")) }).1, Go::Busy);
-        // It can be ended and started again, whatever is missing.
-        let v = view(&Now { pid: Some(1), ..now(State::Off, None) }, None, vec![]);
-        assert_eq!((v.running, v.sub.1, v.go), (true, true, Go::Ready));
+    fn it_says_what_is_missing() {
+        let n = now(State::On, None);
+        let v = view(&n, None, vec![]);
+        assert!(v.can_launch() && v.notice.is_none() && v.plugins[0].trouble.is_none());
+        let none = Now { there: There { monado: false, ..ALL }, ..n.clone() };
+        let v = view(&none, None, vec![]);
+        assert_eq!((v.can_launch(), v.notice), (false, Some("Monado isn't installed".into())));
+        // Halcyon needs its bridge; the rest of VR doesn't.
+        let v = view(&now(State::None, None), None, vec![]);
+        assert_eq!((v.can_launch(), v.plugins[0].trouble.clone()), (true, Some(format!("Install the {} first", parts::bridge().name()))));
+        // One that was started elsewhere can't be ended here.
+        assert_eq!(view(&now(State::On, Some(Runtime::Monado)), None, vec![]).vr, Vr::On(false));
+    }
+
+    #[test]
+    fn a_change_needs_a_restart() {
+        let started = Some(Started { runtime: Runtime::Monado, with: BTreeMap::new() });
+        let mut n = Now { started, ..now(State::On, Some(Runtime::Monado)) };
+        assert!(!view(&n, None, vec![]).stale);
+        n.config.set("XRT_LOG", Some("info".into()));
+        assert!(view(&n, None, vec![]).stale);
+        n.config.reset(true);
+        assert!(!view(&n, None, vec![]).stale);
+        n.config.runtime = Runtime::SteamVr;
+        assert!(view(&n, None, vec![]).stale);
     }
 
     #[test]
@@ -553,20 +915,21 @@ mod tests {
         assert_eq!(shown(&n), [true, false, true, true, true]);
         n.parts.insert(parts::all()[1], Look { state: State::Off, ..Look::default() });
         assert_eq!(shown(&n), [true; 5]);
-        // Whether that one is on has nothing to do with starting here.
-        assert_eq!(view(&Now { runtime: Some("Monado"), ..n }, None, vec![]).go, Go::No);
     }
 
     #[test]
     fn the_menu_has_what_can_be_done() {
         let told = halcyon_jobs::wire::Now { runtime: "Monado".into(), windows: 2 };
         let job = |id, state| Shown { id, label: format!("{id}.mp4"), state };
-        let v = view(&now(State::On, None), Some(&told), vec![job(4, Job::Running(None)), job(5, Job::Failed("x".into()))]);
+        let started = Some(Started { runtime: Runtime::Monado, with: BTreeMap::new() });
+        let v = view(&Now { started, ..now(State::On, Some(Runtime::Monado)) }, Some(&told), vec![job(4, Job::Running(None)), job(5, Job::Failed("x".into()))]);
         let m = menu(&v);
         let labels: Vec<_> = m.iter().map(|i| (i.label.as_str(), i.enabled)).collect();
-        assert_eq!(labels, [("Show launcher", true), ("Restart Halcyon", true), ("Exit Halcyon", true), ("Recall windows", true), ("Jobs (1)", true), ("", true), ("Quit", true)]);
+        assert_eq!(labels, [("Show launcher", true), ("Stop VR", true), ("Restart Halcyon", true), ("Recall windows", true), ("Jobs (1)", true), ("", true), ("Quit", true)]);
         assert_eq!(m[4].inside, [Item::new(CANCEL + 4, "Cancel 4.mp4", true)]);
         let off = menu(&view(&now(State::On, None), None, vec![]));
-        assert_eq!(off.iter().filter(|i| !i.enabled).count(), 3, "launch, recall and jobs");
+        assert_eq!((off[1].label.as_str(), off[1].enabled), ("Launch VR (Monado)", true));
+        assert_eq!(off.iter().filter(|i| !i.enabled).count(), 2, "recall and jobs");
+        assert!(!menu(&view(&now(State::On, Some(Runtime::Monado)), None, vec![]))[1].enabled, "it is somebody else's");
     }
 }

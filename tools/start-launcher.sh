@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts Halcyon's launcher, or shows its window if it runs already: from there Halcyon is started,
-# connected with the desktop, Envision and SteamVR, and its jobs can be seen. Halcyon itself starts
+# Starts Halcyon's launcher, or shows its window if it runs already: from there VR and Halcyon are
+# started, Halcyon is connected with the desktop, Envision and SteamVR, and its jobs can be seen. Halcyon itself starts
 # with tools/halcyon-host-run.sh.
 set -euo pipefail
 root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"

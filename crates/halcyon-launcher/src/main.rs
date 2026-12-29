@@ -1,11 +1,16 @@
-//! Halcyon's launcher: a window and a tray icon to start Halcyon and set it up. It also does the
-//! work that must not end when VR does. There is only one: starting it again shows its window.
+//! Halcyon's launcher: a window and a tray icon to start VR with Halcyon and other plugins, and to
+//! set them up. It also does the work that must not end when VR does. There is only one: starting it again shows its window.
 
 mod app;
+mod config;
+mod devices;
 mod icon;
 mod jobs;
 mod parts;
+mod plugins;
+mod runtime;
 mod server;
+mod settings;
 mod tray;
 mod vr;
 mod window;
