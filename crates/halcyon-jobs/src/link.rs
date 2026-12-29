@@ -1,7 +1,7 @@
 //! Halcyon's side: work goes to the launcher if that runs, and is done here if not.
 
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::convert::facts::Facts;
@@ -9,6 +9,8 @@ use crate::convert::program::{Stop, Trouble};
 use crate::convert::settings::Settings;
 use crate::convert::work::Going;
 use crate::make::{Placed, Way};
+use crate::temp::Temp;
+use crate::unpack::{self, Step};
 use crate::wire::{Files, First, Heard, Job, Line, Next, Say, VERSION};
 
 const TURN: Duration = Duration::from_millis(50);
@@ -72,6 +74,21 @@ impl Launcher {
     pub fn convert(&self, path: PathBuf, settings: Settings, facts: Option<Facts>) -> Option<Conversion> {
         self.give(Job::Convert { path, settings, facts }).map(Conversion)
     }
+
+    /// Unpacks an archive into a folder among the temporary files. Not for a frame loop, and for a
+    /// thread that does nothing else: see [`unpack::unpack`].
+    pub fn unpack(&self, path: &Path, temp: &Temp, reserve: u64, stop: &Stop, report: &mut dyn FnMut(Step)) -> Result<PathBuf, Trouble> {
+        let Some(line) = self.give(Job::Unpack { path: path.into() }) else {
+            return unpack::unpack(&unpack::open(path)?, path.file_name().unwrap_or_default(), temp, reserve, stop, report);
+        };
+        let made = wait(line, stop, &mut |say| if let Say::Unpacking(s) = say { report(s) })?;
+        // It was done before it heard of that.
+        if stop.asked() {
+            temp.discard(made);
+            return Err(Trouble::Stopped);
+        }
+        Ok(made)
+    }
 }
 
 /// One that the launcher has. Without this it goes on.
@@ -79,25 +96,33 @@ pub struct Conversion(Line);
 
 impl Conversion {
     /// Waits for its end.
-    pub fn wait(mut self, stop: &Stop, report: &mut dyn FnMut(Going)) -> Result<PathBuf, Trouble> {
-        let mut told = false;
-        loop {
-            if stop.asked() && !told {
-                told = true;
-                let _ = self.0.say(&Next::Stop);
+    pub fn wait(self, stop: &Stop, report: &mut dyn FnMut(Going)) -> Result<PathBuf, Trouble> {
+        wait(self.0, stop, &mut |say| match say {
+            Say::Going { finishing: true, .. } => report(Going::Finishing),
+            Say::Going { part, .. } => report(Going::On(part)),
+            _ => {}
+        })
+    }
+}
+
+/// Waits for the result of a job. `going`: all that is said before that.
+fn wait(mut line: Line, stop: &Stop, going: &mut dyn FnMut(Say)) -> Result<PathBuf, Trouble> {
+    let mut told = false;
+    loop {
+        if stop.asked() && !told {
+            told = true;
+            let _ = line.say(&Next::Stop);
+        }
+        match line.hear(Some(TURN)) {
+            Heard::Said(Say::Made { file }) => {
+                let _ = line.say(&Next::Got);
+                return Ok(file);
             }
-            match self.0.hear(Some(TURN)) {
-                Heard::Said(Say::Going { finishing: true, .. }) => report(Going::Finishing),
-                Heard::Said(Say::Going { part, .. }) => report(Going::On(part)),
-                Heard::Said(Say::Made { file }) => {
-                    let _ = self.0.say(&Next::Got);
-                    return Ok(file);
-                }
-                Heard::Said(Say::Failed(why)) => return Err(Trouble::Said(why)),
-                Heard::Said(Say::Stopped) => return Err(Trouble::Stopped),
-                Heard::Said(Say::Taken | Say::Placed { .. }) | Heard::Quiet => {}
-                Heard::Ended => return Err(if told { Trouble::Stopped } else { Trouble::say(LOST) }),
-            }
+            Heard::Said(Say::Failed(why)) => return Err(Trouble::Said(why)),
+            Heard::Said(Say::Stopped) => return Err(Trouble::Stopped),
+            Heard::Said(say) => going(say),
+            Heard::Quiet => {}
+            Heard::Ended => return Err(if told { Trouble::Stopped } else { Trouble::say(LOST) }),
         }
     }
 }

@@ -22,6 +22,9 @@ impl World for Room {
     fn videos(&self) -> PathBuf {
         self.dir.join("Videos/Halcyon")
     }
+    fn downloads(&self) -> PathBuf {
+        self.dir.join("Downloads/Halcyon")
+    }
 }
 
 struct Bench {
@@ -172,6 +175,65 @@ fn it_can_be_cancelled_from_both_sides() {
     until("empty", || !b.jobs.active());
     let left = std::fs::read_dir(b.dir.join("temporary/halcyon")).map_or(0, Iterator::count);
     assert_eq!((left, b.told().len()), (0, 0), "nothing is left behind");
+}
+
+impl Bench {
+    /// `album.tar` with a folder of so many files.
+    fn archive(&self, files: usize, bytes: usize) -> PathBuf {
+        let album = self.dir.join("Album");
+        std::fs::create_dir(&album).unwrap();
+        (0..files).for_each(|n| std::fs::write(album.join(n.to_string()), vec![1; bytes]).unwrap());
+        assert!(Command::new("tar").arg("-C").arg(&self.dir).args(["-cf"]).arg(self.dir.join("album.tar")).arg("Album").status().unwrap().success());
+        self.dir.join("album.tar")
+    }
+
+    fn unpacked(&self) -> usize {
+        std::fs::read_dir(self.dir.join("temporary/halcyon")).map_or(0, Iterator::count)
+    }
+}
+
+#[test]
+fn an_archive_is_unpacked_here_and_its_folder_given_back() {
+    let b = Bench::new("unpack");
+    let (archive, temp) = (b.archive(3, 10), Temp::spawn(b.dir.join("temporary")));
+    let mut steps = 0;
+    let made = b.launcher().unpack(&archive, &temp, 0, &Stop::default(), &mut |_| steps += 1).unwrap();
+    assert!(steps > 0 && temp.holds(&made) && made.ends_with("Album"), "{made:?}");
+    assert_eq!(std::fs::read_dir(&made).unwrap().count(), 3);
+    until("empty", || !b.jobs.active());
+    assert!(b.jobs.shown().is_empty() && b.told().is_empty() && archive.exists());
+    let gone = b.launcher().unpack(&b.dir.join("none.zip"), &temp, 0, &Stop::default(), &mut |_| {});
+    assert_eq!(gone, Err(Trouble::say("The archive can't be opened")));
+    // Without a launcher, the same.
+    let alone = Launcher::none().unpack(&archive, &temp, 0, &Stop::default(), &mut |_| {}).unwrap();
+    assert!(temp.holds(&alone) && alone.ends_with("Album"));
+}
+
+#[test]
+fn an_archive_that_is_cancelled_leaves_nothing() {
+    let b = Bench::new("unpack-cancel");
+    let (archive, temp, stop) = (b.archive(200, 1 << 20), Temp::spawn(b.dir.join("temporary")), Stop::default());
+    let r = b.launcher().unpack(&archive, &temp, 0, &stop, &mut |_| stop.now());
+    assert_eq!(r, Err(Trouble::Stopped));
+    until("clean", || !b.jobs.active() && b.unpacked() == 0);
+    // From the launcher's side.
+    let line = b.give(Job::Unpack { path: archive });
+    b.jobs.0.list.lock().unwrap().1.iter().for_each(|e| drop(e.to.send(Event::Cancel)));
+    until("clean", || !b.jobs.active() && b.unpacked() == 0);
+    drop(line);
+    assert!(b.told().is_empty() && !b.room.downloads().exists());
+}
+
+#[test]
+fn an_archive_goes_on_when_halcyon_is_gone() {
+    let b = Bench::new("unpack-gone");
+    drop(b.give(Job::Unpack { path: b.archive(50, 1 << 20) }));
+    until("kept", || b.room.downloads().join("Album").exists());
+    until("told", || b.told() == ["Album is ready"]);
+    assert_eq!(std::fs::read_dir(b.room.downloads().join("Album")).unwrap().count(), 50);
+    // What went wrong is still there to see.
+    drop(b.give(Job::Unpack { path: b.file("broken.zip", 100) }));
+    until("failed", || b.jobs.shown().iter().any(|s| s.label == "broken.zip" && matches!(s.state, State::Failed(_))));
 }
 
 #[test]

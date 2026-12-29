@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::convert::facts::Facts;
 use crate::convert::settings::Settings;
 use crate::make::{self, Placed, Way};
+use crate::unpack::Step;
 
 /// Both have to have the same. Without that, Halcyon does its work itself.
 pub const VERSION: u32 = 1;
@@ -171,6 +172,11 @@ pub enum Job {
         settings: Settings,
         facts: Option<Facts>,
     },
+    /// Into a folder among the temporary files: see [`crate::unpack`].
+    Unpack {
+        #[serde(with = "paths::one")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -217,6 +223,8 @@ pub enum Say {
     Taken,
     /// It is being done; how much of it, if that is known.
     Going { part: Option<f32>, finishing: bool },
+    /// The same of an archive.
+    Unpacking(Step),
     Placed {
         #[serde(with = "paths::pairs")]
         done: Vec<(PathBuf, PathBuf)>,

@@ -1,12 +1,13 @@
-//! Work on files that must not end when VR does: video conversions, and copying and moving files.
-//! Halcyon and its launcher share this crate. The launcher does the work ([`wire`] is how it is
-//! asked), and without a launcher Halcyon does it itself, with the same code.
+//! Work on files that must not end when VR does: video conversions, unpacking archives, and copying
+//! and moving files. Halcyon and its launcher share this crate. The launcher does the work ([`wire`]
+//! is how it is asked), and without a launcher Halcyon does it itself, with the same code.
 
 pub mod choice;
 pub mod convert;
 pub mod link;
 pub mod make;
 pub mod temp;
+pub mod unpack;
 pub mod wire;
 
 /// Where the extension begins, dot included: at the end, if there is none.

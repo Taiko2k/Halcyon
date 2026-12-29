@@ -832,6 +832,10 @@ impl World for App {
     fn videos(&self) -> PathBuf {
         glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(|| glib::home_dir().join("Videos")).join("Halcyon")
     }
+
+    fn downloads(&self) -> PathBuf {
+        glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(|| glib::home_dir().join("Downloads")).join("Halcyon")
+    }
 }
 
 impl Owner for App {

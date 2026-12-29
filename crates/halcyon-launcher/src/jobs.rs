@@ -1,6 +1,6 @@
-//! The jobs: conversions, one at a time, and copying and moving files, each at once. A job goes on
-//! when who asked for it is gone. Then a new video is kept in the user's folder for videos, and
-//! what went wrong stays in the list.
+//! The jobs: conversions, one at a time, and unpacking archives and copying and moving files, each at
+//! once. A job goes on when who asked for it is gone. Then a new video is kept in the user's folder
+//! for videos, what was unpacked in the one for downloads, and what went wrong stays in the list.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use halcyon_jobs::convert::settings::Settings;
 use halcyon_jobs::convert::work::{self, Going, Shop};
 use halcyon_jobs::make::{self, Way};
 use halcyon_jobs::temp::Temp;
+use halcyon_jobs::unpack::{self, Step};
 use halcyon_jobs::wire::{Files, Heard, Job, Line, Next, Say};
 
 /// One that is over sooner is never seen.
@@ -47,13 +48,15 @@ enum Work {
     Files(Files),
     /// The open file is the same video under any name.
     Convert { file: Arc<File>, path: PathBuf, settings: Settings, facts: Option<Facts> },
+    /// So is this the same archive.
+    Unpack { file: Arc<File>, path: PathBuf },
 }
 
 impl Work {
     fn label(&self) -> String {
         match self {
             Work::Files(f) => f.label(),
-            Work::Convert { path, .. } => make::shown(path),
+            Work::Convert { path, .. } | Work::Unpack { path, .. } => make::shown(path),
         }
     }
 }
@@ -96,12 +99,17 @@ pub trait World: Send + Sync {
     fn tell(&self, title: &str, text: &str);
     /// Where videos go that nobody waits for.
     fn videos(&self) -> PathBuf;
+    /// The same for what was in archives.
+    fn downloads(&self) -> PathBuf;
 }
 
 struct Inner {
     list: Mutex<(u64, Vec<Entry>)>,
     world: Arc<dyn World>,
     conversions: Sender<Turn>,
+    temp: Temp,
+    /// So much stays free on the disk, bytes.
+    reserve: u64,
 }
 
 #[derive(Clone)]
@@ -110,8 +118,9 @@ pub struct Jobs(Arc<Inner>);
 impl Jobs {
     pub fn new(world: Arc<dyn World>, temp: Temp, reserve: u64) -> Self {
         let (conversions, turns) = mpsc::channel();
-        thread("conversions", move || convert_all(&turns, &temp, reserve));
-        Self(Arc::new(Inner { list: Mutex::default(), world, conversions }))
+        let shared = temp.clone();
+        thread("conversions", move || convert_all(&turns, &shared, reserve));
+        Self(Arc::new(Inner { list: Mutex::default(), world, conversions, temp, reserve }))
     }
 
     pub fn shown(&self) -> Vec<Shown> {
@@ -160,14 +169,16 @@ impl Jobs {
     /// Takes a job from a connection, and stays with it to its end.
     pub fn take(&self, job: Job, mut line: Line) {
         let work = match job {
-            Job::Files(f) => Work::Files(f),
-            Job::Convert { path, settings, facts } => match work::open(&path) {
-                Ok(file) => Work::Convert { file: Arc::new(file), path, settings, facts },
-                Err(t) => {
-                    let _ = line.say(&Say::Taken).and_then(|()| line.say(&failed(t)));
-                    return;
-                }
-            },
+            Job::Files(f) => Ok(Work::Files(f)),
+            Job::Convert { path, settings, facts } => work::open(&path).map(|file| Work::Convert { file: Arc::new(file), path, settings, facts }),
+            Job::Unpack { path } => unpack::open(&path).map(|file| Work::Unpack { file: Arc::new(file), path }),
+        };
+        let work = match work {
+            Ok(w) => w,
+            Err(t) => {
+                let _ = line.say(&Say::Taken).and_then(|()| line.say(&failed(t)));
+                return;
+            }
         };
         let (id, stop, events) = self.add(&work);
         if line.say(&Say::Taken).is_err() {
@@ -219,6 +230,23 @@ impl Jobs {
                     let _ = to.send(Event::Work(Say::Placed { done, problem }));
                 });
             }
+            Work::Unpack { file, path } => {
+                let (file, path, stop, temp, reserve) = (file.clone(), path.clone(), stop.clone(), self.0.temp.clone(), self.0.reserve);
+                thread("job-unpack", move || {
+                    let mut last = None;
+                    let mut report = |s: Step| {
+                        if last.is_none_or(|l: Instant| l.elapsed() >= SAYS) {
+                            last = Some(Instant::now());
+                            let _ = to.send(Event::Work(Say::Unpacking(s)));
+                        }
+                    };
+                    let made = unpack::unpack(&file, path.file_name().unwrap_or_default(), &temp, reserve, &stop, &mut report);
+                    let last = made.map_or_else(failed, |file| Say::Made { file });
+                    if let Err(mpsc::SendError(Event::Work(Say::Made { file }))) = to.send(Event::Work(last)) {
+                        temp.discard(file);
+                    }
+                });
+            }
         }
         (id, stop, events)
     }
@@ -256,7 +284,7 @@ impl Jobs {
                 events.recv().map_err(|_| ())
             };
             match event {
-                Ok(Event::Work(say @ Say::Going { part, .. })) => {
+                Ok(Event::Work(say @ (Say::Going { part, .. } | Say::Unpacking(Step { part, .. })))) => {
                     waiting = false;
                     if !stop.asked() {
                         self.state(id, State::Running(part));
@@ -309,8 +337,13 @@ impl Jobs {
             world.tell(&format!("{label} failed"), why);
         };
         match last {
+            // It was done before it heard that it isn't wanted.
+            Say::Made { file } if stop.asked() => {
+                self.0.temp.discard(file);
+                self.leave(id);
+            }
             Say::Made { file } => {
-                let folder = world.videos();
+                let folder = if matches!(work, Work::Unpack { .. }) { world.downloads() } else { world.videos() };
                 let made = std::fs::create_dir_all(&folder).map_err(|e| make::why(&e));
                 let placed = made.and_then(|()| match make::give(&folder, std::slice::from_ref(&file), &mut Way::new(&Stop::default(), &mut |_, _| {})) {
                     (done, _) if !done.is_empty() => Ok(make::shown(&done[0].1)),

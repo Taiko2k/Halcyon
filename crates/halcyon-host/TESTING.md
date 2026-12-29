@@ -307,6 +307,20 @@ draws the objects. In the headset:
 - [ ] File objects are wide and a bit smaller. The name is readable, the rings, the three dots, the player and the menu are where you expect them, and several beside each other don't touch.
 - [ ] Point at an object from afar and hold the trigger: it follows the laser and turns gently to face you. Close to you, or held with the grip, it keeps its angle. Is the speed right?
 
+### Extracting archives
+
+`HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host unpacking_pictures -- --ignored` draws the strip in all its states.
+Zip, 7z, tar (also with gz, bz2, xz or zst) and single files in gz, bz2, xz or zst can be extracted. In the headset:
+
+- [ ] The menu of an archive has Extract, on a file object and in the file manager. That of a `.rar`, a `.deb` or another file has not.
+- [ ] Extract: a low strip comes out beside it, with the bar along its upper edge, the count of files and the percentage. The name is readable, and the cross is easy to hit.
+- [ ] When it is done, the strip folds down into a folder with a yellow border and a clock. An archive with a single folder gives that folder, any other one gives a folder with the archive's name.
+- [ ] Hold the strip while it works, and let go: it stays in your hand as it becomes the folder, and doesn't fly away when thrown.
+- [ ] Put the folder into the file manager: it moves there. The archive is still where it was.
+- [ ] A large archive: everything stays smooth, and the launcher's window has the job. The cross ends it, and so does the launcher.
+- [ ] End Halcyon in the middle of a large one: the launcher goes on, and the folder is in `Halcyon` in your folder for downloads, with a notification.
+- [ ] An archive with a password: a red strip with a lock says so, until you press the cross. The same for a damaged one, with another sign.
+
 ### Audio and video files
 
 Without a headset: a build with `--features test-gizmo` puts the files in `HALCYON_TEST_FILES` (separated by `:`) into

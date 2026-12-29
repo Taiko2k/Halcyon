@@ -18,7 +18,7 @@ pub const RESERVE: u64 = 500 << 20;
 /// Longer side of the picture on the gizmo, px.
 const PICTURE: u32 = 480;
 const TRIES: usize = 4;
-const FULL: &str = "Not enough space on the disk";
+pub(crate) const FULL: &str = "Not enough space on the disk";
 
 /// All that a conversion needs besides the video.
 #[derive(Clone)]
@@ -97,7 +97,7 @@ pub fn picture(file: &File, facts: &Facts, can: &Can, stop: &Stop) -> Option<(Ve
 }
 
 /// Bytes that are free where this folder is.
-fn free(folder: &Path) -> Option<u64> {
+pub(crate) fn free(folder: &Path) -> Option<u64> {
     let path = CString::new(folder.as_os_str().as_bytes()).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0).then(|| s.f_bavail * s.f_frsize)

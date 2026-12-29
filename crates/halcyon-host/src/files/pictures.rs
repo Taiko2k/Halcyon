@@ -332,3 +332,32 @@ fn cost_of_the_live_preview() {
     println!("drawing the panel with a new image of {w} x {h}: {}", ms(&mut new));
     println!("the same panel again: {}", ms(&mut same));
 }
+
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn unpacking_pictures() {
+    use halcyon_jobs::unpack::{LOCKED, Step};
+    let out = from("HALCYON_GIZMO_OUT");
+    let mut r = Rig::new();
+    let icons = r.files.icons.clone();
+    let size = Vec2::new(960.0, 480.0);
+    let mut prims = vec![ground(size)];
+    let step = |part, files, of| Some(Step { part, files, of });
+    let shows = [
+        (None, None, 0),
+        (step(Some(0.45), 96, Some(214)), None, 0),
+        (step(Some(0.72), 1312, None), None, 0),
+        (step(Some(0.0), 0, None), Some(LOCKED), 0),
+        (step(Some(0.6), 31, Some(214)), Some("Not enough space on the disk"), 0),
+        (step(Some(1.0), 214, Some(214)), None, 3),
+        (step(Some(1.0), 214, Some(214)), None, 7),
+        (step(Some(1.0), 214, Some(214)), None, 11),
+        (step(Some(1.0), 214, Some(214)), None, 14),
+    ];
+    for (n, (step, trouble, fold)) in shows.into_iter().enumerate() {
+        let id = r.files.unpacking_shown("holiday pictures 2026.zip", step, trouble, fold);
+        put(&mut r, id, Vec2::new(170.0 + 310.0 * (n % 3) as f32, 80.0 + 150.0 * (n / 3) as f32), &mut prims);
+        r.files.objects.clear();
+    }
+    save(prims, size, &icons, &out.join("unpacking.png"));
+}

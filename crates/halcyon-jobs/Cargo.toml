@@ -10,3 +10,17 @@ log = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+# Archives (unpack.rs). All of them are read in Rust, but for zstd, which is built from its C source.
+# A zip with "lzma" or "xz" is rare, and there these don't limit the memory they take.
+zip = { version = "9.10", default-features = false, features = ["bzip2", "deflate-flate2", "deflate64", "zstd"] }
+# With "aes256" it can tell a protected archive from a damaged one.
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd", "zstd"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1.1"
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
+zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+# To make some.
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["aes256", "compress"] }

@@ -13,6 +13,7 @@ mod gizmo;
 mod gun;
 mod menu;
 pub mod player;
+pub mod unpack;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -100,7 +101,7 @@ impl Kind {
             | "psd" | "raw" | "dng" | "cr2" | "cr3" | "nef" | "arw" | "exr" => Kind::Image,
             "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "ogv" | "mpg" | "mpeg" | "wmv" => Kind::Video,
             "mp3" | "flac" | "ogg" | "oga" | "opus" | "wav" | "m4a" | "aac" | "wma" | "aiff" | "mid" | "midi" | "ape" | "tta" | "wv" => Kind::Audio,
-            "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "iso" | "deb" | "rpm" | "flatpak" | "appimage" => Kind::Archive,
+            "zip" | "tar" | "gz" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst" | "xz" | "bz2" | "zst" | "7z" | "rar" | "iso" | "deb" | "rpm" | "flatpak" | "appimage" => Kind::Archive,
             "rs" | "c" | "h" | "cpp" | "hpp" | "cc" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "java" | "kt" | "swift" | "rb" | "php" | "sh" | "fish" | "lua" | "cs"
             | "zig" | "html" | "css" | "scss" | "json" | "toml" | "yaml" | "yml" | "xml" | "qml" | "sql" | "glsl" | "frag" | "vert" | "wgsl" => Kind::Code,
             _ => Kind::Document,
@@ -150,6 +151,9 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "video" | "video-large" => "M3.5 5.5h17v13h-17zM10 9v6l5-3z",
         "audio" => "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM19 15.500a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z",
         "archive" => "M4 4h16v5H4zM5.500 9v11h13V9M10 13h4",
+        "extract" => "M4.500 13.500v6.500h15v-6.500M12 16V4M7.500 8.500L12 4l4.500 4.500",
+        "lock" => "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3",
+        "alert" => "M20.500 12a8.500 8.500 0 11-17 0 8.500 8.500 0 0117 0zM12 7.500v5.500M12 16.400h.01",
         "code" => "M8.500 7L3.500 12l5 5M15.500 7l5 5-5 5M13.500 5l-3 14",
         "crop" | "crop-tool" | "crop-large" => "M7 2.500V17h14.500M2.500 7H17v14.500",
         "turn-left" => "M9 4.500L4.500 9 9 13.500M4.500 9H14a5.500 5.500 0 010 11h-4",
@@ -194,7 +198,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }
     // Those of the nodes and the menu are shown small.
-    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
+    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:extract" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again") { 2.0 } else { 1.3 };
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='none' stroke='#fff' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     ))
@@ -285,6 +289,8 @@ pub struct View {
     pub save_lit: bool,
     /// A link to a web page: what it is called is its name, and its size the address.
     pub link: bool,
+    /// It is an archive that is being unpacked.
+    pub strip: Option<unpack::Strip>,
     /// It is a gizmo.
     pub face: Option<Face>,
 }
@@ -323,6 +329,9 @@ impl View {
         }
         if self.text.is_some() {
             return SHEET;
+        }
+        if let Some(s) = &self.strip {
+            return s.sheet();
         }
         if self.link {
             return LINK;
@@ -378,6 +387,9 @@ impl Look {
     pub fn sheets(&mut self, v: &View) -> [DisplayList; 3] {
         if let Some(f) = &v.face && let Some(c) = &f.crop {
             return self.crop_sheets(v, f, c);
+        }
+        if let Some(s) = &v.strip {
+            return self.strip_sheets(v, s);
         }
         let size = v.sheet() * PX;
         let sheet = Rect::new(0.0, 0.0, size.x, size.y);
@@ -666,6 +678,7 @@ mod tests {
             save: false,
             save_lit: false,
             link: false,
+            strip: None,
             face: None,
         }
     }
@@ -766,7 +779,7 @@ mod tests {
         for k in [Kind::Document, Kind::Image, Kind::Video, Kind::Audio, Kind::Archive, Kind::Code, Kind::Folder] {
             assert!(icon_svg(k.icon()).is_some(), "{k:?}");
         }
-        for id in ["link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "play", "pause", "again"] {
+        for id in ["extract", "lock", "alert", "link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "play", "pause", "again"] {
             assert!(icon_svg(&format!("file:{id}")).is_some(), "{id}");
         }
     }

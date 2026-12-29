@@ -16,6 +16,7 @@ pub const OPEN: &str = "halcyon.open";
 pub const SHOW: &str = "halcyon.show";
 pub const RENAME: &str = "halcyon.rename";
 pub const CROP: &str = "halcyon.crop";
+pub const EXTRACT: &str = "halcyon.extract";
 pub const COPY_LINK: &str = "halcyon.copy-link";
 pub const PUT_AWAY: &str = "halcyon.put-away";
 pub const CONTENTS: &str = "halcyon.contents";
@@ -104,6 +105,10 @@ pub fn own() -> Vec<Item> {
     let item = |id: &str, label: &str, icon: &str, panel| Item { id: id.into(), label: label.into(), icon: icon.into(), source: Source::Halcyon, applies: Applies::default(), panel };
     vec![
         item(OPEN, "Open", "file:open", None),
+        Item {
+            applies: Applies { kinds: vec![Kind::Archive], extensions: halcyon_jobs::unpack::EXTENSIONS.iter().map(|e| (*e).into()).collect(), single: true, ..Applies::default() },
+            ..item(EXTRACT, "Extract", "file:extract", None)
+        },
         item(SHOW, "Show in Files", "file:folder-small", None),
         Item { applies: Applies { single: true, ..Applies::default() }, ..item(RENAME, "Rename", "file:rename", Some(Panel::Text { title: "Rename".into(), confirm: "Rename".into(), start: None })) },
         Item {

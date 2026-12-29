@@ -128,7 +128,7 @@ impl Files {
             }
             (Stuff::Text(_) | Stuff::Folder(_), _) => n.carry = self.probe(),
             (Stuff::Gizmo(_), Node::Shot) => n.carry = self.probe(),
-            (Stuff::Link(_) | Stuff::Gizmo(_), _) => {}
+            (Stuff::Link(_) | Stuff::Unpacking(_) | Stuff::Gizmo(_), _) => {}
         }
         self.temp.used(&files);
         self.node = Some(n);

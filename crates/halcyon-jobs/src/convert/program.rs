@@ -70,8 +70,8 @@ fn trouble(e: &std::io::Error) -> Trouble {
     Trouble::say(if e.kind() == ErrorKind::NotFound { "ffmpeg isn't installed" } else { "ffmpeg can't be started" })
 }
 
-/// Before it has threads of its own, which take over what it has.
-fn last_in_line(pid: u32) {
+/// Before it has threads of its own, which take over what it has. 0: the thread that asks.
+pub(crate) fn last_in_line(pid: u32) {
     const PROCESS: i32 = 1;
     /// Only when nobody else wants the disk.
     const IDLE: i32 = 3 << 13;

@@ -69,6 +69,7 @@ mod target;
 pub mod text;
 #[cfg(test)]
 mod together;
+mod unpack;
 mod wire;
 
 use std::collections::{BTreeMap, HashMap};
@@ -270,6 +271,8 @@ enum Stuff {
     Text(TextBox),
     /// To a web page.
     Link(Link),
+    /// An archive that is being unpacked.
+    Unpacking(Box<unpack::Unpacking>),
     Gizmo(Box<Gizmo>),
 }
 
@@ -465,6 +468,7 @@ impl Object {
             Stuff::Files => return,
             Stuff::Folder(files) => About { kind: Kind::Folder, label: "Folder".into(), name, size: if files.is_empty() { "empty".into() } else { count(files.len(), "file") } },
             Stuff::Text(t) => About { kind: Kind::Document, label: "Text".into(), name, size: count(t.text().split_whitespace().count(), "word") },
+            Stuff::Unpacking(u) => About { kind: Kind::Archive, label: "Archive".into(), name: u.name.clone(), size: u.line() },
             Stuff::Link(l) => About { kind: Kind::Document, label: "Link".into(), name: l.lines().0, size: l.lines().1 },
             Stuff::Gizmo(g) => About { kind: Kind::Code, label: g.design.label.clone(), name: g.design.label.clone(), size: String::new() },
         };
@@ -484,7 +488,7 @@ impl Object {
             lit,
             node_lit,
             contents: self.has_contents().then_some(Glow::Idle),
-            node: self.body.real() && self.body.shot.is_none() && !matches!(self.stuff, Stuff::Link(_)),
+            node: self.body.real() && self.body.shot.is_none() && !matches!(self.stuff, Stuff::Link(_) | Stuff::Unpacking(_)),
             dots: (self.body.real() && self.body.shot.is_none()).then_some(dots),
             settings: None,
             mark: matches!(self.stuff, Stuff::Folder(_) | Stuff::Text(_)).then_some(Mark::Transient),
@@ -494,6 +498,7 @@ impl Object {
             save: self.show_save(),
             save_lit: false,
             link: matches!(self.stuff, Stuff::Link(_)),
+            strip: if let Stuff::Unpacking(u) = &self.stuff { Some(u.strip()) } else { None },
             face: None,
         }
     }
@@ -507,11 +512,11 @@ impl Object {
         self.describe();
         let mut view = self.view(false, [Glow::Idle; 2], Dots::Idle, self.page(None, &[]));
         view.face = self.face(0.0, &|_| Glow::Idle, None);
-        self.body.ports = view.face.as_ref().map(Face::ports).or(view.link.then(Vec::new));
+        self.body.ports = view.face.as_ref().map(Face::ports).or((view.link || view.strip.is_some()).then(Vec::new));
         self.body.contents = self.has_contents();
         self.body.settings = view.face.as_ref().and_then(Face::settings_up);
         self.body.half = view.half_m();
-        self.body.dots = view.face.as_ref().and_then(Face::dots).unwrap_or(Vec2::new(0.0, object::DOTS_UP_EM));
+        self.body.dots = view.face.as_ref().and_then(Face::dots).or(view.strip.as_ref().map(look::unpack::Strip::cross)).unwrap_or(Vec2::new(0.0, object::DOTS_UP_EM));
         self.body.around = view.face.as_ref().and_then(Face::around);
         self.body.gap = EM * if view.page.is_some() { FOLDER_GAP_EM } else if view.face.as_ref().is_some_and(|f| f.crop.is_some()) { crop::GAP_EM } else if view.expanded { THIN_GAP_EM } else { GAP_EM };
         if self.gun().is_some() {
@@ -528,7 +533,7 @@ impl Object {
             Stuff::Files => self.files.clone(),
             Stuff::Folder(files) => files.iter().map(|f| f.path.clone()).collect(),
             Stuff::Gizmo(g) => g.inputs.iter().flat_map(|i| if let gizmo::Value::Files(f) = &i.value { f.clone() } else { Vec::new() }).collect(),
-            Stuff::Text(_) | Stuff::Link(_) => Vec::new(),
+            Stuff::Text(_) | Stuff::Link(_) | Stuff::Unpacking(_) => Vec::new(),
         }
     }
 
@@ -697,8 +702,9 @@ pub struct Files {
     feel: Vec<Feel>,
     /// The runtime shows no models, only panels: the gun is a picture.
     pub flat_guns: bool,
-    /// It copies and moves files, so that this goes on without us.
+    /// It copies and moves files and unpacks archives, so that this goes on without us.
     launcher: Launcher,
+    unpacks: unpack::Work,
 }
 
 impl Files {
@@ -786,6 +792,7 @@ impl Files {
             tidied: f64::NEG_INFINITY,
             makers: Vec::new(),
             launcher: Launcher::none(),
+            unpacks: Default::default(),
             experimental: false,
             crops: Default::default(),
             jobs: 0,
@@ -999,7 +1006,7 @@ impl Files {
         if self.objects.len() >= MAX_OBJECTS
             // Never one with something in it that is nowhere else, or a gizmo.
             // One that plays goes last.
-            && let Some(o) = self.objects.iter_mut().filter(|(id, o)| o.body.holder().is_none() && o.body.real() && o.precious().is_none() && !o.busy && !matches!(o.stuff, Stuff::Gizmo(_)) && source.as_ref().is_none_or(|s| s.0 != **id)).map(|(_, o)| o).min_by_key(|o| o.show.as_ref().is_some_and(|s| s.wanted()))
+            && let Some(o) = self.objects.iter_mut().filter(|(id, o)| o.body.holder().is_none() && o.body.real() && o.precious().is_none() && !o.busy && !matches!(o.stuff, Stuff::Gizmo(_) | Stuff::Unpacking(_)) && source.as_ref().is_none_or(|s| s.0 != **id)).map(|(_, o)| o).min_by_key(|o| o.show.as_ref().is_some_and(|s| s.wanted()))
         {
             o.body.vanish(now);
         }
@@ -1271,7 +1278,7 @@ impl Files {
                         }
                     }
                 }
-                Stuff::Text(_) | Stuff::Link(_) => {}
+                Stuff::Text(_) | Stuff::Link(_) | Stuff::Unpacking(_) => {}
             }
         }
         named.into_iter().for_each(|id| self.look_up(id));
@@ -1302,6 +1309,7 @@ impl Files {
         self.step_handoff();
         self.follow(now);
         self.finish_desk(now);
+        self.run_unpacks();
         self.listen();
         self.prepare();
         self.follow_quests();
@@ -1631,7 +1639,7 @@ impl Files {
             Stuff::Folder(all) => Subject::Folder(name, all.iter().map(|e| e.path.clone()).collect()),
             Stuff::Text(t) => Subject::Text(name, written(t)),
             Stuff::Link(l) => Subject::Link(l.title.clone(), l.address.clone()),
-            Stuff::Gizmo(_) => Subject::Gizmo(name),
+            Stuff::Gizmo(_) | Stuff::Unpacking(_) => Subject::Gizmo(name),
         })
     }
 
@@ -1754,7 +1762,7 @@ impl Files {
             }
             o.body.release(Some(self.eye));
             o.sent_by = Some(hand);
-            if o.precious().is_some() || matches!(o.stuff, Stuff::Gizmo(_)) {
+            if o.precious().is_some() || matches!(o.stuff, Stuff::Gizmo(_) | Stuff::Unpacking(_)) {
                 // It is nowhere else, and doesn't fly away.
                 o.body.stay();
             }
@@ -1877,7 +1885,7 @@ impl Files {
         {
             self.back[hand] = None;
             let node = match &self.objects[&object].stuff {
-                Stuff::Link(_) => return true,
+                Stuff::Link(_) | Stuff::Unpacking(_) => return true,
                 Stuff::Gizmo(g) if !g.design.output || g.needs.is_some() => return true,
                 Stuff::Gizmo(_) => Node::Output,
                 _ => Node::Copy,
@@ -1898,7 +1906,8 @@ impl Files {
     // ---- the menu
 
     fn open_menu(&mut self, hand: usize, id: u32) {
-        let Some(o) = self.objects.get_mut(&id).filter(|o| !o.busy) else { return };
+        // What there is to do with an archive that is being unpacked is on it.
+        let Some(o) = self.objects.get_mut(&id).filter(|o| !o.busy && !matches!(o.stuff, Stuff::Unpacking(_))) else { return };
         o.note = None;
         let name = (o.about.name.clone(), o.about.kind == Kind::Folder);
         self.writing = None;
@@ -1961,6 +1970,7 @@ impl Files {
             }
             Stuff::Folder(_) | Stuff::Text(_) => menu::for_transient(o.precious()),
             Stuff::Link(_) => menu::for_link(),
+            Stuff::Unpacking(_) => Vec::new(),
             Stuff::Gizmo(g) => {
                 let mut items = menu::for_gizmo(&g.design.id, g.design.menu.iter().map(|m| [&m.id[..], &m.label, &m.icon]));
                 if let Some(warning) = o.precious() {
@@ -2197,6 +2207,8 @@ impl Files {
                 self.close_menu();
                 self.feel.push(Feel::Click(hand));
             }
+            // The cross: it ends it.
+            (Part::Dots, _) if matches!(self.objects[&id].stuff, Stuff::Unpacking(_)) => drop(self.dismiss_object(hand, id)),
             (Part::Dots, _) => self.open_menu(hand, id),
             (Part::Settings, _) => self.open_settings(hand, id, false),
             (Part::Button(i), _) => self.press_button(hand, id, i),
@@ -2275,6 +2287,9 @@ impl Files {
         let now = self.now;
         if item == menu::CROP {
             return self.crop_item(id);
+        }
+        if item == menu::EXTRACT {
+            return self.extract(id);
         }
         if item == menu::UNDO {
             return self.move_back(id);
@@ -2391,7 +2406,7 @@ impl Files {
             _ if self.menu.as_ref().is_some_and(|m| m.0 == *id) => HeldPress::Select,
             Stuff::Text(_) => HeldPress::Write,
             Stuff::Gizmo(_) => HeldPress::Run,
-            Stuff::Link(_) => return None,
+            Stuff::Link(_) | Stuff::Unpacking(_) => return None,
             _ => HeldPress::Toggle,
         }))
     }

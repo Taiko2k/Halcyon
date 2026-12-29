@@ -184,6 +184,7 @@ impl Files {
             (_, Stuff::Files) if b.is_folder() => Fit::Yes,
             (_, Stuff::Text(_)) => no("A text can't take files"),
             (_, Stuff::Link(_)) => no("A link can't take files"),
+            (_, Stuff::Unpacking(_)) => no("Wait until it is extracted"),
             _ => no("A file can't take files"),
         }
     }
@@ -259,7 +260,7 @@ pub(super) fn takes(input: &Input, from: &Object) -> bool {
             all => input.design.takes == Takes::Files && !all.is_empty() && all.iter().all(|f| input.design.accepts(super::preview::at_first(std::slice::from_ref(f), None).kind, f)),
         },
         Stuff::Text(_) => input.design.accepts_text(),
-        Stuff::Folder(_) | Stuff::Link(_) | Stuff::Gizmo(_) => false,
+        Stuff::Folder(_) | Stuff::Link(_) | Stuff::Unpacking(_) | Stuff::Gizmo(_) => false,
     }
 }
 

@@ -130,6 +130,7 @@ impl Files {
                 Stuff::Folder(_) => "temporary folder",
                 Stuff::Text(_) => "temporary text",
                 Stuff::Link(_) => "link to a web page",
+                Stuff::Unpacking(_) => "archive that is being unpacked",
                 Stuff::Gizmo(_) => "gizmo",
             };
             let pointed = self.over.contains(&Some(*id));
@@ -149,6 +150,7 @@ impl Files {
             Stuff::Text(t) => json!({ "id": id, "name": name, "temporary": true, "text": cut(t.text()) }),
             Stuff::Folder(f) => json!({ "id": id, "name": name, "temporary": true, "holds": list(&mut f.iter().map(|e| &e.path), f.len()) }),
             Stuff::Files => json!({ "id": id, "name": name, "on_the_disk": list(&mut o.files.iter(), o.files.len()), "unsaved_changes": o.text_dirty(), "hint": "read shows what is in it" }),
+            Stuff::Unpacking(u) => json!({ "id": id, "name": name, "state": u.line() }),
             Stuff::Link(l) => json!({ "id": id, "name": name, "title": l.title, "address": l.address }),
             Stuff::Gizmo(g) => {
                 let input = |i: &super::gizmo::Input| {
