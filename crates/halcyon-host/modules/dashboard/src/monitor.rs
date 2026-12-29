@@ -7,15 +7,17 @@ use serde_json::Value;
 /// One sample a second: the graphs show the last minute.
 const HISTORY: usize = 60;
 
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
 fn gib(b: f64) -> String {
-    format!("{:.1} GiB", b / (1024.0 * 1024.0 * 1024.0))
+    format!("{:.1} GiB", b / GIB)
 }
 
 /// What a temperature sensor's kernel driver measures, in plain words.
 fn sensor_name(driver: &str) -> &'static str {
     match driver {
         "k10temp" | "zenpower" | "coretemp" | "cpu_thermal" => "CPU",
-        "amdgpu" | "radeon" | "nouveau" | "nvidia" | "i915" | "xe" => "Graphics card",
+        "amdgpu" | "radeon" | "nouveau" | "nvidia" | "i915" | "xe" => "GPU",
         "nvme" | "drivetemp" => "Storage",
         "spd5118" | "jc42" | "ee1004" => "Memory",
         d if d.starts_with("iwlwifi") || d.starts_with("mt7") || d.starts_with("ath") || d.starts_with("rtw") => "Wi-Fi",
@@ -53,9 +55,9 @@ impl Meter {
     fn title(self) -> &'static str {
         match self {
             Meter::Cpu => "CPU",
-            Meter::Gpu => "Graphics card",
+            Meter::Gpu => "GPU",
             Meter::Memory => "Memory",
-            Meter::Vram => "Graphics memory",
+            Meter::Vram => "VRAM",
         }
     }
     /// The load, 0..=1.
@@ -75,7 +77,7 @@ impl Meter {
             Meter::Vram => (&s["gpu"]["vram_used"], &s["gpu"]["vram_total"]),
             Meter::Cpu | Meter::Gpu => return "Last minute".into(),
         };
-        used.as_f64().zip(total.as_f64()).map(|(u, t)| format!("{} of {}", gib(u), gib(t))).unwrap_or_else(|| "—".into())
+        used.as_f64().zip(total.as_f64()).map(|(u, t)| format!("{:.1} / {}", u / GIB, gib(t))).unwrap_or_else(|| "—".into())
     }
 }
 
@@ -131,7 +133,7 @@ impl Monitor {
         let row = ui.add(parent, Div::new().row().items(Align::CENTER).gap(ui.dim("space.xl")));
         ui.label(row, "Temperatures", "card_title");
         if temps.is_empty() {
-            ui.label(row, if s.is_null() { "Waiting for readings" } else { "No readings available" }, "card_help");
+            ui.label(row, if s.is_null() { "Loading…" } else { "No sensors found" }, "card_help");
         }
         for (name, c) in temps {
             let part = ui.add(row, Div::new().row().items(Align::CENTER).gap(ui.dim("space.sm")));
@@ -153,7 +155,7 @@ mod tests {
     #[test]
     fn sensors_get_plain_names_and_the_hottest_wins() {
         let temps = json!([{"name": "nvme", "c": 40.0}, {"name": "k10temp", "c": 61.0}, {"name": "nvme", "c": 52.0}, {"name": "amdgpu", "c": 55.0}]);
-        assert_eq!(temperatures(&temps), [("Storage", 52.0), ("CPU", 61.0), ("Graphics card", 55.0)]);
+        assert_eq!(temperatures(&temps), [("Storage", 52.0), ("CPU", 61.0), ("GPU", 55.0)]);
     }
 
     #[test]

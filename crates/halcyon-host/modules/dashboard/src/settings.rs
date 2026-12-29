@@ -218,16 +218,16 @@ impl Field {
 
     fn messages(self) -> (&'static str, Option<&'static str>) {
         match self {
-            Field::Sounds => ("settings-ui-sounds", Some("settings-ui-sounds-help")),
-            Field::KeySounds => ("settings-key-sounds", Some("settings-key-sounds-help")),
-            Field::HoverHaptics => ("settings-hover-haptics", Some("settings-hover-haptics-help")),
+            Field::Sounds => ("settings-ui-sounds", None),
+            Field::KeySounds => ("settings-key-sounds", None),
+            Field::HoverHaptics => ("settings-hover-haptics", None),
             Field::BlockGameInput => ("settings-block-input", Some("settings-block-input-help")),
             Field::ScreenshotShortcut => ("settings-screenshot", Some("settings-screenshot-help")),
             Field::WebCovers => ("settings-web-covers", Some("settings-web-covers-help")),
             Field::DisableGripDrag => ("settings-disable-grip-drag", Some("settings-disable-grip-drag-help")),
             Field::LocalAgents => ("settings-local-agents", Some("settings-local-agents-help")),
             Field::CloudAgents => ("settings-cloud-agents", Some("settings-cloud-agents-help")),
-            Field::Experimental => ("settings-experimental", Some("settings-experimental-help")),
+            Field::Experimental => ("settings-experimental", None),
         }
     }
 
@@ -323,7 +323,7 @@ pub struct Page {
     volume_sliders: Vec<(Id, Id, Volume)>,
     volume_drag: Option<(Hand, Id)>,
     over_game: bool,
-    /// The App UI scale slider: the desktop's selectable scales, the current one's
+    /// The App scale slider: the desktop's selectable scales, the current one's
     /// index, and the slider and its readout. The scale is applied when the slider is let go.
     ui_scales: Vec<f64>,
     ui_index: usize,
@@ -1527,7 +1527,7 @@ mod tests {
     fn app_ui_scale_slider_applies_when_let_go() {
         let mut p = opened();
         turn_to(&mut p, Tab::Display);
-        let r = p.page.ui_slider_rect().expect("the App UI scale slider");
+        let r = p.page.ui_slider_rect().expect("the App scale slider");
         let y = r.y + r.h * 0.5;
         let bridge = |out: &Output| -> Vec<(String, String)> {
             out.commands.iter().filter_map(|c| match &c.kind {

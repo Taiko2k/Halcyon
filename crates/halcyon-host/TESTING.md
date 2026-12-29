@@ -147,7 +147,7 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Release off a window.** Start dictating on a window, then point at the empty sky: the panel keeps showing the
       starting window and the text is typed there on release. Pointing at another window instead types into that one.
 - [ ] **Dictate into nothing.** Point at the empty sky for the whole dictation: after release the widget says "Not typed: the laser pointed at nothing".
-- [ ] **Experiments.** Settings, Experiments tab: with both kinds of agents off, there is no Agents tab; it appears as soon as one is on. Local agents (contained) offers Local, Cloud agents (uncontained) the others. Turning a kind off takes its orbs away; on again, they stay off until chosen.
+- [ ] **Experiments.** Settings, Experiments tab: with both kinds of agents off, there is no Agents tab; it appears as soon as one is on. Local agents offers Local, Cloud agents the others. Turning a kind off takes its orbs away; on again, they stay off until chosen.
 - [ ] **Several agents.** With Cloud agents on, Settings, Agents tab: switch two on. Each has an orb with a label (sign, name, status); the
       chosen one's label is outlined and only its bubbles show. Double-tap B with the laser on the other orb: the outline
       and the bubbles move to it. Tap and hold B: the widget names who hears you. Ask the second while the first is
@@ -247,7 +247,7 @@ players on its session bus. In the headset:
 - [ ] Play, pause, skip and drag the progress line. The time follows, also after seeking in the player itself.
 - [ ] Start a second and third player, then close the first: its bar fades out and the others slide down.
 - [ ] Is the third bar comfortable to look at, at the smallest and the largest window size?
-- [ ] Turn off **Load covers from the web**: a player that links to its covers shows its icon.
+- [ ] Turn off **Download album art**: a player that links to its covers shows its icon.
 
 ## File objects
 
@@ -402,7 +402,7 @@ scaffolds_tests` use a stand-in for ComfyUI, and `cargo test -p halcyon-host dec
 With a GPU, `HALCYON_GIZMO_OUT=DIR cargo test -p halcyon-host photo_printer_pictures -- --ignored` draws it as the headset
 does, in every state and during a launch, and `cost_of_the_photo_printer -- --ignored --nocapture` measures it.
 
-- [ ] The Comfy printer is in the drawer only while **Misc** is on under **Experiments** in the settings, and comes and goes at once with the switch.
+- [ ] The Comfy printer is in the drawer only while **Other experiments** is on under **Experiments** in the settings, and comes and goes at once with the switch.
 - [ ] Take the photo printer from the drawer on a profile without ComfyUI: the machine is dark, with an amber "?" in the window and the count, only Comfy is lit, and "Ask the agent" is open beside it.
 - [ ] Press it with a cloud agent chosen: it looks for an installation, then asks whether to use one or set one up. Answer by voice.
 - [ ] Drop ComfyUI's folder anywhere on the Comfy cartridge, then once more by a wire to its ring: the printer starts it and shows its models.

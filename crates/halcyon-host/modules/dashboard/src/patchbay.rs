@@ -53,7 +53,7 @@ const AMBER: Rgba = Rgba::new(255, 179, 107, 255);
 /// The most a microphone can be boosted, dB; the host's limit too.
 const MAX_BOOST: f32 = 30.0;
 /// The box a microphone's menu button opens.
-const BOOST_BOX: [f32; 2] = [272.0, 104.0];
+const BOOST_BOX: [f32; 2] = [272.0, 86.0];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Node {
@@ -684,7 +684,7 @@ impl Patchbay {
                 &mut self.ui,
                 panel,
                 if menu == Menu::Add {
-                    "No inactive nodes"
+                    "Nothing to add"
                 } else {
                     "No devices available"
                 },
@@ -753,9 +753,7 @@ impl Patchbay {
         shape(&mut self.ui, panel, Rect::new(x, 41.0, width, 2.0), 1.0, BORDER);
         shape(&mut self.ui, panel, Rect::new(x, 41.0, fill, 2.0), 1.0, AMBER);
         shape(&mut self.ui, panel, Rect::new(x + fill - 6.0, 36.0, 12.0, 12.0), 6.0, INK);
-        for (i, text) in ["Boosts this microphone past 100%.", "High values can distort and add noise."].into_iter().enumerate() {
-            label(&mut self.ui, panel, text, 12.0, 58.0 + i as f32 * 18.0, w - 16.0, 18.0, "patch_detail");
-        }
+        label(&mut self.ui, panel, "High values can add noise and distortion.", 12.0, 58.0, w - 16.0, 18.0, "patch_detail");
         self.targets.push((Rect::new(left - 10.0, rect.y + 30.0, width + 20.0, 24.0), Target::Boost(id, left, width)));
     }
 
