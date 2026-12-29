@@ -427,8 +427,8 @@ impl SubDock {
         row.into_iter().chain(self.button.map(|b| self.ui.rect(b))).map(Primitive::InputRegion)
     }
 
-    /// The panel's pose: the first disc under the app dock's first, right below the room for that
-    /// dock's tooltips, a hair in front of it.
+    /// The panel's pose: the first disc under the app dock's first, right below the launcher's
+    /// bottom, a hair in front of it.
     pub fn pose(l: &Launcher, size: [f32; 2]) -> Pose {
         let x = l.left - SIDE * MM + size[0] * MM * 0.5;
         let y = l.bottom + PAD * MM - size[1] * MM * 0.5;
