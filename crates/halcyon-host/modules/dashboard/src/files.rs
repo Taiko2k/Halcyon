@@ -1285,9 +1285,7 @@ impl Preview {
         let Some(poses) = poses.filter(|_| self.held.is_none()) else { return };
         let on = glam::Vec2::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y) * self.px_m();
         let (pos, rot) = self.shown_at(frame);
-        let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
-        let axis_z = (self.curve() > 0.0).then(|| halcyon_layout::spec::MAIN_AREA_OFFSET.z + self.curve());
-        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::Page { middle: page, axis_z }, now_ns).map(|g| (g, button));
+        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::ToHead, now_ns).map(|g| (g, button));
         if self.grab.is_some() {
             self.pointer = None;
             self.ui.pointer_leave();
@@ -1503,7 +1501,7 @@ impl Preview {
         (pos + rot * self.shift(), rot)
     }
 
-    /// In the middle: before that of the page and flush with it, or where the user has put it. It is
+    /// In the middle: before that of the page and flush with it, or where the user has put it, facing them. It is
     /// always the middle of what it shows that is there.
     fn center(&self, frame: &MainFrame) -> (glam::Vec3, glam::Quat) {
         let (at, rot) = self.moved.unwrap_or_else(|| {

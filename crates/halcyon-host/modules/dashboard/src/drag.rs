@@ -13,10 +13,6 @@ use halcyon_proto::{Hand, Pose, Poses};
 /// remaining angle in this time, whatever the frame rate.
 pub const TURN_TAU_S: f32 = 0.12;
 
-/// Up to the first angle from the middle of the page, as the head sees it, a panel is flush with the
-/// page, and from the second on it faces the head, rad. The page's edge is at about the second.
-const FLUSH: [f32; 2] = [0.2, 0.42];
-
 /// A panel is pushed and pulled between these distances from the hand, m.
 const NEAREST: f32 = 0.3;
 const FARTHEST: f32 = 4.0;
@@ -28,14 +24,6 @@ pub enum Tilt {
     Lean(f32),
     /// Faces the head, up and down as well.
     ToHead,
-    /// Flush with the dashboard's page while it is before the middle of that, as the head sees it, and
-    /// further out it turns towards the head.
-    Page {
-        /// The middle of the page.
-        middle: Vec3,
-        /// Where the axis is that the dashboard is bent around, and none if it is flat.
-        axis_z: Option<f32>,
-    },
 }
 
 /// A pose's position and laser direction in the anchor's frame.
@@ -47,12 +35,6 @@ pub fn in_anchor(poses: &Poses, p: Pose) -> Option<(Vec3, Vec3)> {
 
 /// The rotation of a panel at `pos` that turns it towards `head`: yaw, then the tilt, no roll.
 pub fn facing(pos: Vec3, head: Vec3, tilt: Tilt) -> Quat {
-    if let Tilt::Page { middle, axis_z } = tilt {
-        let flush = Quat::from_rotation_y(-axis_z.map_or(0.0, |z| pos.x.atan2(z - pos.z)));
-        let out = (pos - head).normalize_or_zero().dot((middle - head).normalize_or_zero()).clamp(-1.0, 1.0).acos();
-        let way = ((out - FLUSH[0]) / (FLUSH[1] - FLUSH[0])).clamp(0.0, 1.0);
-        return flush.slerp(facing(pos, head, Tilt::ToHead), way * way * (3.0 - 2.0 * way));
-    }
     let d = head - pos;
     let yaw = if d.x.abs() + d.z.abs() > 1e-4 { d.x.atan2(d.z) } else { 0.0 };
     let pitch = match tilt {
@@ -132,27 +114,6 @@ mod tests {
             head: Pose { pos: head.to_array(), rot: [0.0, 0.0, 0.0, 1.0] },
             hands: [None, Some(Pose { pos: hand.to_array(), rot: rot.to_array() })],
             anchor: Some(Pose::default()),
-        }
-    }
-
-    #[test]
-    fn before_the_page_it_is_flush_and_further_out_it_faces_the_head() {
-        let (head, middle) = (Vec3::new(0.0, 0.1, 1.2), Vec3::new(0.0, 0.3, -0.3));
-        for axis_z in [None, Some(2.7)] {
-            let tilt = Tilt::Page { middle, axis_z };
-            for pos in [Vec3::new(0.0, 0.28, -0.15), Vec3::new(0.15, 0.2, -0.1), Vec3::new(0.0, 0.35, -0.8)] {
-                let page = axis_z.map_or(Vec3::Z, |z| Vec3::new(-pos.x, 0.0, z - pos.z).normalize());
-                assert!((facing(pos, head, tilt) * Vec3::Z).distance(page) < 1e-5, "{pos}");
-            }
-            let pos = Vec3::new(0.9, 0.3, -0.1);
-            assert!((facing(pos, head, tilt) * Vec3::Z).distance((head - pos).normalize()) < 1e-5);
-            // From one to the other without a jump.
-            let mut was = facing(Vec3::new(0.0, 0.3, -0.1), head, tilt);
-            for i in 1..=90 {
-                let now = facing(Vec3::new(i as f32 * 0.01, 0.3, -0.1), head, tilt);
-                assert!((now * Vec3::Z).distance(was * Vec3::Z) < 0.04, "{i}");
-                was = now;
-            }
         }
     }
 
