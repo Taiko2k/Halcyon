@@ -10,6 +10,7 @@
 mod atlas;
 mod icons;
 mod loader;
+pub mod paper;
 mod pictures;
 
 use crate::display::*;

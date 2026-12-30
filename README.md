@@ -13,6 +13,7 @@ Halcyon Dashboard acts as a shell and window manager to use your computer as a V
  - Desktop apps go back to your desktop when you close VR.
  - Drag and drop files between windows and place them in 3D space.
  - Preview and manage files with the built in file manager.
+ - Read PDFs and EPUBs in the file preview, one or two pages at a time.
  - Organise files with the help of your local LLM.
  - Playspace move support.
  - Dictation support.

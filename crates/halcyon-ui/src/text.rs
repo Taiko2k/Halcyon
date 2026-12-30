@@ -106,7 +106,7 @@ impl Fonts {
         &self.table
     }
 
-    fn font_index(&self, id: fontdb::ID) -> Option<FontId> {
+    pub(crate) fn font_index(&self, id: fontdb::ID) -> Option<FontId> {
         self.ids
             .iter()
             .position(|i| *i == Some(id))

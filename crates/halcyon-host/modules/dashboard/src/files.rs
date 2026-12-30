@@ -728,6 +728,12 @@ struct File {
     film: bool,
     part: f32,
     length: Option<String>,
+    /// A document: at which page it is, or why it can't be read. `part` is how far that is.
+    reads: Option<String>,
+    /// Its pages that are open, from left to right, and whether that is two at a time; none: it has
+    /// only one.
+    pages: Vec<Image>,
+    two: Option<bool>,
     /// It is selected: the preview is in the middle, or on its way there.
     center: bool,
     /// For the controls there: the length of a film, s, whether it is not paused, and whether there
@@ -741,9 +747,16 @@ struct File {
 }
 
 impl File {
+    /// Two pages as one picture, px of the higher one.
+    fn spread(&self) -> Option<Image> {
+        let [a, b] = &self.pages[..] else { return None };
+        let h = a.h.max(b.h);
+        (a.h > 0.0 && b.h > 0.0).then(|| Image { id: a.id.clone(), w: a.w * h / a.h + b.w * h / b.h, h, hidden: false })
+    }
+
     /// All but what changes while it plays.
     fn shape(&self) -> Self {
-        Self { part: if self.part > 0.0 { 1.0 } else { 0.0 }, runs: false, curve: 0.0, ..self.clone() }
+        Self { part: if self.part > 0.0 { 1.0 } else { 0.0 }, reads: self.reads.as_ref().map(|_| String::new()), runs: false, curve: 0.0, ..self.clone() }
     }
 }
 
@@ -753,6 +766,7 @@ enum Key {
     Toggle,
     Next,
     Restart,
+    Pages,
 }
 
 /// What the trigger is held on.
@@ -827,9 +841,10 @@ fn facts_of(f: &File, part: f32) -> String {
     if let (true, Some(s)) = (f.center && f.film, f.seconds) {
         length = format!("{} / {length}", crate::media::time_text((s * 1000.0 * f64::from(part)) as u64));
     }
-    let wide = f.image.as_ref().is_none_or(|i| i.id == f.icon || i.w * (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h) >= 420.0);
+    let wide = f.spread().as_ref().or(f.image.as_ref()).is_none_or(|i| i.id == f.icon || i.w * (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h) >= 420.0);
     let day = f.date.split(',').next().filter(|_| (!f.film || f.icon == "file:audio") && wide).unwrap_or_default();
-    [&f.label, &length[..], &f.size, day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+    let page = f.reads.as_deref().unwrap_or_default();
+    [&f.label, page, &length[..], &f.size, day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
 }
 
 /// About where the user looks from, for the middle of the page.
@@ -1094,6 +1109,7 @@ impl Preview {
                         Key::Toggle => "toggle",
                         Key::Next => "next",
                         Key::Restart => "restart",
+                        Key::Pages => "pages",
                     };
                     out.commands.push(control(what, None));
                 }
@@ -1142,7 +1158,8 @@ impl Preview {
         let column = ui.add(panel, Div::new().w(LARGE_PICTURE[0]).col().items(side).no_shrink());
         let area = ui.add(column, Div::new().size(LARGE_PICTURE[0], LARGE_PICTURE[1]).no_shrink().col().items(side));
         ui.add(area, Div::new().grow(1.0));
-        let picture = f.image.as_ref().filter(|i| i.w > 0.0 && i.h > 0.0).map(|i| {
+        let spread = f.spread();
+        let picture = spread.as_ref().or(f.image.as_ref()).filter(|i| i.w > 0.0 && i.h > 0.0).map(|i| {
             let k = (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h);
             (i, i.w * k, i.h * k)
         });
@@ -1150,8 +1167,21 @@ impl Preview {
             // Images are fitted into the middle of a square.
             let long = w.max(h);
             let frame = ui.add(area, Div::new().size(w, h).no_shrink().clip().radius(long * LARGE_CORNER));
-            let middle = ui.add(frame, Div::new().abs(Some((w - long) * 0.5), Some((h - long) * 0.5), None, None).size(long, long));
-            ui.icon(middle, &image.id, long, image.hidden.then_some("#00000000"));
+            if spread.is_some() {
+                // Side by side, both as high.
+                let mut x = 0.0;
+                for p in &f.pages {
+                    let pw = p.w * h / p.h;
+                    let long = pw.max(h);
+                    let page = ui.add(frame, Div::new().abs(Some(x), Some(0.0), None, None).size(pw, h));
+                    let middle = ui.add(page, Div::new().abs(Some((pw - long) * 0.5), Some((h - long) * 0.5), None, None).size(long, long));
+                    ui.icon(middle, &p.id, long, None);
+                    x += pw;
+                }
+            } else {
+                let middle = ui.add(frame, Div::new().abs(Some((w - long) * 0.5), Some((h - long) * 0.5), None, None).size(long, long));
+                ui.icon(middle, &image.id, long, image.hidden.then_some("#00000000"));
+            }
             frame
         } else {
             // One that is still being read shows nothing, instead of an icon for a moment.
@@ -1161,14 +1191,14 @@ impl Preview {
         let w = picture.map_or(LARGE_ICON, |p| p.1);
         let line = ui.add(column, Div::new().size(w, 3.0).no_shrink().margin_xy(0.0, LARGE_STEP));
         let mut parts = Parts::default();
-        if f.film && (f.part > 0.0 || f.center) {
+        if (f.film || f.reads.is_some()) && (f.part > 0.0 || f.center) {
             let color = |c: &str| Fill::Solid(Rgba::from_hex(c).unwrap());
             ui.set_fill(line, Some(color("#FFFFFF38")));
             let shade = Shadow { offset: [0.0; 2], blur: HALO.1, spread: 1.0, color: HALO.0 };
             ui.add(line, Div::new().abs(Some(0.0), Some(0.0), None, None).size(w, 3.0).shadow(shade));
             parts.line = Some(line);
             parts.fill = Some(ui.add(line, Div::new().w_pct(0.0).h(3.0).fill(color(COPIES))));
-            parts.knob = f.center.then(|| ui.add(line, Div::new().abs(Some(0.0), Some(-5.5), None, None).size(14.0, 14.0).radius(7.0)));
+            parts.knob = (f.center && f.film).then(|| ui.add(line, Div::new().abs(Some(0.0), Some(-5.5), None, None).size(14.0, 14.0).radius(7.0)));
         }
         let text = ui.add(column, Div::new().col().items(side).no_shrink().gap(LARGE_STEP / 3.0));
         // A film without a still picture gets no narrower text when it starts.
@@ -1196,6 +1226,12 @@ impl Preview {
                     parts.keys.push((b, key));
                 }
             }
+        }
+        if let Some(two) = f.two.filter(|_| f.center) {
+            let middle = LARGE[0] - pad - w * 0.5;
+            let key = ui.button(panel, Div::new().abs(Some(middle - KEY * 0.5), Some(KEYS_TOP), None, None).size(KEY, KEY).radius(KEY * 0.5).center().fill(ui.fill("tile_bg")));
+            ui.icon(key, if two { "file:one-page" } else { "file:two-pages" }, 24.0, Some("icon"));
+            parts.keys.push((key, Key::Pages));
         }
         if f.center {
             let line = Div::new().abs(Some(LARGE[0] - pad + SIZE_X - 2.0), Some(top + LARGE_PICTURE[1] - SIZE_H), None, None).size(4.0, SIZE_H).radius(2.0);
@@ -1662,6 +1698,33 @@ mod tests {
         let mut first = film();
         first["previous"] = json!(false);
         assert_eq!(centered(first).parts.keys.iter().map(|k| k.1).collect::<Vec<_>>(), [Key::Toggle, Key::Next, Key::Restart], "at the first file");
+    }
+
+    #[test]
+    fn a_document_has_one_page_or_two_a_button_and_the_slider() {
+        let page = |id: &str| json!({ "id": id, "w": 200, "h": 300 });
+        let of = |says: &str, two: bool| {
+            let pages = if two { vec![page("cover:1"), page("cover:2")] } else { vec![page("cover:1")] };
+            json!({ "name": "a.pdf", "reads": says, "image": page("cover:1"), "pages": pages, "two": two, "part": 0.5 })
+        };
+        let mut p = centered(of("Page 3 of 9", false));
+        let one = p.parts.picture.unwrap();
+        assert!((one.w / one.h - 2.0 / 3.0).abs() < 0.01 && p.size_rect().is_some());
+        let at = key(&p, Key::Pages);
+        assert_eq!(click(&mut p, at), ["pages"]);
+        assert_eq!(click(&mut p, middle(one)), ["back"]);
+        assert!(facts_of(p.file.as_ref().unwrap(), 0.5).contains("Page 3 of 9"));
+        p.set_file(&large(true, of("Page 4 of 9", false))).unwrap();
+        assert!(!p.rebuild, "only the words change");
+        p.set_file(&large(true, of("Pages 4–5 of 9", true))).unwrap();
+        settle(&mut p);
+        let two = p.parts.picture.unwrap();
+        assert!((two.w / two.h - 4.0 / 3.0).abs() < 0.01);
+        let r = p.size_rect().unwrap();
+        assert!(click(&mut p, middle(r)).is_empty(), "the slider is beside both");
+        let mut single = of("Page 1 of 1", false);
+        single["two"] = json!(null);
+        assert!(centered(single).parts.keys.is_empty());
     }
 
     #[test]

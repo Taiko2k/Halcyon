@@ -60,6 +60,7 @@ pub mod object;
 pub mod player;
 mod playing;
 mod printer;
+mod reader;
 pub(crate) mod scaffolds;
 pub mod preview;
 mod shown;
@@ -1799,7 +1800,7 @@ impl Files {
     /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
     /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
     /// shows scrolls it. With a preview in the middle, right and left of the right one go through the
-    /// files. True: the stick is ours.
+    /// files, and back and forward turn the pages of a document. True: the stick is ours.
     pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
         let axis = |v: f32, was: i8| match v {
             v if v.abs() >= FLICK[0] => v.signum() as i8,
@@ -1875,7 +1876,7 @@ impl Files {
             }
             return true;
         }
-        if held.is_none() && self.preview_stick(hand, was.0, if level { now.0 } else { 0 }) {
+        if held.is_none() && self.preview_stick(hand, was, if level { (now.0, 0) } else { (0, now.1) }) {
             self.back[hand] = None;
             return true;
         }
