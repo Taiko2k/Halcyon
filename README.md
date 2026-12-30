@@ -101,20 +101,14 @@ On Touch controllers, the left `A` and `B` are `X` and `Y`.
  - Push thumb stick ⬆ to move the file to another surface
  - **OR** drag copy node to target location to copy
 
-## Uninstall
-
-1. In the launcher's menu, open **Setup**. Press the bin button beside each part you installed, and turn off **Menu entry**.
-2. Quit the launcher from its menu, and SteamVR and Envision if they run.
-3. In Halcyon's folder, run this to remove what is left. It asks before it deletes your settings, speech models and logs:
-
-   ```sh
-   tools/uninstall.py --purge
-   ```
-
-4. Delete Halcyon's folder. On GNOME, log out and back in.
-
-Your screenshots and videos are kept. Don't remove the extension in GNOME's Extensions app: that deletes files from Halcyon's folder. [More about uninstalling](BUILDING.md#uninstalling)
-
 ## Licence
 
 Halcyon is free software under the [GNU GPL, version 3 or later](LICENSE). The bundled fonts and OpenVR bindings have their own licences, which are beside them.
+
+## Uninstall
+
+1. In the launcher's menu, open **Setup**, press the bin button beside each installed part, and turn off **Menu entry**.
+2. Quit the launcher, SteamVR and Envision, then run `tools/uninstall.py --purge` in Halcyon's folder. It asks before it deletes your settings, speech models and logs.
+3. Delete the folder. On GNOME, log out and back in.
+
+Screenshots and videos are kept. [More details](BUILDING.md#uninstalling)
