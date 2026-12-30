@@ -130,8 +130,6 @@ const KEY: f32 = 28.0;
 const KEY_ICON: f32 = 15.0;
 const KEY_GAP: f32 = 6.0;
 const KEYS_STEP: f32 = 10.0;
-/// What counts of all that is below a picture in the middle: the line, the name and the facts of a photo.
-const LARGE_BELOW: f32 = 76.0;
 const KEYS_TOP: f32 = LARGE_PAD[1] + LARGE_PICTURE[1] + LARGE_STEP + 3.0 + KEYS_STEP;
 /// The line of a film can be taken hold of so far above and below it, px.
 const LINE_HOLD: f32 = 10.0;
@@ -1455,9 +1453,9 @@ impl Preview {
         ui.layout();
         let picture = ui.rect(shown);
         let (bar, words) = (ui.rect(line), ui.rect(text));
-        // In the middle, controls below it don't push a picture up: a film is where a photo would be.
-        let whole = Rect::new(picture.x, picture.y, picture.w, picture.h + LARGE_BELOW);
-        if let Some(r) = if f.center { Some(whole) } else { crate::model::hull([picture, bar, words]) } {
+        // In the middle only the picture counts, for its place and for how it faces the user: what is
+        // around it hangs on to it.
+        if let Some(r) = if f.center { Some(picture) } else { crate::model::hull([picture, bar, words]) } {
             self.offset_to = glam::Vec2::new(r.x + r.w * 0.5 - LARGE[0] * 0.5, r.y + r.h * 0.5 - LARGE[1] * 0.5);
         }
         // Down to the text, so that a click just beside a control does nothing.
@@ -2035,9 +2033,7 @@ mod tests {
     fn a_film_is_where_a_photo_would_be_whatever_is_below_it() {
         let at = |p: &Preview, (x, y): (f32, f32)| p.shown_at(&MainFrame::default()).0 - p.shift() + glam::Vec3::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y, 0.0) * p.px_m();
         let mut p = centered(json!({}));
-        // What is counted below a photo is what there is.
-        assert!((p.parts.text.unwrap().bottom() - p.parts.picture.unwrap().bottom() - LARGE_BELOW).abs() < 4.0, "{:?} {:?}", p.parts.text, p.parts.picture);
-        let below = |p: &Preview| { let r = p.parts.picture.unwrap(); at(p, (r.x + r.w * 0.5, r.y + (r.h + LARGE_BELOW) * 0.5)) };
+        let below = |p: &Preview| { let r = p.parts.picture.unwrap(); at(p, (r.x + r.w * 0.5, r.y + r.h * 0.5)) };
         let was = below(&p);
         for more in [json!({ "name": "b.png", "image": { "id": "cover:2", "w": 300, "h": 900 } }), json!({ "name": "a name that is so long that it takes two lines and is cut after that, as there is no room.png" }), json!({ "name": "c.txt", "image": null })] {
             // A film of that shape or name.
