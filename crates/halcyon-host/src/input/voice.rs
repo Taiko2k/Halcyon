@@ -283,6 +283,12 @@ impl VoiceCtl {
         self.cur.is_some()
     }
 
+    /// The file objects whose text a dictation goes to that isn't there yet.
+    pub fn sheets(&self) -> Vec<u32> {
+        let object = |j: &Job| if let Target::Sheet { object, .. } = j.target { Some(object) } else { None };
+        self.queue.iter().chain(&self.cur).filter_map(object).collect()
+    }
+
     /// Recording a dictation (not an agent request).
     pub fn dictating(&self) -> bool {
         self.cur.as_ref().is_some_and(|j| j.mode == Mode::Dictate)
@@ -607,6 +613,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         out
+    }
+
+    #[test]
+    fn a_text_waits_for_its_words_until_they_come() {
+        let mut v = VoiceCtl::fake("hello");
+        assert!(v.sheets().is_empty());
+        v.begin(Job::new(Mode::Dictate, Target::Sheet { object: 4, editor: 9 }, None, 1, "Text editor".into()));
+        assert_eq!(v.sheets(), [4]);
+        pump(&mut v, 700);
+        v.end();
+        assert!(!v.active());
+        assert_eq!(v.sheets(), [4], "still being transcribed");
+        assert_eq!(pump(&mut v, 800).len(), 1);
+        assert!(v.sheets().is_empty());
     }
 
     #[test]

@@ -700,6 +700,8 @@ pub struct Files {
     eye: Vec3,
     /// The grip button of this hand is ours until it is released.
     gripping: [bool; 2],
+    /// Texts that something dictated is still on its way to.
+    words_due: Vec<u32>,
     loader: Loader,
     look: Look,
     icons: Icons,
@@ -807,6 +809,7 @@ impl Files {
             flicked: [(0, 0); 2],
             eye: Vec3::ZERO,
             gripping: [false; 2],
+            words_due: Vec::new(),
             loader: Loader::spawn(),
             look: Look::new(),
             icons,
@@ -1702,7 +1705,11 @@ impl Files {
         true
     }
 
-    /// Dismiss the held object first, or the one at the end of the laser, if saved.
+    pub fn set_words_due(&mut self, texts: Vec<u32>) {
+        self.words_due = texts;
+    }
+
+    /// Dismiss the held object first, or the one at the end of the laser, if nothing is lost with it.
     pub fn dismiss(&mut self, hand: usize) -> bool {
         let held = self.objects.iter().find_map(|(id, o)| (o.body.holder() == Some(hand)).then_some(*id));
         held.or(self.over[hand]).is_some_and(|id| self.dismiss_with_back(hand, id))
@@ -1710,7 +1717,9 @@ impl Files {
 
     pub fn dismiss_with_back(&mut self, hand: usize, id: u32) -> bool {
         let Some(o) = self.objects.get(&id) else { return false };
-        if matches!(o.stuff, Stuff::Folder(_) | Stuff::Text(_)) || o.text_dirty() {
+        // What is only in memory goes while it is as it came: empty and without a name of its own.
+        let made = matches!(o.stuff, Stuff::Folder(_) | Stuff::Text(_)) && (o.precious().is_some() || o.given.is_some());
+        if made || o.text_dirty() || self.words_due.contains(&id) {
             return false;
         }
         self.dismiss_object(hand, id)
@@ -4271,6 +4280,44 @@ mod tests {
         r.files.take_feel();
         r.files.menu_key(0, id, Key::Select);
         assert_eq!((r.vanishing(id), r.files.take_feel()), (true, vec![Feel::Dismiss { hand: Some(0), pulse: true }]));
+    }
+
+    #[test]
+    fn the_button_dismisses_what_is_empty_and_unchanged() {
+        let mut r = Rig::new();
+        r.run(&[], 1);
+        let at = Vec3::new(0.0, 1.2, -1.0);
+        for gizmo in [gizmos::TEXT, gizmos::FOLDER] {
+            // Held, and at the end of the laser.
+            let id = r.taken(gizmo, at);
+            r.files.take_feel();
+            r.files.objects.get_mut(&id).unwrap().body.grip(1, HAND);
+            assert!(r.files.dismiss(1) && r.vanishing(id) && r.files.menu.is_none(), "{gizmo}");
+            assert_eq!(r.dismissals(), [(Some(1), true)]);
+            let id = r.taken(gizmo, at);
+            r.files.over[0] = Some(id);
+            assert!(r.files.dismiss(0) && r.vanishing(id), "{gizmo}");
+
+            let id = r.taken(gizmo, at);
+            r.files.objects.get_mut(&id).unwrap().given = Some("Plans".into());
+            assert!(!r.files.dismiss_with_back(1, id) && r.body(id).real(), "{gizmo} has a name");
+            r.files.objects.get_mut(&id).unwrap().given = None;
+            assert!(r.files.dismiss_with_back(1, id));
+        }
+
+        let text = r.taken(gizmos::TEXT, at);
+        r.files.set_words_due(vec![text]);
+        assert!(!r.files.dismiss_with_back(1, text), "words are on their way");
+        r.files.set_words_due(vec![]);
+        r.files.typed(&Typed::Text("x".into()));
+        assert!(!r.files.dismiss_with_back(1, text) && r.body(text).real() && r.files.menu.is_none());
+        r.files.typed(&Typed::Backspace);
+        assert!(r.files.dismiss_with_back(1, text) && r.vanishing(text), "empty again");
+
+        let folder = r.taken(gizmos::FOLDER, at);
+        let entry = Entry { path: "a.txt".into(), name: "a.txt".into(), kind: Kind::Document };
+        r.files.objects.get_mut(&folder).unwrap().stuff = Stuff::Folder(vec![entry]);
+        assert!(!r.files.dismiss_with_back(1, folder) && r.body(folder).real());
     }
 
     #[test]

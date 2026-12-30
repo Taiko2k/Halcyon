@@ -2533,6 +2533,7 @@ fn run_inner(
             let (t, wid, label) = capture_dictation(1);
             v.aim(t, wid, label);
         }
+        files.set_words_due(voice.as_ref().map(|v| v.sheets()).unwrap_or_default());
         let mut actions: Vec<(usize, Action)> = Vec::new();
         for (hand, a) in dev_actions.drain(..) {
             if matches!(a, Action::DictateStart | Action::AgentStart) {
