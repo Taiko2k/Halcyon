@@ -1240,7 +1240,7 @@ impl Files {
         let wire = self.node.as_ref().filter(|n| n.hand == hand && n.out.is_none());
         let fits = match (&o.stuff, wire) {
             (Stuff::Files, Some(_)) if action == Action::Copy => !o.busy,
-            (Stuff::Files, Some(n)) => !o.busy && !o.files.iter().any(|f| folder.starts_with(f) || !o.only_files && n.node != Node::Contents && f.parent() == Some(&folder)),
+            (Stuff::Files, Some(n)) => !o.busy && !o.files.iter().any(|f| folder.starts_with(f) || n.node != Node::Contents && f.parent() == Some(&folder)),
             (Stuff::Files, None) => self.may_move(id, &folder),
             (Stuff::Folder(_) | Stuff::Text(_), Some(_)) => !o.busy,
             (Stuff::Gizmo(_), Some(n)) => n.node == Node::Output,
@@ -1781,8 +1781,8 @@ mod tests {
             r.frame();
         }
         let ids = |r: &Rig| r.files.menu.as_ref().unwrap().1.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
-        use super::super::menu::{CONTENTS, OPEN, TRASH};
-        assert!(ids(&r).contains(&TRASH.to_string()) && !ids(&r).contains(&CONTENTS.to_string()));
+        use super::super::menu::{OPEN, TRASH};
+        assert!(ids(&r).contains(&TRASH.to_string()));
         let folder = r.files.browser.folder.clone();
         r.release();
         assert!(r.files.menu.is_some() && r.files.browser.folder == folder, "letting go does nothing more");

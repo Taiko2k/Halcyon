@@ -27,7 +27,7 @@ pub enum After {
     /// Files of an object went into the folder of another one.
     Put { object: u32, moved: bool, dismiss: bool },
     /// The files of a folder went somewhere without it, or back.
-    Contents { object: u32, moved: bool, back: bool },
+    Contents { object: u32, back: bool },
     /// A result went into the folder that its gizmo points to.
     Result { object: u32, gizmo: u32 },
     /// The last results of a gizmo were copied to where it points now.

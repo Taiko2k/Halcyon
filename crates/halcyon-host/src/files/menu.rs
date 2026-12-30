@@ -19,7 +19,6 @@ pub const CROP: &str = "halcyon.crop";
 pub const EXTRACT: &str = "halcyon.extract";
 pub const COPY_LINK: &str = "halcyon.copy-link";
 pub const PUT_AWAY: &str = "halcyon.put-away";
-pub const CONTENTS: &str = "halcyon.contents";
 pub const UNDO: &str = "halcyon.undo";
 pub const TRASH: &str = "halcyon.trash";
 /// Not an item: the name of a folder that is made in the one on the page.
@@ -118,12 +117,6 @@ pub fn own() -> Vec<Item> {
         item(PUT_AWAY, "Dismiss", "file:away", None),
         item(TRASH, "Trash", "file:trash", Some(Panel::Confirm { title: "Move to trash?".into(), detail: Some(Detail::Path) })),
     ]
-}
-
-/// Whether the files of a folder go somewhere without it.
-pub fn contents(only_files: bool) -> Item {
-    let label = if only_files { "Place whole folder" } else { "Place only the files" };
-    Item { id: CONTENTS.into(), label: label.into(), icon: "file:into".into(), source: Source::Halcyon, applies: Applies::default(), panel: None }
 }
 
 /// The last files that were moved go back.

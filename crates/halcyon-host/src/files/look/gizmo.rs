@@ -371,8 +371,9 @@ pub(super) fn port(x: f32, y: f32, glow: Glow, set: bool, flash: bool, input: bo
     let color = if glow == Glow::Dim { color.with_alpha(0.3) } else { color };
     let (lit, r) = (glow == Glow::Lit || flash, NODE_RADIUS_EM * PX);
     let shadow = Shadow { offset: [0.0, 0.0], blur: if lit { 9.0 } else { 4.0 }, spread: 1.0, color: color.with_alpha(match glow { _ if lit => 0.85, Glow::Dim => 0.0, _ => 0.4 }) };
-    out.push(disc(x, y, if lit { r * 1.3 } else { r }, if set || lit { color } else { DARK }, Some(Border { width: 2.2, color }), Some(shadow)));
     let icon = Rect::new(if input { x - r - 20.0 } else { x - 8.0 }, if input { y - 8.0 } else { y + r + 7.0 }, 16.0, 16.0);
+    // Dark behind the arrow, but not over the glow.
     out.push(disc(icon.x + 8.0, icon.y + 8.0, 11.0, DARK.with_alpha(0.7), None, None));
+    out.push(disc(x, y, if lit { r * 1.3 } else { r }, if set || lit { color } else { DARK }, Some(Border { width: 2.2, color }), Some(shadow)));
     out.push(Primitive::Image(Image { id: if input { "file:into" } else { "file:out" }.into(), rect: icon, tint: Some(if glow == Glow::Dim { color } else if lit { color } else { PALE }) }));
 }

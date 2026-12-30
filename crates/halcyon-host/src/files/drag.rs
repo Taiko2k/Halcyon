@@ -106,13 +106,13 @@ impl Files {
         let o = self.objects.get_mut(&id).unwrap();
         let files = o.files.clone();
         if o.holds_files() && matches!(node, Node::Copy | Node::Move | Node::Contents) {
-            let text = if node == Node::Contents { o.places_contents() } else { o.places(Some(node == Node::Move)) };
+            let text = if node == Node::Contents { o.places_contents() } else { o.places(node == Node::Move) };
             o.tell(&text, false, self.now, NOTE_S);
         }
         let o = &mut *o;
         match (&o.stuff, node) {
             // No app is told of them: Halcyon finds the folder, and puts them there itself.
-            (Stuff::Files, node) if o.only_files || node == Node::Contents => n.carry = self.probe(),
+            (Stuff::Files, node) if node == Node::Contents => n.carry = self.probe(),
             (Stuff::Files, Node::Copy) => {
                 n = n.offers();
                 self.arm(files.clone(), Action::Copy);
@@ -496,9 +496,6 @@ impl Files {
     /// Writes what a transient object holds into a folder; with `becomes` it is that from then on.
     pub(super) fn write_into(&mut self, id: u32, folder: PathBuf, becomes: bool) {
         let now = self.now;
-        if self.place_contents(id, &folder, becomes) {
-            return;
-        }
         let Some(o) = self.objects.get_mut(&id).filter(|o| !o.busy) else { return };
         let content = match &o.stuff {
             Stuff::Folder(files) => make::Content::Folder(files.iter().map(|f| f.path.clone()).collect()),
@@ -537,31 +534,18 @@ impl Files {
         }
     }
 
-    /// The files of a folder go into that one without it. False: it is to go as a whole.
-    pub(super) fn place_contents(&mut self, id: u32, folder: &std::path::Path, moved: bool) -> bool {
-        if !self.objects.get(&id).is_some_and(|o| o.only_files && o.holds_files()) {
-            return false;
-        }
-        self.send_contents(id, folder, moved);
-        true
-    }
-
     /// The Contents node: all that is in a folder moves into that one, and the folder stays.
     pub(super) fn empty_into(&mut self, id: u32, folder: PathBuf) {
-        self.send_contents(id, &folder, true);
-    }
-
-    fn send_contents(&mut self, id: u32, folder: &std::path::Path, moved: bool) {
         let now = self.now;
         let Some(o) = self.objects.get_mut(&id).filter(|o| o.holds_files() && !o.busy && o.moving.is_none()) else { return };
-        let (folder, from, some) = (folder.to_path_buf(), o.files.first().cloned(), match &o.stuff {
+        let (from, some) = (o.files.first().cloned(), match &o.stuff {
             Stuff::Folder(f) => f.iter().map(|e| e.path.clone()).collect(),
             _ => Vec::new(),
         });
         o.busy = true;
-        o.tell(if moved { "Moving" } else { "Copying" }, false, now, f64::INFINITY);
+        o.tell("Moving", false, now, f64::INFINITY);
         let launcher = self.launcher.clone();
-        self.desk.run(After::Contents { object: id, moved, back: false }, move || {
+        self.desk.run(After::Contents { object: id, back: false }, move || {
             // What is in it now, not when it was last looked at.
             let files = match &from {
                 Some(from) if folder.starts_with(from) => Err("It can't go into itself".into()),
@@ -570,7 +554,7 @@ impl Files {
             };
             match files {
                 Ok(files) => {
-                    let (done, problem) = launcher.files(Batch::Place { folder, files, moved });
+                    let (done, problem) = launcher.files(Batch::Place { folder, files, moved: true });
                     Did::Placed(done, problem)
                 }
                 Err(e) => Did::Placed(Vec::new(), Some(e)),
@@ -586,33 +570,31 @@ impl Files {
         o.busy = true;
         o.tell("Moving back", false, now, f64::INFINITY);
         let launcher = self.launcher.clone();
-        self.desk.run(After::Contents { object: id, moved: true, back: true }, move || {
+        self.desk.run(After::Contents { object: id, back: true }, move || {
             let (done, problem) = launcher.files(Batch::Back { moved });
             Did::Placed(done, problem)
         });
     }
 
-    pub(super) fn contents_placed(&mut self, id: u32, moved: bool, back: bool, done: Vec<(PathBuf, PathBuf)>, problem: Option<String>) {
+    pub(super) fn contents_placed(&mut self, id: u32, back: bool, done: Vec<(PathBuf, PathBuf)>, problem: Option<String>) {
         let now = self.now;
-        log::info!("[files] {} files of folder {id} {}", done.len(), if back { "moved back" } else if moved { "moved" } else { "copied" });
-        if moved {
-            done.iter().for_each(|(from, to)| self.now_at(from, to));
-        }
+        log::info!("[files] {} files of folder {id} {}", done.len(), if back { "moved back" } else { "moved" });
+        done.iter().for_each(|(from, to)| self.now_at(from, to));
         self.browser.touch();
         self.came_into(&done);
         let Some(o) = self.objects.get_mut(&id) else { return };
         o.busy = false;
         let count = if done.len() == 1 { "1 file".into() } else { format!("{} files", done.len()) };
-        let did = if back { "moved back" } else if moved { "moved. Undo is in the menu" } else { "copied" };
+        let did = if back { "moved back" } else { "moved. Undo is in the menu" };
         match problem {
             // How many did arrive counts, too.
-            Some(why) => o.tell(&format!("{why}. {count} {}", if moved { "moved" } else { "copied" }), true, now, PROBLEM_S),
+            Some(why) => o.tell(&format!("{why}. {count} moved"), true, now, PROBLEM_S),
             None => o.tell(&format!("{count} {did}"), false, now, NOTE_S),
         }
         if back {
             // Those that could not go back can be tried again.
             o.moved.retain(|(_, to)| !done.iter().any(|(from, _)| from == to));
-        } else if moved && !done.is_empty() {
+        } else if !done.is_empty() {
             o.moved = done;
         }
         if o.is_folder() {

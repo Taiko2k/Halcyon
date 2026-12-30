@@ -329,8 +329,6 @@ struct Object {
     covered: bool,
     /// Its kind as the disk has it.
     asked_kind: Option<Kind>,
-    /// Its files go somewhere without the folder.
-    only_files: bool,
     /// The files that were moved out of it last: from where, to where.
     moved: Vec<(PathBuf, PathBuf)>,
     /// An app was asked to move its files.
@@ -342,15 +340,11 @@ struct Object {
 }
 
 impl Object {
-    /// What its nodes do with it, or what one of them does.
-    fn places(&self, moved: Option<bool>) -> String {
+    /// What its copy or move node does with it.
+    fn places(&self, moved: bool) -> String {
         let (files, count) = self.counted();
-        let what = if self.only_files { format!("{files}, without the folder") } else if count { format!("the folder with {files}") } else { "the folder".into() };
-        match moved {
-            Some(true) => format!("Moves {what}"),
-            Some(false) => format!("Copies {what}"),
-            None => format!("Copy and Move take {what}"),
-        }
+        let what = if count { format!("the folder with {files}") } else { "the folder".into() };
+        format!("{} {what}", if moved { "Moves" } else { "Copies" })
     }
 
     /// The same for the node of what is in it.
@@ -1062,7 +1056,6 @@ impl Files {
             dealt: None,
             covered: false,
             asked_kind: None,
-            only_files: false,
             moved: Vec::new(),
             moving: None,
             show: None,
@@ -1187,7 +1180,7 @@ impl Files {
                     }
                     self.came_into(&done);
                 }
-                (After::Contents { object, moved, back }, Did::Placed(done, problem)) => self.contents_placed(object, moved, back, done, problem),
+                (After::Contents { object, back }, Did::Placed(done, problem)) => self.contents_placed(object, back, done, problem),
                 (After::Result { object, gizmo }, Did::Placed(done, problem)) => {
                     self.came_into(&done);
                     self.result_placed(object, gizmo, problem);
@@ -1974,9 +1967,6 @@ impl Files {
         if !o.moved.is_empty() {
             items.insert(at, menu::undo(o.moved.len()));
         }
-        if o.holds_files() && !o.menu_proxy {
-            items.insert(at, menu::contents(o.only_files));
-        }
         items
     }
 
@@ -2343,12 +2333,6 @@ impl Files {
             return;
         }
         let (job, text) = match item {
-            menu::CONTENTS => {
-                o.only_files = !o.only_files;
-                let text = o.places(None);
-                o.tell(&text, false, now, NOTE_S);
-                return self.feel.push(Feel::Click(hand));
-            }
             menu::OPEN => (Job::Open, "Opening"),
             menu::SHOW => (Job::Show, "Opening Files"),
             menu::TRASH => (Job::Trash, "Moving to trash"),
@@ -3778,17 +3762,8 @@ mod tests {
         std::fs::write(to.join("05.txt"), "theirs").unwrap();
         let folder = r.real(vec![from.clone()], Vec3::new(0.0, 1.2, -1.0));
         let items = |r: &Rig| r.files.menu_items(folder).into_iter().map(|i| i.label).collect::<Vec<_>>();
-        assert!(items(&r).contains(&"Place only the files".into()));
-        r.files.carry_out(0, folder, menu::CONTENTS);
-        assert!(items(&r).contains(&"Place whole folder".into()));
         let all = names(&from);
-        r.drop_probe(folder, Node::Copy, &to);
-        r.until(|f| !f.objects[&folder].busy);
-        assert_eq!((names(&from).len(), names(&to).len()), (101, 102));
-        std::fs::remove_dir_all(&to).unwrap();
-        std::fs::create_dir(&to).unwrap();
-        std::fs::write(to.join("05.txt"), "theirs").unwrap();
-        r.drop_probe(folder, Node::Move, &to);
+        r.drop_probe(folder, Node::Contents, &to);
         r.until(|f| !f.objects[&folder].busy);
         assert_eq!((names(&from).len(), names(&to).len()), (0, 102));
         assert_eq!(std::fs::read_to_string(to.join("05.txt")).unwrap(), "theirs");
@@ -3799,7 +3774,7 @@ mod tests {
         assert_eq!((names(&from), names(&to)), (all, vec!["05.txt".into()]), "each has its own name again");
         assert!(!items(&r).iter().any(|i| i.starts_with("Undo")));
         // Not into itself.
-        r.drop_probe(folder, Node::Move, &from.join("inner"));
+        r.drop_probe(folder, Node::Contents, &from.join("inner"));
         r.until(|f| !f.objects[&folder].busy);
         assert_eq!(names(&from).len(), 101);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3824,7 +3799,7 @@ mod tests {
         r.drop_probe(folder, Node::Contents, &to);
         r.until(|f| !f.objects[&folder].busy);
         assert_eq!((names(&from), names(&to)), (vec![], vec!["1.txt".to_string(), "2.txt".into(), "inner".into()]));
-        assert!(from.is_dir() && r.body(folder).real() && !r.files.objects[&folder].only_files);
+        assert!(from.is_dir() && r.body(folder).real());
         r.files.carry_out(0, folder, menu::UNDO);
         r.until(|f| !f.objects[&folder].busy);
         assert_eq!((names(&from).len(), names(&to).len()), (3, 0));
@@ -3864,8 +3839,7 @@ mod tests {
             r.files.remember(folder, id);
         }
         let to = r.real(vec![dir.join("to")], FAR);
-        r.files.carry_out(0, folder, menu::CONTENTS);
-        r.files.connect_wire(folder, Node::Move, to, None);
+        r.files.connect_wire(folder, Node::Contents, to, None);
         r.until(|f| !f.objects[&folder].busy);
         assert_eq!((names(&dir), names(&dir.join("to"))), (vec!["to".into()], vec!["a.txt".into(), "b.png".into()]));
         assert!(matches!(&r.files.objects[&folder].stuff, Stuff::Folder(f) if f.iter().all(|e| e.path.starts_with(dir.join("to")))), "it knows where they are now");

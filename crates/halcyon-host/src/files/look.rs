@@ -564,11 +564,11 @@ impl Look {
                 let (x, y) = (from[0] + way[0], from[1] + way[1]);
                 let short = 1.0 - r / way[0].max(way[1]);
                 out.push(Primitive::Line { from, to: [from[0] + way[0] * short, from[1] + way[1] * short], width: 1.4, color: Rgba::new(223, 230, 240, 170) });
+                let (half, at) = (NODE_ICON * PX * 0.5, y + NODE_ICON_DROP * PX);
+                // Dark behind the icon, as it may hang in front of a white window. The node's glow goes over it.
+                out.push(disc(x, at, half * 1.4, DARK.with_alpha(0.7), None, None));
                 let glow = Shadow { offset: [0.0, 0.0], blur: if lit { 8.0 } else { 4.0 }, spread: 1.0, color: color.with_alpha(match glow { Glow::Lit => 0.8, Glow::Pulse(_) => 0.4 + 0.4 * pulse, Glow::Idle => 0.4, Glow::Dim => 0.0 }) };
                 out.push(disc(x, y, if lit { r * 1.25 } else { r }, if lit { color.with_alpha(0.4 + 0.6 * pulse) } else { DARK }, Some(Border { width: 2.2, color }), Some(glow)));
-                let (half, at) = (NODE_ICON * PX * 0.5, y + NODE_ICON_DROP * PX);
-                // Dark behind it, as it may hang in front of a white window.
-                out.push(disc(x, at, half * 1.4, DARK.with_alpha(0.7), None, None));
                 out.push(Primitive::Image(Image { id: icon.into(), rect: Rect::new(x - half, at - half, 2.0 * half, 2.0 * half), tint: Some(if lit { color } else { pale }) }));
             }
         }

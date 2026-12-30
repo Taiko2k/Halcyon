@@ -161,7 +161,7 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
 - [ ] **Suggested models.** Get shows the size and asks; Download shows a progress bar at once, Stop ends it, and the finished model is in the list above. Without Ollama running, the tab says so.
 - [ ] **The page in a browser.** Restart the browser while an agent is on. Point at it and ask the local agent about something further down the page than what shows. Ask a cloud agent for the address: a bubble shows the one that was sent. The same with Chrome.
 - [ ] **What it can do.** Ask where a folder is: the file manager shows it. Ask for a note, for a folder with some files, and to move an object. "Make me a picture of a unicorn" uses the printer. Ask it to save a real file: nothing is written before Allow.
-- [ ] **A folder's files.** On a folder object choose Place only the files, then drag Move to a folder with the same names in it: all arrive, none is overwritten, the note says how many. Undo move brings them back. With a window of another file manager, too.
+- [ ] **A folder's files.** On a folder object, drag the node on its side to a folder with the same names in it: all arrive, none is overwritten, the note says how many. Undo move brings them back. With a window of another file manager, too.
 - [ ] **The folder on show.** With the file manager open, point at an empty spot of it and ask the local agent what is in this folder; then at a file.
 - [ ] **Local agent and stutter.** In a game or a moving scene: ask it about a window, once right after switching it on (the
       model loads) and once more. Watch for stutter while it loads, while it reads the picture and while it writes. The log
