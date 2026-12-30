@@ -289,6 +289,13 @@ impl VoiceCtl {
         self.queue.iter().chain(&self.cur).filter_map(object).collect()
     }
 
+    /// The text on an object that is being said now (true) or written down.
+    pub fn hears(&self) -> Option<(u32, bool)> {
+        let object = |j: &Job| if let Target::Sheet { object, .. } = j.target { Some(object) } else { None };
+        let now = self.cur.as_ref().filter(|_| self.phase == Phase::Recording).and_then(object);
+        now.map(|o| (o, true)).or_else(|| Some((*self.sheets().first()?, false)))
+    }
+
     /// Recording a dictation (not an agent request).
     pub fn dictating(&self) -> bool {
         self.cur.as_ref().is_some_and(|j| j.mode == Mode::Dictate)

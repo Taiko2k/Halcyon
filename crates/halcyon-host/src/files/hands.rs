@@ -15,7 +15,7 @@ use super::gizmo::{Goal, Takes};
 use super::object::{self, State};
 use super::preview::{self, Entry};
 use super::wire::inputs_for;
-use super::{Files, Kind, Pose, Stuff, TextBox, name};
+use super::{Files, Kind, Pose, Sheet, Stuff, name};
 
 const MOST_NAMES: usize = 100;
 const LONGEST_TEXT: usize = 8000;
@@ -176,7 +176,7 @@ impl Files {
         let at = front(head, side);
         let id = self.next;
         match kind {
-            "text" => drop(self.bring(Stuff::Text(TextBox::prose(a["text"].as_str().unwrap_or_default(), true)), at, None)),
+            "text" => drop(self.bring(Stuff::Text(Box::new(Sheet::written(a["text"].as_str().unwrap_or_default()))), at, None)),
             "folder" => drop(self.bring(Stuff::Folder(entries(paths(a))), at, None)),
             // It has no hand to come to: it stays there.
             _ => {
@@ -186,9 +186,6 @@ impl Files {
                 let gizmo = drawer["gizmos"].as_array().into_iter().flatten().find(says).and_then(|g| g["id"].as_str());
                 self.take(gizmo.ok_or("kind has to be text, folder, or the id of a gizmo; look lists them")?, 1, at, None)?;
             }
-        }
-        if self.writing == Some(id) {
-            self.writing = None;
         }
         self.agent_marks(id);
         if matches!(kind, "text" | "folder")
@@ -214,7 +211,7 @@ impl Files {
             return Err("the user has changed it: make a new object instead".into());
         }
         match (&mut o.stuff, what.as_str()) {
-            (Stuff::Text(t), "text") => *t = TextBox::prose(&value, true),
+            (Stuff::Text(t), "text") => *t = Box::new(Sheet::written(&value)),
             (Stuff::Folder(f), "files") => *f = entries(paths(a)),
             (Stuff::Text(_) | Stuff::Folder(_), "name") => o.given = Some(name::check(&value)?),
             (Stuff::Link(_), _) => return Err("a link can't be changed".into()),

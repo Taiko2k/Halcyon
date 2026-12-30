@@ -202,10 +202,10 @@ pub type One = Option<(FontId, u16, f32, f32)>;
 
 /// Letters by font and colour.
 #[derive(Default)]
-struct Runs(BTreeMap<(u32, [u8; 4]), Vec<Glyph>>);
+pub(super) struct Runs(BTreeMap<(u32, [u8; 4]), Vec<Glyph>>);
 
 impl Runs {
-    fn draw(self, size: f32, out: &mut Vec<Primitive>) {
+    pub(super) fn draw(self, size: f32, out: &mut Vec<Primitive>) {
         out.extend(self.0.into_iter().map(|((font, color), glyphs)| Primitive::Text(GlyphRun { font: FontId(font), size, weight: 400, origin: [0.0, 0.0], color: Rgba(color), glyphs })));
     }
 }
@@ -232,7 +232,7 @@ impl Look {
 
     /// In the middle of its room. False: there is nothing to show.
     #[allow(clippy::too_many_arguments)]
-    fn put(&mut self, c: char, size: f32, color: Rgba, x: f32, y: f32, room: f32, runs: &mut Runs) -> bool {
+    pub(super) fn put(&mut self, c: char, size: f32, color: Rgba, x: f32, y: f32, room: f32, runs: &mut Runs) -> bool {
         let Some((font, id, width, base)) = self.one(c, size) else { return false };
         let glyph = Glyph { id, x: x + (room - width) * 0.5, y: y + base };
         runs.0.entry((font.0, color.0)).or_default().push(glyph);

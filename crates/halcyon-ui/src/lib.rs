@@ -2,6 +2,7 @@
 //! hit testing, display list) and native; the Vulkan renderer (feature `render`) is host side.
 
 pub use halcyon_proto::display;
+pub mod doc;
 pub mod lasers;
 mod motion;
 pub mod text;

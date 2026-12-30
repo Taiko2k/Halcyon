@@ -455,3 +455,68 @@ fn unpacking_pictures() {
     }
     save(prims, size, &icons, &out.join("unpacking.png"));
 }
+
+/// An open text, small and large, with what can lie over it.
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn text_sheet_pictures() {
+    use super::name::{Shortcut, Typed};
+    use super::text::{Go, Key};
+    let out = from("HALCYON_GIZMO_OUT");
+    let mut r = Rig::new();
+    let icons = r.files.icons.clone();
+    let (small, large) = (Vec2::new(420.0, 420.0), Vec2::new(800.0, 620.0));
+    let shot = |r: &mut Rig, name: &str, size: Vec2, id: u32| {
+        let mut prims = vec![ground(size)];
+        put(r, id, size * 0.5 - Vec2::new(0.0, 30.0), &mut prims);
+        save(prims, size, &icons, &out.join(format!("text-{name}.png")));
+    };
+    let id = r.taken(gizmos::TEXT, Vec3::new(0.0, 1.2, -1.0));
+    shot(&mut r, "small-empty", small, id);
+    r.files.typed(&Typed::Text("A quiet harbour at dusk, painted in oil, soft light on the water, two small boats, no people".into()));
+    shot(&mut r, "small", small, id);
+    r.files.typed(&Typed::Edit(Key::Go(Go::WordLeft, true)));
+    shot(&mut r, "small-selected", small, id);
+    let text: String = (1..60).map(|i| if i % 7 == 0 { "\n".into() } else { format!("{i}. Water the beds by the wall, e\u{301}t\u{e9} 漢字 👩‍🌾 and look after the pond\n") }).collect();
+    r.files.toggle_text(0, id);
+    r.files.typed(&Typed::Text(text));
+    shot(&mut r, "large", large, id);
+    // A long press on what is selected.
+    let hold = |r: &mut Rig, size: bool| {
+        let p = look::text::plan(size);
+        let on = p.m((p.corner(5, 12) + p.corner(6, 12)) * 0.5);
+        let at = r.body(id).place(on.extend(0.0), r.files.eye);
+        r.point(at);
+        assert!(r.files.press(0));
+        for _ in 0..60 {
+            r.point(at);
+            r.run(&[], 1);
+        }
+        r.files.release_bar(0);
+    };
+    for size in [true, false] {
+        r.files.typed(&Typed::Edit(Key::Go(Go::Up, true)));
+        hold(&mut r, size);
+        shot(&mut r, if size { "large-menu" } else { "small-menu" }, if size { large } else { small }, id);
+        r.files.toggle_text(0, id);
+        r.files.writing = Some(id);
+    }
+    let dir = r.files.cache.join("texts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("garden plans.md");
+    std::fs::write(&path, "# Garden\n\n- beds by the *wall*\n- pond\n\nMore of it later.\n").unwrap();
+    let file = r.real(vec![path.clone()], Vec3::new(0.0, 1.2, -1.0));
+    shot(&mut r, "file-closed", small, file);
+    r.files.toggle_text(0, file);
+    r.until(|f| f.objects[&file].open_sheet().is_some());
+    r.files.writing = Some(file);
+    r.files.typed(&Typed::Text("!".into()));
+    r.files.typed(&Typed::Edit(Key::Go(Go::Down, false)));
+    r.files.typed(&Typed::Edit(Key::Go(Go::Down, true)));
+    r.files.typed(&Typed::Edit(Key::Go(Go::End, true)));
+    shot(&mut r, "file", large, file);
+    std::fs::write(&path, "else").unwrap();
+    r.files.typed(&Typed::Do(Shortcut::Save));
+    r.until(|f| !f.objects[&file].saving_text);
+    shot(&mut r, "file-conflict", large, file);
+}

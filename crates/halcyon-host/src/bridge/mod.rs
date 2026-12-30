@@ -311,6 +311,8 @@ impl Bridge {
             "TypeText" => unit(self.type_text(&p, &s(0)?)),
             // What is copied is not for the log.
             "SetClipboard" => return unit(p.call_method(method, &(s(0)?,))).context("SetClipboard"),
+            // For the host only: see the module commands in app.rs. Nor is this for the log.
+            "GetClipboard" => return p.call::<_, _, String>(method, &()).context("GetClipboard"),
             "CloseWindow" | "FocusWindow" => unit(p.call_method(method, &(s(0)?,))),
             "SetPin" => unit(p.call_method(method, &(s(0)?, s(1)?))),
             "SetDashboardScale" => {

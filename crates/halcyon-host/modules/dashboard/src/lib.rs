@@ -1034,6 +1034,11 @@ impl Module for Dashboard {
                         log_string(LOG_WARN, format!("dashboard: {e}"));
                     }
                 }
+                Event::BusSignal { name, body } if name == files::TEXT_SIGNAL => {
+                    if let Err(e) = self.preview.set_text(body) {
+                        log_string(LOG_WARN, format!("dashboard: {e}"));
+                    }
+                }
                 Event::BusSignal { name, body } if name == media::SIGNAL => {
                     if let Err(e) = self.media.set_players(body, u.time_ns) {
                         log_string(LOG_WARN, format!("dashboard: {e}"));

@@ -59,6 +59,7 @@ const RESTORE_GIVE_UP: Duration = Duration::from_millis(600);
 const STREAM_LINGER: Duration = Duration::from_secs(1);
 const TYPE_MAX: usize = 4000;
 const CLIPBOARD_MAX: usize = 65536;
+const PASTE_MAX: usize = 2 << 20;
 const TYPE_PENDING_MAX: usize = 4100;
 const TYPE_INTERVAL: Duration = Duration::from_millis(4);
 const TEXT_FOCUS_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -921,6 +922,21 @@ impl Bridge {
                 self.enqueue(keysyms(&text))?;
             }
             "PressEnter" => self.enqueue(vec![KEY_RETURN])?,
+            "GetClipboard" => {
+                let Some(from) = self.kwin.paste().map_err(|e| fault("Failed", e.to_string()))? else { return Ok(Reply::Text(String::new())) };
+                let (bus, m) = (self.bus.clone(), m.clone());
+                let answer = move || {
+                    let sent = match crate::wl::read_paste(from, PASTE_MAX) {
+                        Ok(text) => bus.reply(&m.header(), &(text,)),
+                        Err(e) => bus.reply_error(&m.header(), "org.halcyon.Bridge1.Error.Failed", &(format!("the clipboard could not be read: {e}"),)),
+                    };
+                    if let Err(e) = sent {
+                        log::warn!("replying: {e}");
+                    }
+                };
+                std::thread::Builder::new().name("paste".into()).spawn(answer).map_err(|e| fault("Failed", e.to_string()))?;
+                return Ok(Reply::Later);
+            }
             "SetClipboard" => {
                 let text: String = body.deserialize()?;
                 if text.len() > CLIPBOARD_MAX {
@@ -2481,6 +2497,7 @@ const INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS 
 <method name="TypeText"><arg type="s" direction="in" name="text"/></method>
 <method name="PressEnter"/>
 <method name="SetClipboard"><arg type="s" direction="in" name="text"/></method>
+<method name="GetClipboard"><arg type="s" direction="out" name="text"/></method>
 <signal name="ItemsChanged"/>
 <signal name="LayoutChanged"><arg type="s" name="layout_json"/></signal>
 <signal name="TextFocus"><arg type="b" name="focused"/><arg type="s" name="window_id"/><arg type="u" name="purpose"/></signal>

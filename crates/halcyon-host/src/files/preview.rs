@@ -2,6 +2,7 @@
 //! desktop's thumbnail cache or are decoded here (PNG, JPEG and the cover in a sound file), on a thread of their own, down to
 //! what the graphics card gets. They stay in memory; names and paths are never logged.
 
+use halcyon_ui::doc::Block;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -84,6 +85,53 @@ fn tell(files: &[PathBuf], folder: bool, bytes: Option<u64>) -> About {
     About { kind, label, name, size: bytes.map(human).unwrap_or_default() }
 }
 
+/// By its name, it holds text.
+pub fn named_text(path: &Path) -> bool {
+    let ext = extension(path);
+    Kind::of(&ext) == Kind::Code || matches!(&ext[..], "txt" | "md" | "markdown" | "rst" | "log" | "csv" | "tsv" | "ini" | "conf" | "cfg" | "env" | "desktop" | "service")
+}
+
+/// The largest file of an unknown kind that is looked into, bytes.
+const LOOK_INTO: u64 = 256 << 10;
+
+/// A file of an unknown kind that holds text. Reads it: not for a frame loop.
+pub fn is_small_text(path: &Path) -> bool {
+    // Nothing that blocks or acts when it is opened.
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LOOK_INTO) && std::fs::read(path).is_ok_and(|b| super::sheet::is_text(&b))
+}
+
+/// So much of a text is in the large preview, bytes.
+const PAGE: usize = 64 << 10;
+
+/// The beginning of a text file; none if it is something else.
+fn text_page(path: &Path) -> Option<TextPage> {
+    use std::io::Read;
+    let named = named_text(path);
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file() && (named || m.len() <= LOOK_INTO))?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(PAGE.max(if named { 0 } else { LOOK_INTO as usize }) as u64 + 4).read_to_end(&mut bytes).ok()?;
+    if !named && !super::sheet::is_text(&bytes) {
+        return None;
+    }
+    let whole = bytes.len() <= PAGE;
+    bytes.truncate(PAGE);
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    // It may end within a character.
+    let text = match std::str::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) if !whole && e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    if text.contains('\0') {
+        return None;
+    }
+    let text = if whole { text } else { text.rfind('\n').map_or(text, |end| &text[..end]) };
+    let markdown = matches!(&extension(path)[..], "md" | "markdown");
+    let blocks = if markdown { super::markdown::read(text) } else { halcyon_ui::doc::plain(&text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")) };
+    let more = (!whole).then(|| format!("The first 64 kB of {}. Take the file out to see more", human(meta.len())));
+    Some(TextPage { blocks, more })
+}
+
 /// What to read for an object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -93,6 +141,8 @@ pub enum What {
     Entry(usize),
     /// The files in the folder.
     List,
+    /// What is written in it, for the large preview.
+    Page,
 }
 
 pub enum Found {
@@ -100,6 +150,14 @@ pub enum Found {
     /// No picture can be made of it.
     Nothing,
     List(Listing),
+    Text(TextPage),
+}
+
+/// The beginning of a text, ready to be laid out.
+pub struct TextPage {
+    pub blocks: Vec<Block>,
+    /// What stands below it, if that isn't all.
+    pub more: Option<String>,
 }
 
 /// What is in a folder.
@@ -164,6 +222,7 @@ impl Loader {
                 };
                 let found = match what {
                     What::List => Found::List(list(&path, MAX_ENTRIES)),
+                    What::Page => text_page(&path).map_or(Found::Nothing, Found::Text),
                     _ => load(&path, what).map_or(Found::Nothing, |(picture, size)| Found::Picture { picture, size }),
                 };
                 if done.send((object, path, what, found)).is_err() {

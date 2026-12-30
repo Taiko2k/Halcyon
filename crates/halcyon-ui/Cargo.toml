@@ -29,6 +29,7 @@ toml = "1"
 taffy = { version = "0.12", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["std"] }
 log = { workspace = true }
+serde = { version = "1", features = ["derive"] }
 
 ash = { workspace = true, optional = true }
 shaderc = { version = "0.8", optional = true }

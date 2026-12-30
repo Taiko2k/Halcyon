@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use glam::Vec3;
 
+use super::sheet::Sheet;
 use super::desk::{After, Did};
 use super::drag::resting;
 use super::gizmo::{Ask, Design, FLASH_S, Gizmo, Goal, Maker, Needs, STOP, Say, Setting, Takes, Value};
@@ -57,7 +58,7 @@ impl Files {
 
     /// What the drawer offers, for the module that draws it. Also what an agent can make.
     pub fn drawer(&self) -> String {
-        let own = [(FOLDER, "Empty folder", "file:folder"), (TEXT, "Text", "file:document")].map(|(id, label, icon)| serde_json::json!({ "id": id, "label": label, "icon": icon }));
+        let own = [(FOLDER, "Empty folder", "file:folder"), (TEXT, "Empty file", "file:blank")].map(|(id, label, icon)| serde_json::json!({ "id": id, "label": label, "icon": icon }));
         let theirs = self.makers.iter().flat_map(|m| m.designs().into_iter().filter(|d| self.experimental || !m.extra(&d.id).experimental)).map(|d| serde_json::json!({ "id": d.id, "label": d.label, "icon": d.icon }));
         serde_json::json!({ "gizmos": own.into_iter().chain(theirs).collect::<Vec<_>>() }).to_string()
     }
@@ -70,7 +71,7 @@ impl Files {
     pub fn take(&mut self, id: &str, hand: usize, from: Vec3, pose: Option<Pose>) -> Result<(), String> {
         let stuff = match id {
             FOLDER => Stuff::Folder(Vec::new()),
-            TEXT => Stuff::Text(TextBox::prose("", true)),
+            TEXT => Stuff::Text(Box::new(Sheet::written(""))),
             _ => {
                 let (maker, design) = self.design(id).ok_or("no such gizmo")?;
                 let extra = self.makers[maker].extra(&design.id);
@@ -264,7 +265,7 @@ impl Files {
             }
             Takes::Text => {
                 let text = if let Value::Text(t) = &input.value { t.clone() } else { String::new() };
-                let mut text = TextBox::prose(&text, false);
+                let mut text = TextBox::prose(&text);
                 if machine {
                     text.message = Some(("Say it with B, type, or drop a text file".into(), false));
                 }
@@ -454,9 +455,6 @@ impl Files {
 
     /// One of its buttons.
     pub(super) fn press_button(&mut self, hand: usize, id: u32, i: usize) {
-        if self.objects.get(&id).is_some_and(|o| o.text_box().is_some()) {
-            return self.write(hand, id);
-        }
         if self.widen_hex(hand, id) {
             return;
         }
@@ -808,17 +806,5 @@ impl Files {
                 if why == make::GONE { self.lost(gizmo) } else { self.tell(gizmo, &why) }
             }
         }
-    }
-
-    // ---- the text gizmo
-
-    /// Its sheet takes keys and dictation, or no longer does.
-    pub(super) fn write(&mut self, hand: usize, id: u32) {
-        let busy = self.objects.get(&id).is_none_or(|o| o.busy);
-        self.writing = if self.writing == Some(id) || busy { None } else { Some(id) };
-        if self.writing.is_some() {
-            self.menu = None;
-        }
-        self.feel.push(Feel::Click(hand));
     }
 }

@@ -47,6 +47,7 @@ pub const PANEL: PanelId = PanelId(22);
 /// The large preview.
 pub const PREVIEW: PanelId = PanelId(33);
 pub const SIGNAL: &str = "Files";
+pub const TEXT_SIGNAL: &str = "PreviewText";
 pub const PREVIEW_SIGNAL: &str = "Preview";
 /// The dashboard is to open the page.
 pub const OPEN_SIGNAL: &str = "OpenFiles";
@@ -333,6 +334,8 @@ struct Large {
     asked: bool,
     /// The small picture has been looked for, or it takes too long.
     looked: bool,
+    /// What is written in it, for the module, with a number of its own.
+    text: Option<(u64, String)>,
     film: Option<Playing>,
     /// In the middle, a document: its pages.
     reader: Option<Reader>,
@@ -397,6 +400,9 @@ pub(super) struct Browser {
     loader: Loader,
     /// Another one, as it must not wait for the small pictures.
     large_loader: Loader,
+    /// So many texts were in the large preview, and the module has yet to get the one that is.
+    pages: u64,
+    news_text: bool,
     revealed: f64,
     spots: [Option<Spot>; 2],
     /// A laser is on the drawer of gizmos.
@@ -476,6 +482,8 @@ impl Browser {
             rx,
             loader: Loader::spawn(),
             large_loader: Loader::spawn(),
+            pages: 0,
+            news_text: false,
             revealed: 0.0,
             spots: [None; 2],
             on_drawer: false,
@@ -770,6 +778,17 @@ impl Browser {
         }
         for (_, path, what, found) in self.large_loader.ready().collect::<Vec<_>>() {
             let Some(l) = self.large.as_mut().filter(|l| l.file == path) else { continue };
+            if what == What::Page {
+                if let Found::Text(page) = found {
+                    self.pages += 1;
+                    let text = json!({ "id": self.pages, "blocks": page.blocks, "more": page.more }).to_string();
+                    (l.text, l.looked) = (Some((self.pages, text)), true);
+                    (self.news[1], self.news_text) = (true, true);
+                } else if !l.about.kind.has_picture() {
+                    (l.looked, self.news[1]) = (true, true);
+                }
+                continue;
+            }
             l.looked = true;
             self.news[1] = true;
             let Found::Picture { picture, size } = found else { continue };
@@ -826,10 +845,15 @@ impl Browser {
                 News::About { about: preview::about(std::slice::from_ref(&file)), date: day, file }
             });
         }
+        // Those have pages of their own, and no text to read.
+        let pages = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("epub"));
+        if matches!(about.kind, Kind::Document | Kind::Code) && !pages {
+            self.large_loader.ask(PAGE, &file, What::Page);
+        }
         if about.kind.has_picture() {
             self.large_loader.ask(PAGE, &file, What::Small);
         }
-        self.large = Some(Large { file, since: now, about, date: day, small: None, full: None, asked: false, looked: false, film: None, reader: None, failed: false });
+        self.large = Some(Large { file, since: now, about, date: day, small: None, full: None, asked: false, looked: false, text: None, film: None, reader: None, failed: false });
         self.news[1] = true;
     }
 
@@ -930,7 +954,8 @@ impl Browser {
         json!({
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
             "icon": l.about.kind.icon(), "tint": hex(l.about.kind.color()),
-            "image": self.mark().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
+            "text": l.text.as_ref().map(|t| t.0),
+            "image": self.mark().filter(|_| l.text.is_none()).map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
             "center": center, "curve": self.curve,
             "reads": l.reader.as_ref().map(Reader::says), "two": l.reader.as_ref().and_then(Reader::two),
             "pages": l.reader.as_ref().map(Reader::shown).unwrap_or_default().into_iter().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h })).collect::<Vec<_>>(),
@@ -939,7 +964,7 @@ impl Browser {
             "film": matches!(l.about.kind, Kind::Video | Kind::Audio), "part": l.film.as_ref().map_or_else(|| l.reader.as_ref().map_or(0.0, |r| f64::from(r.part())), |f| f.part),
             // Empty: it will never be known.
             "length": l.film.as_ref().map(|f| f.seconds.map(super::look::player::time).unwrap_or_default()).or_else(|| l.failed.then(String::new)),
-            "pending": (opens || !l.looked && l.about.kind.has_picture()) && self.mark().is_none(),
+            "pending": (opens || !l.looked && (l.about.kind.has_picture() || l.about.kind == Kind::Code)) && self.mark().is_none(),
         })
     }
 
@@ -1131,6 +1156,11 @@ impl Files {
         if page && b.open {
             out.push((SIGNAL, b.page_json(self.now).to_string()));
         }
+        if std::mem::take(&mut b.news_text)
+            && let Some((_, text)) = b.large.as_ref().and_then(|l| l.text.as_ref())
+        {
+            out.push((TEXT_SIGNAL, text.clone()));
+        }
         if large {
             out.push((PREVIEW_SIGNAL, b.large_json().to_string()));
         }
@@ -1140,6 +1170,7 @@ impl Files {
     /// The module is new and knows nothing yet.
     pub fn retell_page(&mut self) {
         self.browser.news = [true, true];
+        self.browser.news_text = true;
     }
 
     /// A call from the module. It only says places in lists: the paths are ours.
@@ -2310,6 +2341,40 @@ mod tests {
         r.files.page_call("files.preview", back).unwrap();
         assert!(!r.files.enlarged());
         assert!(r.files.page_call("files.preview", back).is_err(), "it is at the side");
+    }
+
+    #[test]
+    fn a_text_is_told_once_and_read_only_as_far_as_it_is_shown() {
+        let mut r = Rig::new("text-preview");
+        let long = "a line of some length\n".repeat(5000);
+        for (name, bytes) in [("read.md", b"# Tea\n\nHot **water**".as_slice()), ("long.log", long.as_bytes()), ("noname", b"key = 1\n"), ("raw", b"a\0b"), ("none.txt", b"")] {
+            std::fs::write(r.home(name), bytes).unwrap();
+        }
+        r.until(|f| f.browser.rows.iter().filter(|r| ["read.md", "long.log", "noname", "raw", "none.txt"].contains(&&r.entry.name[..])).count() == 5);
+        let mut show = |name: &str| {
+            r.press(name);
+            r.release();
+            r.until(|f| f.browser.large.as_ref().is_some_and(|l| l.looked));
+            let news = r.files.page_signals();
+            let of = |s: &str| news.iter().find(|n| n.0 == s).map(|n| serde_json::from_str::<Json>(&n.1).unwrap());
+            let (text, told) = (of(TEXT_SIGNAL), r.files.browser.large_json());
+            assert_eq!(told["text"], text.as_ref().map_or(Json::Null, |t| t["id"].clone()), "{name}");
+            assert!(r.files.page_signals().iter().all(|s| s.0 != TEXT_SIGNAL), "only once");
+            r.on = None;
+            (0..60).for_each(|_| r.frame());
+            r.files.leave_enlarged(1);
+            assert!(!r.files.enlarged());
+            r.until(|f| f.browser.large.is_none());
+            text
+        };
+        let t = show("read.md").unwrap();
+        assert!(t["blocks"][0]["kind"]["Heading"].is_array() && t["more"].is_null());
+        let t = show("long.log").unwrap();
+        let lines = t["blocks"].as_array().unwrap();
+        assert!((2900..2985).contains(&lines.len()) && t["more"].as_str().unwrap().contains("64 kB"), "{}", lines.len());
+        assert_eq!(show("noname").unwrap()["blocks"][0]["kind"]["Line"], json!("key = 1"));
+        assert_eq!(show("raw"), None);
+        assert_eq!(show("none.txt").unwrap()["blocks"], json!([]));
     }
 
     #[test]

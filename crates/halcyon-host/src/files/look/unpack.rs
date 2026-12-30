@@ -125,7 +125,7 @@ mod tests {
             let v = View {
                 kind: Kind::Archive, label: "Archive".into(), name: "a very long name of holiday pictures and more.tar.gz".into(), size: "999999 of 1000000 files".into(),
                 picture: None, page: None, expanded: false, card: None, lit: false, node_lit: [Glow::Idle; 2], contents: None, node: false, dots: Some(Dots::Idle), settings: None,
-                mark: None, joins: false, drop_glow: None, text: None, save: false, save_lit: false, link: false, strip: Some(s), face: None,
+                mark: None, joins: false, drop_glow: None, sheet: None, expand: None, save: false, save_lit: false, link: false, strip: Some(s), face: None,
             };
             let sheets = Look::new().sheets(&v);
             for list in &sheets {

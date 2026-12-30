@@ -7,7 +7,6 @@ use halcyon_proto::display::{Border, Fill, Image, Primitive, Radii, Rect, Shadow
 use glam::Vec2;
 
 use super::super::gizmo::{Board, Gizmo, Goal, Takes};
-use super::super::name::TextBox;
 use super::super::object::{EM, NODE_DROP_EM, NODE_RADIUS_EM, Node};
 use super::crop::CropFace;
 use super::hex::HexFace;
@@ -338,30 +337,6 @@ impl Look {
             }
         }
         out
-    }
-
-    /// What is written on a text gizmo: the part around the cursor.
-    pub(super) fn sheet_of_text(&mut self, text: &TextBox, open: bool, sheet: Rect, out: &mut Vec<Primitive>) {
-        const SIZE: f32 = 12.0;
-        const LINE: f32 = 15.5;
-        /// So much before and after the cursor is looked at, characters.
-        const NEAR: usize = 900;
-        let room = sheet.w - 24.0;
-        if text.before.is_empty() && text.after.is_empty() && !open {
-            return self.centered("Type or say something", SIZE, 500, PALE, sheet.x + 12.0, sheet.y + sheet.h * 0.4, room, out);
-        }
-        let from = text.before.char_indices().rev().nth(NEAR).map_or(0, |c| c.0);
-        let to = text.after.char_indices().nth(NEAR).map_or(text.after.len(), |c| c.0);
-        let before = &text.before[from..];
-        let all = format!("{before}{}{}", if open { "|" } else { "" }, &text.after[..to]);
-        let (lines, at) = self.wrap_at(&all, SIZE, room, before.len() + 1);
-        // The mark is above, the caption below.
-        let top = 29.0;
-        let fit = ((sheet.h - top - 36.0) / LINE) as usize;
-        let first = if open { (at + 1).saturating_sub(fit) } else { 0 };
-        for (i, line) in lines.iter().skip(first).take(fit).enumerate() {
-            self.text(line, SIZE, 500, WHITE, sheet.x + 12.0, sheet.y + top + i as f32 * LINE, room + 4.0, out);
-        }
     }
 }
 
