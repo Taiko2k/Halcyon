@@ -374,8 +374,10 @@ pub struct Store {
     pub local_offers: Vec<crate::agent::pull::Offer>,
     /// It did not answer when it was asked last.
     pub ollama_down: bool,
-    /// The launcher has started VR, so the dashboard's Quit ends all of it.
+    /// The launcher has started VR, so the dashboard can have it end all of it.
     pub exits_vr: bool,
+    /// The launcher can restart Halcyon.
+    pub restarts: bool,
     afterglow_unavailable: bool,
     /// The file is from a newer Halcyon: never overwritten.
     read_only: bool,
@@ -388,7 +390,7 @@ pub struct Store {
 impl Store {
     /// Loads the file (missing: defaults). Problems are logged, never fatal.
     pub fn load(path: Option<PathBuf>, overrides: Overrides) -> Self {
-        let mut s = Store { system_language: system_language(), path, saved: Values::default(), audio: [None, None], voice_size: None, overrides, given_agents: Vec::new(), local_model: None, local_model_given: None, local_models: None, local_offers: Vec::new(), ollama_down: false, exits_vr: false, afterglow_unavailable: false, read_only: false, broken: false, pending: false };
+        let mut s = Store { system_language: system_language(), path, saved: Values::default(), audio: [None, None], voice_size: None, overrides, given_agents: Vec::new(), local_model: None, local_model_given: None, local_models: None, local_offers: Vec::new(), ollama_down: false, exits_vr: false, restarts: false, afterglow_unavailable: false, read_only: false, broken: false, pending: false };
         let Some(p) = s.path.clone() else {
             log::warn!("[settings] no config directory (HOME unset): settings are not saved");
             return s;
@@ -473,6 +475,7 @@ impl Store {
             local_offers: &'a [crate::agent::pull::Offer],
             ollama_down: bool,
             exits_vr: bool,
+            restarts: bool,
             /// The one in use.
             local_model: Option<&'a str>,
         }
@@ -481,7 +484,7 @@ impl Store {
         let values = self.effective();
         let ui_language = values.language.resolve(self.system_language);
         let local_model = self.local_model_used();
-        serde_json::to_string(&Signal { agents, values, ui_sound_commands: true, ui_language, local_models: self.local_models.as_deref(), local_offers: &self.local_offers, ollama_down: self.ollama_down, exits_vr: self.exits_vr, local_model }).unwrap_or_default()
+        serde_json::to_string(&Signal { agents, values, ui_sound_commands: true, ui_language, local_models: self.local_models.as_deref(), local_offers: &self.local_offers, ollama_down: self.ollama_down, exits_vr: self.exits_vr, restarts: self.restarts, local_model }).unwrap_or_default()
     }
 
     /// Applies a module's change (a JSON object with any of the keys) and saves.

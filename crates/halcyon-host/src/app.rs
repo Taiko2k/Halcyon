@@ -670,8 +670,9 @@ fn run_inner(
 
         // ---- the launcher shows how many windows are here, and can send them back
         launcher.windows(link.as_ref().map_or(0, |l| l.state().windows.load(Ordering::Relaxed).max(0) as usize));
-        if settings.exits_vr != launcher.can_exit() {
-            settings.exits_vr = !settings.exits_vr;
+        let can = (launcher.can_exit(), launcher.can_restart());
+        if (settings.exits_vr, settings.restarts) != can {
+            (settings.exits_vr, settings.restarts) = can;
             modules.broadcast(Topic::Bridge, Event::BusSignal { name: crate::panels::settings::SIGNAL.into(), body: settings.to_json() });
         }
         if launcher.recalled() {
@@ -3175,11 +3176,18 @@ fn run_inner(
                                     swing = None;
                                     Ok(String::new())
                                 } else if name == "system.quit" {
-                                    // The rail's Power entry, confirmed by a second press.
-                                    let all = launcher.exit();
-                                    log::info!("quit requested from the dashboard{}", if all { ", and the launcher ends VR" } else { "" });
-                                    QUIT.store(true, Ordering::SeqCst);
-                                    Ok(String::new())
+                                    // The menu of the rail's Power entry.
+                                    let v: serde_json::Value = serde_json::from_str(args_json).unwrap_or_default();
+                                    if v["what"] == "restart" {
+                                        // It ends us as anyone else would, then starts us again.
+                                        log::info!("restart requested from the dashboard");
+                                        launcher.restart().then(String::new).ok_or_else(|| "the launcher can't restart Halcyon".to_string())
+                                    } else {
+                                        let all = v["what"] == "vr" && launcher.exit();
+                                        log::info!("quit requested from the dashboard{}", if all { ", and the launcher ends VR" } else { "" });
+                                        QUIT.store(true, Ordering::SeqCst);
+                                        Ok(String::new())
+                                    }
                                 } else if name == "system.batteries" {
                                     match &batteries {
                                         Some(b) => Ok(serde_json::to_string(&b.latest()).unwrap_or_default()),

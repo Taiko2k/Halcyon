@@ -1014,7 +1014,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
         me.refresh();
         let _ = me.asks.send(Ask::Look);
     };
-    let server = Server { jobs, host: app.host.clone(), changed: Box::new(changed), show: Box::new(|t| on_main(move || show(t))), exit: Box::new(|| on_main(exit)) };
+    let server = Server { jobs, host: app.host.clone(), changed: Box::new(changed), show: Box::new(|t| on_main(move || show(t))), exit: Box::new(|| on_main(exit)), restart: Box::new(|| on_main(|| act(Act::RestartHalcyon))) };
     server.serve(socket).map_err(|e| format!("no socket: {e}"))?;
 
     let me = app.clone();
