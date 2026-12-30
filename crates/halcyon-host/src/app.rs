@@ -1582,8 +1582,10 @@ fn run_inner(
             } else {
                 f32::INFINITY
             };
-            let mut len = LASER_NO_HIT_M.min(floor_distance);
-            if let Some((i, t, px, p)) = placement::hit(shown_panels, origin, dir).filter(|hit| hit.1 < floor_distance) {
+            // The floor only stops a laser that meets nothing (below): a window in a low slot can hang
+            // under it, and has to stay in reach.
+            let mut len = LASER_NO_HIT_M;
+            if let Some((i, t, px, p)) = placement::hit(shown_panels, origin, dir) {
                 len = t;
                 raw[h] = Some((Hit { px, world: p }, i));
             }
@@ -1636,9 +1638,11 @@ fn run_inner(
             // A window carried by its bar: the laser ends at the bar (over a slot the preview shows
             // the window there instead), and nothing else is pointed at.
             let bar_reach = win_grab.bar_held(h).map(|(_, reach)| reach);
+            let mut bar_met = false;
             if let Some(reach) = bar_reach {
+                bar_met = raw[h].is_some() || mhit[h].is_some();
                 if win_grab.target().is_none() {
-                    len = reach.min(floor_distance);
+                    (len, bar_met) = (reach, true);
                 }
                 (raw[h], mhit[h], orb_hit[h], bhit[h], control_hit[h]) = (None, None, None, None, None);
             }
@@ -1696,8 +1700,12 @@ fn run_inner(
             if visible && focused && let Some((k, xy, p, rot)) = mhit[h].filter(|m| Some(m.0) == files_page) {
                 files.on_page(h, retained.object_at(k.0, k.1, xy.0, xy.1).map(|o| o.object.id.as_str()), xy, p, rot);
             }
+            let met = on_file || raw[h].is_some() || mhit[h].is_some() || orb_hit[h].is_some() || bhit[h].is_some() || control_hit[h].is_some();
+            if !met && !bar_met {
+                len = len.min(floor_distance);
+            }
             wire_ends[h] = Some(origin + dir * len);
-            let hit_any = on_file || bar_reach.is_some() || raw[h].is_some() || mhit[h].is_some() || orb_hit[h].is_some() || bhit[h].is_some() || control_hit[h].is_some();
+            let hit_any = met || bar_reach.is_some();
             halcyon_hit[h] = (hit_any || files.engaged(h)) && visible;
             // Over a game with the dashboard hidden, a laser is only there on a pinned window or while it is used.
             let uses = pressed_by == Some(h) || right_down_by == Some(h) || win_grab.holding(h) || resizer.dragging_hand() == Some(h) || window_controls.dragging_hand() == Some(h);
