@@ -26,6 +26,7 @@ struct Shared {
     windows: AtomicUsize,
     recall: AtomicBool,
     ours: AtomicBool,
+    restarts: AtomicBool,
     /// What the audio is to change to: 0 nothing, 1 VR, 2 the desktop's.
     audio: AtomicU8,
 }
@@ -41,7 +42,10 @@ impl Launcher {
     /// `start`: also starts it. Returns at once.
     pub fn connect(runtime: &str, start: bool) -> Self {
         let shared = Arc::new(Shared::default());
-        shared.now.lock().unwrap().0.runtime = runtime.into();
+        {
+            let mut now = shared.now.lock().unwrap();
+            (now.0.runtime, now.0.restart) = (runtime.into(), Some(false));
+        }
         let (tell, told) = std::sync::mpsc::channel();
         let me = shared.clone();
         thread("launcher", move || {
@@ -96,7 +100,17 @@ impl Launcher {
 
     /// Has the launcher end all of VR, us too. False: it can't.
     pub fn exit(&self) -> bool {
-        self.can_exit() && self.shared.exit()
+        self.can_exit() && self.shared.ask(|now, on| now.exit = on)
+    }
+
+    /// The launcher is there, and is one that can restart us.
+    pub fn can_restart(&self) -> bool {
+        self.shared.restarts.load(Ordering::Relaxed)
+    }
+
+    /// Has the launcher end us and start us again; VR stays. False: it can't.
+    pub fn restart(&self) -> bool {
+        self.can_restart() && self.shared.ask(|now, on| now.restart = Some(on))
     }
 }
 
@@ -110,12 +124,13 @@ impl Shared {
         }
     }
 
-    fn exit(&self) -> bool {
+    /// Says something once.
+    fn ask(&self, set: impl Fn(&mut Now, bool)) -> bool {
         let mut now = self.now.lock().unwrap();
         let (now, line) = &mut *now;
-        now.exit = true;
+        set(now, true);
         let said = line.as_mut().is_some_and(|l| say(l, now).is_ok());
-        now.exit = false;
+        set(now, false);
         said
     }
 
@@ -150,12 +165,14 @@ impl Shared {
                 Heard::Said(Wish::Recall) => self.recall.store(true, Ordering::Relaxed),
                 Heard::Said(Wish::Ours(ours)) => self.ours.store(ours, Ordering::Relaxed),
                 Heard::Said(Wish::Audio { desktop }) => self.audio.store(if desktop { 2 } else { 1 }, Ordering::Relaxed),
+                Heard::Said(Wish::Restarts) => self.restarts.store(true, Ordering::Relaxed),
                 Heard::Quiet => {}
                 Heard::Ended => break,
             }
         }
         self.now.lock().unwrap().1 = None;
         self.ours.store(false, Ordering::Relaxed);
+        self.restarts.store(false, Ordering::Relaxed);
         log::info!("[launcher] it is gone");
         Ok(())
     }
@@ -225,10 +242,20 @@ mod tests {
         while shared.audio.load(Ordering::Relaxed) != 2 {
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(shared.exit());
+        assert!(shared.ask(|now, on| now.exit = on));
         assert!(matches!(line.hear::<Now>(None), Heard::Said(n) if n.exit && n.windows == 2));
         shared.tell();
         assert!(matches!(line.hear::<Now>(None), Heard::Said(n) if !n.exit), "said once");
+        line.say(&Wish::Restarts).unwrap();
+        while !shared.restarts.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(shared.ask(|now, on| now.restart = Some(on)));
+        assert!(matches!(line.hear::<Now>(None), Heard::Said(n) if n.restart == Some(true) && !n.exit));
+        drop(line);
+        while shared.restarts.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

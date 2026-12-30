@@ -34,6 +34,7 @@ struct Bench {
     host: Host,
     socket: PathBuf,
     exits: Arc<std::sync::atomic::AtomicUsize>,
+    restarts: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Bench {
@@ -44,12 +45,15 @@ impl Bench {
         let jobs = Jobs::new(room.clone(), Temp::spawn(dir.join("temporary")), 0);
         let (host, socket) = (Host::default(), dir.join("s"));
         let exits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let asked = exits.clone();
-        let exit = Box::new(move || {
-            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let restarts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let [exit, restart] = [&exits, &restarts].map(|asked| {
+            let asked = asked.clone();
+            Box::new(move || {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
         });
-        Server { jobs: jobs.clone(), host: host.clone(), changed: Box::new(|| {}), show: Box::new(|_| {}), exit }.serve(&socket).unwrap();
-        Self { dir, room, jobs, host, socket, exits }
+        Server { jobs: jobs.clone(), host: host.clone(), changed: Box::new(|| {}), show: Box::new(|_| {}), exit, restart }.serve(&socket).unwrap();
+        Self { dir, room, jobs, host, socket, exits, restarts }
     }
 
     fn launcher(&self) -> Launcher {
@@ -259,8 +263,18 @@ fn there_is_one_launcher_and_it_knows_halcyon() {
         assert!(matches!(line.hear(None), Heard::Said(halcyon_jobs::wire::Wish::Ours(o)) if o == ours), "said once each");
     }
     assert_eq!(b.exits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    line.say(&Now { exit: true, ..now }).unwrap();
+    line.say(&Now { exit: true, ..now.clone() }).unwrap();
     until("asked", || b.exits.load(std::sync::atomic::Ordering::SeqCst) == 1);
+    // Only one that says it knows of it hears that it can be restarted.
+    for _ in 0..2 {
+        line.say(&Now { restart: Some(false), ..now.clone() }).unwrap();
+    }
+    assert!(matches!(line.hear(None), Heard::Said(halcyon_jobs::wire::Wish::Restarts)));
+    assert_eq!(b.restarts.load(std::sync::atomic::Ordering::SeqCst), 0);
+    line.say(&Now { restart: Some(true), ..now }).unwrap();
+    until("restarted", || b.restarts.load(std::sync::atomic::Ordering::SeqCst) == 1);
+    assert!(matches!(line.hear::<halcyon_jobs::wire::Wish>(Some(std::time::Duration::from_millis(50))), Heard::Quiet), "offered once");
+    assert_eq!(b.exits.load(std::sync::atomic::Ordering::SeqCst), 1);
     drop(line);
     until("gone", || b.host.now().is_none());
 }

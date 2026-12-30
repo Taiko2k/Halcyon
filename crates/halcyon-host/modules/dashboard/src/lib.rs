@@ -104,7 +104,7 @@ pub enum Rail {
     /// Opens the drawer beside the system rail (gizmos.rs).
     Gizmos,
     Settings,
-    /// Quit Halcyon: a second press within a few seconds confirms.
+    /// Opens the menu with the ways out (rail.rs).
     Power,
 }
 
@@ -132,7 +132,7 @@ impl Rail {
             Rail::Keyboard => "rail-keyboard",
             Rail::Gizmos => "rail-gizmos",
             Rail::Settings => "rail-settings",
-            Rail::Power => "rail-quit",
+            Rail::Power => "rail-exit",
         }
     }
     fn id(self) -> &'static str {
@@ -149,8 +149,6 @@ impl Rail {
     }
 }
 
-/// A second press on Power within this time quits Halcyon.
-const POWER_CONFIRM_NS: u64 = 4_000_000_000;
 /// Gap between the window controls and the app dock.
 const DOCK_GAP_M: f32 = 0.013;
 const DOCK_PAD: f32 = 6.0;
@@ -172,6 +170,9 @@ struct Menu {
     left_at: Option<u64>,
 }
 
+/// Settings, keyboard, the exit menu (none: closed), and the page that are open.
+type RailState = (bool, bool, Option<Vec<rail::Exit>>, Option<pages::Page>);
+
 pub struct Dashboard {
     st: State,
     ui: Ui,
@@ -190,10 +191,8 @@ pub struct Dashboard {
     /// The window in the main slot.
     primary: String,
     dock_pose: Option<Pose>,
-    /// Power was pressed once, at this time: the next press within the window quits.
-    power_armed: Option<u64>,
     /// What the buttons show as active, to rebuild on change.
-    rail_state: (bool, bool, bool, Option<pages::Page>),
+    rail_state: RailState,
     /// The open page in the main area (All apps, Files).
     pages: pages::Pages,
     now_ns: u64,
@@ -251,8 +250,7 @@ impl Dashboard {
             docked: false,
             primary: String::new(),
             dock_pose: None,
-            power_armed: None,
-            rail_state: (false, false, false, None),
+            rail_state: (false, false, None, None),
             pages: pages::Pages::new(),
             now_ns: 0,
             tip: None,
@@ -309,25 +307,27 @@ impl Dashboard {
 
     /// Whether a button is lit: what it opens is open.
     fn rail_active(&self, r: Rail) -> bool {
-        let (settings, keyboard, _, page) = self.rail_state;
+        let (settings, keyboard, ref exits, page) = self.rail_state;
         match r {
             Rail::Settings => settings,
             Rail::Keyboard => keyboard,
             Rail::Gizmos => self.gizmos.open,
+            Rail::Power => exits.is_some(),
             Rail::Apps => page == Some(pages::Page::Apps),
             Rail::Files => page == Some(pages::Page::Files),
             _ => false,
         }
     }
 
-    fn current_rail_state(&self) -> (bool, bool, bool, Option<pages::Page>) {
-        (self.extra.page.is_open(), self.kb.is_open(), self.power_armed.is_some(), self.pages.current())
+    fn current_rail_state(&self) -> RailState {
+        let v = &self.extra.page.values;
+        (self.extra.page.is_open(), self.kb.is_open(), self.rail.menu_open().then(|| rail::Exit::offered(v.exits_vr, v.restarts)), self.pages.current())
     }
 
     /// The left system rail and the compact app dock under the window controls.
     fn build(&mut self) {
         self.rail_state = self.current_rail_state();
-        self.rail.build(Rail::ALL.map(|rail| self.rail_active(rail)), self.power_armed.is_some());
+        self.rail.build(Rail::ALL.map(|rail| self.rail_active(rail)), self.rail_state.2.as_deref(), self.extra.page.values.ui_language);
         let ui = &mut self.ui;
         ui.clear();
         self.targets.clear();
@@ -559,8 +559,8 @@ impl Dashboard {
     }
 
     fn clicked(&mut self, t: Target, out: &mut Output) {
-        if t != Target::Rail(Rail::Power) && self.power_armed.take().is_some() {
-            self.rebuild = true;
+        if t != Target::Rail(Rail::Power) {
+            self.rail.close_menu();
         }
         match t {
             Target::Item(i) => {
@@ -595,15 +595,10 @@ impl Dashboard {
                 self.extra.page.toggle();
             }
             Rail::Power => {
-                if self.power_armed.is_some_and(|t| self.now_ns.saturating_sub(t) < POWER_CONFIRM_NS) {
-                    self.power_armed = None;
-                    let id = CommandId(self.next_cmd);
-                    self.next_cmd += 1;
-                    out.commands.push(Command { id, kind: CommandKind::Host { name: "system.quit".into(), args_json: "{}".into() } });
-                } else {
-                    self.power_armed = Some(self.now_ns);
+                // Both open to the left of the rail.
+                if self.rail.toggle_menu() && self.gizmos.open {
+                    self.gizmos.toggle();
                 }
-                self.tip = None;
             }
             Rail::Apps | Rail::Files => {
                 if self.extra.page.is_open() {
@@ -1095,9 +1090,19 @@ impl Module for Dashboard {
                 }
                 Event::Pointer { panel: DOCK, hand, x, y, kind } => self.pointer(*hand, *x, *y, *kind, &mut out),
                 Event::Pointer { panel: rail::PANEL, hand, x, y, kind } => {
-                    if let Some(rail) = self.rail.pointer(*hand, *x, *y, *kind, &mut out) {
-                        self.close_menu();
-                        self.clicked(Target::Rail(rail), &mut out);
+                    match self.rail.pointer(*hand, *x, *y, *kind, u.time_ns, &mut out) {
+                        Some(rail::Click::Rail(rail)) => {
+                            self.close_menu();
+                            self.clicked(Target::Rail(rail), &mut out);
+                        }
+                        Some(rail::Click::Exit(exit)) => {
+                            self.rail.close_menu();
+                            log_string(LOG_INFO, format!("dashboard: {exit:?}"));
+                            let id = CommandId(self.next_cmd);
+                            self.next_cmd += 1;
+                            out.commands.push(Command { id, kind: CommandKind::Host { name: "system.quit".into(), args_json: serde_json::json!({ "what": exit.id() }).to_string() } });
+                        }
+                        None => {}
                     }
                 }
                 Event::Pointer { panel: gizmos::PANEL, hand, x, y, kind } => self.gizmos.pointer(*hand, *x, *y, *kind, &mut out),
@@ -1160,10 +1165,7 @@ impl Module for Dashboard {
         if self.menu.as_ref().and_then(|m| m.left_at).is_some_and(|t| self.now_ns.saturating_sub(t) >= MENU_LEAVE_GRACE_NS) {
             self.close_menu();
         }
-        if self.power_armed.is_some_and(|t| self.now_ns.saturating_sub(t) >= POWER_CONFIRM_NS) {
-            self.power_armed = None;
-            self.rebuild = true;
-        }
+        self.rail.close_left_menu(self.now_ns);
         if self.current_rail_state() != self.rail_state {
             self.rebuild = true;
         }
@@ -1199,7 +1201,7 @@ impl Module for Dashboard {
         let covered = self.extra.page.is_open() || self.pages.current().is_some();
         self.ctl.set_docked(self.docked && !covered);
         self.controls_bottom = self.ctl.output(&frame, &self.scale, &mut out);
-        self.rail.output(&frame, self.extra.page.values.ui_language, self.power_armed.is_some(), self.extra.page.values.exits_vr, self.full, &mut out);
+        self.rail.output(&frame, self.extra.page.values.ui_language, self.full, &mut out);
         if let Some((bottom, _)) = self.controls_bottom {
             self.output_dock(bottom, &mut out);
         }
@@ -1432,6 +1434,14 @@ mod tests {
         );
     }
 
+    fn panel_display(out: &Output, panel: PanelId) -> halcyon_proto::display::DisplayList {
+        out.panels.iter().rev().find_map(|p| match p {
+            PanelUpdate::Set { id, desc } if *id == panel => Some(desc.display.clone()),
+            PanelUpdate::Display { id, display } if *id == panel => Some(display.clone()),
+            _ => None,
+        }).expect("drawn")
+    }
+
     fn out_rect(d: &mut Dashboard, id: &str) -> [f32; 4] {
         d.offered
             .get(id)
@@ -1450,6 +1460,85 @@ mod tests {
             y,
             kind,
         }
+    }
+
+    /// Presses what is at the middle of `r` on the rail.
+    fn press_rail(d: &mut Dashboard, r: [f32; 4], time_ns: u64) -> Output {
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        let events = [PointerKind::Move, PointerKind::Down(Button::Primary), PointerKind::Up(Button::Primary)].map(|k| ptr(rail::PANEL, x, y, k));
+        d.update(&Update { time_ns, ..ev(events.into()) }).unwrap_or_default()
+    }
+
+    fn exits(d: &mut Dashboard) -> Vec<(rail::Exit, [f32; 4])> {
+        d.rail.ui.layout();
+        let Some((_, buttons)) = &d.rail.menu else { return Vec::new() };
+        buttons.iter().map(|(id, e)| (*e, d.rail.ui.rect(*id))).map(|(e, r)| (e, [r.x, r.y, r.w, r.h])).collect()
+    }
+
+    fn quits(out: &Output) -> Vec<String> {
+        out.commands.iter().filter_map(|c| match &c.kind {
+            CommandKind::Host { name, args_json } if name == "system.quit" => Some(args_json.clone()),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn the_power_button_opens_a_menu_with_the_ways_out() {
+        use rail::Exit;
+        for language in ["en", "ja"] {
+            let mut d = Dashboard::new();
+            d.update(&Update::default()).unwrap();
+            let power = out_rect(&mut d, "rail-power");
+            let out = press_rail(&mut d, power, 1);
+            assert!(quits(&out).is_empty(), "nothing ends by the button itself");
+            assert_eq!(exits(&mut d).iter().map(|e| e.0).collect::<Vec<_>>(), [Exit::Halcyon], "no launcher");
+            // The launcher comes while it is open.
+            let body = serde_json::json!({ "exits_vr": true, "restarts": true, "ui_language": language }).to_string();
+            let out = d.update(&ev(vec![Event::BusSignal { name: settings::SIGNAL.into(), body }])).unwrap();
+            let all = exits(&mut d);
+            assert_eq!(all.iter().map(|e| e.0).collect::<Vec<_>>(), [Exit::Halcyon, Exit::Restart, Exit::Vr]);
+            assert!(d.rail.tip.is_none(), "it is where the name would be");
+            let dl = panel_display(&out, rail::PANEL);
+            let regions: Vec<_> = dl.prims.iter().filter_map(|p| if let Primitive::InputRegion(r) = p { Some(*r) } else { None }).collect();
+            for (e, r) in &all {
+                assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[1] + r[3] <= dl.size[1], "{e:?} {r:?} in {:?}", dl.size);
+                assert!(regions.iter().any(|q| q.x <= r[0] && q.y <= r[1] && q.x + q.w >= power[0] && q.y + q.h >= r[1] + r[3]), "{e:?}: the laser finds it and the way to it");
+            }
+            for (e, what) in [(Exit::Halcyon, "halcyon"), (Exit::Restart, "restart"), (Exit::Vr, "vr")] {
+                if !d.rail.menu_open() {
+                    press_rail(&mut d, power, 2);
+                }
+                let at = exits(&mut d).iter().find(|x| x.0 == e).unwrap().1;
+                let out = press_rail(&mut d, at, 3);
+                assert_eq!(quits(&out), [serde_json::json!({ "what": what }).to_string()]);
+                assert!(!d.rail.menu_open() && exits(&mut d).is_empty(), "choosing closes it");
+            }
+        }
+    }
+
+    #[test]
+    fn the_exit_menu_closes_by_itself_and_makes_way() {
+        let mut d = Dashboard::new();
+        d.update(&Update::default()).unwrap();
+        let power = out_rect(&mut d, "rail-power");
+        let at = |time_ns: u64, events: Vec<Event>| Update { time_ns, ..ev(events) };
+        press_rail(&mut d, power, 1);
+        d.update(&at(2, vec![ptr(rail::PANEL, -1.0, -1.0, PointerKind::Leave)]));
+        d.update(&at(MENU_LEAVE_GRACE_NS, vec![ptr(rail::PANEL, power[0] + 5.0, power[1] + 5.0, PointerKind::Enter)]));
+        d.update(&at(MENU_LEAVE_GRACE_NS * 3, vec![ptr(rail::PANEL, -1.0, -1.0, PointerKind::Leave)]));
+        assert!(d.rail.menu_open(), "came back in time");
+        d.update(&at(MENU_LEAVE_GRACE_NS * 4, vec![]));
+        assert!(!d.rail.menu_open() && exits(&mut d).is_empty());
+
+        press_rail(&mut d, power, MENU_LEAVE_GRACE_NS * 5);
+        press_rail(&mut d, power, MENU_LEAVE_GRACE_NS * 5);
+        assert!(!d.rail.menu_open(), "the button closes it, too");
+        let gizmos = out_rect(&mut d, "rail-gizmos");
+        press_rail(&mut d, power, MENU_LEAVE_GRACE_NS * 5);
+        press_rail(&mut d, gizmos, MENU_LEAVE_GRACE_NS * 5);
+        assert!(d.gizmos.open && !d.rail.menu_open());
+        press_rail(&mut d, power, MENU_LEAVE_GRACE_NS * 5);
+        assert!(!d.gizmos.open && d.rail.menu_open(), "one of the two");
     }
 
     #[test]

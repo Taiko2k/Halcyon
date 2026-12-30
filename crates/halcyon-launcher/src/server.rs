@@ -90,6 +90,8 @@ pub struct Server {
     pub show: Box<dyn Fn(Option<String>) + Send + Sync>,
     /// Halcyon's user wants VR to end.
     pub exit: Box<dyn Fn() + Send + Sync>,
+    /// Halcyon's user wants it to start again.
+    pub restart: Box<dyn Fn() + Send + Sync>,
 }
 
 fn peer(s: &UnixStream) -> Option<libc::ucred> {
@@ -133,13 +135,21 @@ impl Server {
         let Ok(out) = line.other() else { return };
         *self.host.0.lock().unwrap() = Some(Halcyon { pid, now: Now::default(), line: out, ours: false });
         (self.changed)();
+        let mut offered = false;
         loop {
             match line.hear::<Now>(None) {
                 Heard::Said(now) => {
                     if now.exit {
                         (self.exit)();
                     }
+                    if now.restart == Some(true) {
+                        (self.restart)();
+                    }
                     if let Some(h) = self.host.0.lock().unwrap().as_mut().filter(|h| h.pid == pid) {
+                        // An older one would not understand it.
+                        if now.restart.is_some() && !offered {
+                            offered = halcyon_jobs::wire::say(&mut h.line, &Wish::Restarts).is_ok();
+                        }
                         h.now = now;
                     }
                 }

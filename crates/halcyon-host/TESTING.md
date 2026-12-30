@@ -120,8 +120,10 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
   highlight stays with the one that moved to an icon last, without a flicker or a stream of clicks. Either can press.
 - [ ] **Close from the dock.** Hold the trigger on an app whose window is on the desktop: the menu has Close, which closes
   it. The same for an app that runs without a window. (On GNOME, after a new login: the extension has changed.)
-- [ ] **Exit VR.** Start VR from the launcher: the power button at the bottom of the rail says Exit VR. Press it twice:
-  Halcyon ends, then Monado, and the launcher stays. Start Monado otherwise: it says Quit Halcyon, and Monado goes on.
+- [ ] **Exit menu.** The power button at the bottom of the rail opens a menu beside it, which closes a moment after the
+  laser leaves. Exit Halcyon ends only Halcyon; Monado goes on. Restart Halcyon, after `tools/build-host.sh`: it comes
+  back in the same VR session, as the new build. Start VR from the launcher: Exit VR ends Halcyon, then Monado, and the
+  launcher stays. Start Monado otherwise: there is no Exit VR. Without the launcher there is only Exit Halcyon.
 - [ ] **Sound after a crash.** Choose the headset as the output, on the Audio page and once in the VR profile of Audio
   routing. With the launcher running, `pkill -KILL halcyon-host`: within a few seconds the desktop's own output is the
   default again (`pactl get-default-sink`), and `audio-session.json` (`~/.local/share/halcyon`) and

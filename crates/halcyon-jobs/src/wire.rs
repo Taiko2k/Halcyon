@@ -202,6 +202,10 @@ pub struct Now {
     /// can't be asked to change it, and doesn't know [`Wish::Audio`].
     #[serde(default)]
     pub desktop_audio: Option<bool>,
+    /// The user wants Halcyon to end and start again, VR staying as it is. None: this Halcyon
+    /// doesn't know [`Wish::Restarts`].
+    #[serde(default)]
+    pub restart: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +216,8 @@ pub enum Wish {
     Ours(bool),
     /// The desktop's audio, or the profile for VR.
     Audio { desktop: bool },
+    /// The launcher can restart Halcyon.
+    Restarts,
 }
 
 /// Who asked for a job says.
