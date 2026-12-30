@@ -13,6 +13,7 @@ const LOST_MS = 25000; // without an answer for this long the bridge is gone (it
 
 const known = new Map(); // id -> the facts last sent, as JSON
 const kept = new Map(); // id -> how a window was before it went to VR
+const tiles = new Map(); // id -> the tile a window on its way back to the desktop was snapped to
 const sent = {};
 let vrOutput = ""; // name of the dashboard's output while there is one
 let answeredAt = Date.now();
@@ -35,6 +36,8 @@ const idOf = w => String(w.internalId);
 const find = id => workspace.stackingOrder.find(w => idOf(w) === id && !w.deleted);
 const rect = r => [r.x, r.y, r.width, r.height];
 const alive = w => w && !w.deleted && w.managed;
+// KWin says no for every fullscreen window.
+const resizable = w => w.resizeable || (w.fullScreen && (w.minSize.width < w.maxSize.width || w.minSize.height < w.maxSize.height));
 
 function facts(w) {
     return {
@@ -48,7 +51,7 @@ function facts(w) {
         parent: w.transientFor ? idOf(w.transientFor) : null,
         rect: rect(w.frameGeometry), output: w.output ? w.output.name : "",
         min: [w.minSize.width, w.minSize.height], max: [w.maxSize.width, w.maxSize.height],
-        resizable: w.resizeable, minimized: w.minimized, fullscreen: w.fullScreen, maximized: w.maximizeMode,
+        resizable: resizable(w), minimized: w.minimized, fullscreen: w.fullScreen, maximized: w.maximizeMode,
     };
 }
 
@@ -125,7 +128,7 @@ function take(w, home) {
     // Copies: KWin's own values change with the window.
     const [x, y, width, height] = home || rect(w.frameGeometry);
     kept.set(id, {rect: {x, y, width, height}, maximized: w.maximizeMode, fullscreen: w.fullScreen,
-        minimized: w.minimized, desktops: Array.from(w.desktops, d => d.id), activities: Array.from(w.activities), noBorder: w.noBorder, above: w.keepAbove, below: w.keepBelow});
+        tile: w.tile, minimized: w.minimized, desktops: Array.from(w.desktops, d => d.id), activities: Array.from(w.activities), noBorder: w.noBorder, above: w.keepAbove, below: w.keepBelow});
     w.desktops = [];
     w.activities = [];
     w.keepAbove = w.keepBelow = false;
@@ -143,7 +146,22 @@ function untake(w) {
     // None means all of them.
     w.desktops = workspace.desktops.filter(d => k.desktops.includes(d.id));
     w.activities = k.activities;
+    if (k.tile)
+        tiles.set(idOf(w), k.tile);
     return k;
+}
+
+// Back into the tile it was snapped to, if there still is one.
+function retile(w) {
+    const tile = tiles.get(idOf(w));
+    tiles.delete(idOf(w));
+    if (!tile || w.maximizeMode || w.fullScreen)
+        return;
+    try {
+        w.tile = tile;
+    } catch (e) {
+        print(`halcyon: no tile: ${e}`);
+    }
 }
 
 function place(w, r) {
@@ -154,7 +172,7 @@ function place(w, r) {
     if (w.tile)
         w.tile = null;
     const now = w.frameGeometry;
-    w.frameGeometry = w.resizeable ? {x: r[0], y: r[1], width: r[2], height: r[3]} :
+    w.frameGeometry = resizable(w) ? {x: r[0], y: r[1], width: r[2], height: r[3]} :
         {x: r[0], y: r[1], width: now.width, height: now.height};
 }
 
@@ -192,6 +210,7 @@ function restoreAll() {
                 place(w, to);
             if (tries)
                 continue;
+            retile(w);
             if (k.maximized)
                 w.setMaximize((k.maximized & 1) !== 0, (k.maximized & 2) !== 0);
             w.fullScreen = k.fullscreen;
@@ -222,6 +241,7 @@ const commands = {
     },
     // The states a window had on the desktop, once it is back at its normal size.
     state(c, w) {
+        retile(w);
         if (c.maximized)
             w.setMaximize((c.maximized & 1) !== 0, (c.maximized & 2) !== 0);
         if (c.fullscreen)
@@ -253,6 +273,7 @@ const commands = {
         workspace.activeWindow = w;
     },
     close(c, w) {
+        tiles.delete(idOf(w));
         w.closeWindow();
     },
     output(c) {

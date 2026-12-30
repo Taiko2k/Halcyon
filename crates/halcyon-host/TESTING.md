@@ -204,6 +204,10 @@ A one-request check without a headset: `tools/halcyon-host-run.sh --dev --headle
 and checks the picture of each window, clicks, menus, dialogs, pins, raising, resizing and closing. It takes about a
 minute, and does not touch the desktop session. `--keep` keeps the logs and eye pictures.
 
+`tools/monitor-test.py` does the same with eight sets of monitors (a small laptop, stacked, portrait, mixed scales,
+three 4K ones and so on): normal, maximized, fullscreen, half-tiled and X11 windows must come back from VR to exactly
+where they were. Run it after changes to how the extension moves windows or monitors.
+
 ### Voice / agent without a headset
 
 `--fake-voice` (scripted recogniser, no microphone) and `--fake-agent` (replays `testdata/fake-agent.jsonl`, no usage)

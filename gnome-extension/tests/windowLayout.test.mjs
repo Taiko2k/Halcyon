@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {CELL, captureDimension, desktopRestoreRect, desktopSize, dropInRow, freeCell, fromCell, monitorSize} from '../halcyon@halcyon.local/windowLayout.js';
+import {CELL, captureDimension, desktopRestoreRect, desktopSize, dropInRow, freeCell, fromCell, monitorSize, normalRect, sameRect, shownRect} from '../halcyon@halcyon.local/windowLayout.js';
 
 test('the resized stream keeps whole logical dimensions at 250%', () => {
     assert.equal(captureDimension(6432, 8192), 6480);
@@ -89,4 +89,29 @@ test('a window dropped in the row swaps when it came from a slot and pushes when
         const row = dropInRow(main || null, [...sides], 'x', slot, from);
         assert.equal(`${row.main ?? ''}|${row.sides.join('')}`, want, `${main}|${sides} slot ${slot} from ${from}`);
     }
+});
+
+test('a half-tiled window keeps its own edge and width, and gets its old height back', () => {
+    const area = {x: 0, y: 32, width: 1920, height: 1048};
+    const screen = {x: 0, y: 0, width: 1920, height: 1080};
+    const tiled = {x: 960, y: 32, width: 960, height: 1048};
+    const rect = normalRect(tiled, {x: 213, y: 148, width: 1056, height: 628}, area, false, true);
+    assert.deepEqual(rect, {x: 960, y: 148, width: 960, height: 628});
+    assert.deepEqual(shownRect(rect, area, screen, {vertical: true}), tiled);
+    // Never seen at its normal size.
+    const unknown = normalRect(tiled, null, area, false, true);
+    assert.deepEqual([unknown.x, unknown.width], [960, 960]);
+    assert.ok(unknown.y > area.y && unknown.y + unknown.height < area.y + area.height);
+});
+
+test('where a window belongs follows its state', () => {
+    const area = {x: 1920, y: 32, width: 1920, height: 1048};
+    const screen = {x: 1920, y: 0, width: 1920, height: 1080};
+    const rect = {x: 2000, y: 100, width: 800, height: 500};
+    assert.deepEqual(shownRect(rect, area, screen, {}), rect);
+    assert.deepEqual(shownRect(rect, area, screen, {horizontal: true, vertical: true}), area);
+    assert.deepEqual(shownRect(rect, area, screen, {fullscreen: true}), screen);
+    // A pixel more each time the monitors change would add up; sizes may be rounded by the app.
+    assert.ok(!sameRect(rect, {...rect, x: 2001}, 8));
+    assert.ok(sameRect(rect, {...rect, width: 805}, 8));
 });

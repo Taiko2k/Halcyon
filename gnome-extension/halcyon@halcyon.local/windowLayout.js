@@ -33,6 +33,35 @@ export function desktopRestoreRect(savedRect, oldArea, area, natural) {
     };
 }
 
+// The normal rectangle to put a window back at. A half-tiled window is one that is maximized
+// vertically only: its left edge and width are its own (`now`), not the ones from before it was
+// tiled (`normal`, may be missing). The same the other way round.
+export function normalRect(now, normal, area, horizontal, vertical) {
+    const side = (own, pos, size) => {
+        if (own)
+            return [now[pos], now[size]];
+        return normal ? [normal[pos], normal[size]]
+            : [area[pos] + Math.round(area[size] * 0.15), Math.round(area[size] * 0.7)];
+    };
+    const [x, width] = side(!horizontal, 'x', 'width');
+    const [y, height] = side(!vertical, 'y', 'height');
+    return {x, y, width, height};
+}
+
+// Where a window with this normal rectangle and state is on its monitor.
+export function shownRect(rect, area, screen, {horizontal, vertical, fullscreen}) {
+    if (fullscreen)
+        return screen;
+    const [x, width] = horizontal ? [area.x, area.width] : [rect?.x, rect?.width];
+    const [y, height] = vertical ? [area.y, area.height] : [rect?.y, rect?.height];
+    return {x, y, width, height};
+}
+
+export function sameRect(a, b, sizeTolerance = 0) {
+    return a.x === b.x && a.y === b.y &&
+        Math.abs(a.width - b.width) <= sizeTolerance && Math.abs(a.height - b.height) <= sizeTolerance;
+}
+
 // Every window VR shows lies in the same place on the dashboard monitor, one on top of the
 // other, and has its own stream. So that one position still names one window, each window gets
 // a cell: its own stretch of the x axis, this many logical px wide. VR only sees and sends

@@ -32,7 +32,7 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {CELL, desktopRestoreRect, dropInRow, fitsDesktopSize, fitsMonitor, freeCell, fromCell, monitorSize} from './windowLayout.js';
+import {CELL, desktopRestoreRect, dropInRow, fitsDesktopSize, fitsMonitor, freeCell, fromCell, monitorSize, normalRect, sameRect, shownRect} from './windowLayout.js';
 import {steamGame} from './steamGames.js';
 import {WindowStreams} from './windowStreams.js';
 import {dashboardScales, parseState, planLayout, planRestore, snapshotLayout} from './displayLayout.js';
@@ -189,6 +189,12 @@ const STUCK_MS = 2000;
 const STUCK_ATTEMPTS = 3;
 // X11 clients take a new display scale at their own pace: check their windows at these times.
 const X11_KEEP_MS = [250, 700, 1500, 3000];
+// Desk windows that changed monitors with the dashboard monitor are put back at these times after
+// the layout is right again, each at most DESK_KEEP_TRIES times.
+const DESK_KEEP_MS = [0, 250, 700, 1500];
+const DESK_KEEP_TRIES = 2;
+// What was noted about them is of no use if the monitors take longer than this to change.
+const DESK_NOTE_MS = 10000;
 // The desk mouse has the pointer again once it moves this long after the last VR motion.
 const VR_POINTER_MS = 150;
 // Input this long (ms) after the last of VR's own came from the desk's mouse or keyboard.
@@ -370,6 +376,7 @@ export default class HalcyonExtension extends Extension {
         this._textFocusPending = this._textFocusSent = null;
         this._textFocusSince = 0;
         this._x11TextFocus = null;
+        this._deskKeep = null; // while the monitors settle: {places: MetaWindow -> _deskPlace, since, tries}
         this._fence = []; // Meta.Barriers around the dashboard monitor
         this._vrInputAt = this._vrPressAt = 0; // monotonic us: VR's last input, and last click or key
         this._openedFrom = new WeakMap(); // new MetaWindow -> {vr, pressed}: where the user was then
@@ -474,6 +481,7 @@ export default class HalcyonExtension extends Extension {
         this._cancelTyping();
         this._closeDashboard(true);
         this._enabled = false;
+        this._deskKeep = null;
         for (const id of this._timeouts)
             GLib.source_remove(id);
         this._timeouts.clear();
@@ -1497,7 +1505,7 @@ export default class HalcyonExtension extends Extension {
         const x11Rects = this._x11Rects();
         const dash = {
             x11Rects, // X11 windows before the monitor joined; null once they have settled
-            returned: new Map(), // MetaWindow -> desktop rect of windows put back by the close
+            returned: new Map(), // MetaWindow -> _desktopPlacement of windows put back by the close
             fromVr: new WeakSet(), // every window put back since the dashboard opened
             width, height, scale, preferredScale: scale, ownerName, hidden: false,
             knownConnectors: this._existingVirtualConnectors(),
@@ -1516,6 +1524,7 @@ export default class HalcyonExtension extends Extension {
             watchId: 0,
         };
         this._dash = dash;
+        this._noteDesk();
         this._startTextFocus();
 
         const [sessionPath] = (await conn.call(sc, '/org/gnome/Mutter/ScreenCast', sc, 'CreateSession',
@@ -1634,8 +1643,12 @@ export default class HalcyonExtension extends Extension {
             const x11Rects = this._enabled ? this._x11Rects() : new Map();
             for (const w of x11Rects.keys()) {
                 if (dash.returned.has(w))
-                    x11Rects.set(w, dash.returned.get(w));
+                    x11Rects.set(w, dash.returned.get(w).rect);
             }
+            const places = this._enabled ? this._deskPlaces() : new Map();
+            for (const [w, target] of dash.returned)
+                places.set(w, target);
+            this._deskKeep = this._enabled && dash.sessionPath ? {places, since: GLib.get_monotonic_time()} : null;
             if (dash.sessionPath)
                 conn.call('org.gnome.Mutter.ScreenCast', dash.sessionPath, 'org.gnome.Mutter.ScreenCast.Session',
                     'Stop', null, null, Gio.DBusCallFlags.NONE, -1, null)
@@ -1644,6 +1657,10 @@ export default class HalcyonExtension extends Extension {
                         if (this._enabled && !this._dash)
                             this._keepX11Rects(x11Rects, {fromVr: dash.fromVr, closed: dash.connector});
                         return this._restoreLayoutAfter(dash);
+                    })
+                    .then(() => {
+                        if (this._enabled && !this._dash)
+                            this._keepDesk();
                     });
         });
     }
@@ -1694,6 +1711,7 @@ export default class HalcyonExtension extends Extension {
                 if (this._dash === dash) {
                     this._hideBackground();
                     this._fencePointer();
+                    this._keepDesk();
                     this._retile();
                 }
             });
@@ -1713,6 +1731,7 @@ export default class HalcyonExtension extends Extension {
         this._keepX11Rects(dash.x11Rects, {fromVr: dash.fromVr}, () => (dash.x11Rects = null));
         this._hideBackground();
         this._fencePointer();
+        this._keepDesk();
         this._restoreLastShown();
         this._retile();
     }
@@ -2359,21 +2378,8 @@ export default class HalcyonExtension extends Extension {
             if (returning) {
                 this._saved.set(wid, returning.target);
             } else if (monitor >= 0 && monitor !== this._dashMonitorIndex()) {
-                const area = w.get_work_area_for_monitor(monitor);
-                let rect = rectOf(w);
-                const connector = this._monitorConnector(monitor);
-                if (maximizeFlags || fullscreen || w.minimized || !fitsDesktopSize(rect, area)) {
-                    const cached = desktop && desktop.connector === connector ? desktop : null;
-                    rect = cached?.rect;
-                    if (rect && (cached.area.x !== area.x || cached.area.y !== area.y)) {
-                        rect = {...rect, x: rect.x + area.x - cached.area.x,
-                            y: rect.y + area.y - cached.area.y};
-                    }
-                }
-                this._saved.set(wid, {
-                    connector, area, rect,
-                    maximizeFlags, fullscreen, minimized: w.minimized,
-                });
+                // While the monitors settle, it may not be where the user had it.
+                this._saved.set(wid, this._settlingPlace(w) ?? this._deskPlace(w));
             } else if (desktop) {
                 this._saved.set(wid, {...desktop, maximizeFlags, fullscreen, minimized: w.minimized});
             } else {
@@ -2408,6 +2414,135 @@ export default class HalcyonExtension extends Extension {
             this._queueLayout(true);
         }
         this._queueItemsChanged();
+    }
+
+    // Where a desktop window is and its state, for _desktopPlacement.
+    _deskPlace(w) {
+        const monitor = w.get_monitor();
+        const area = w.get_work_area_for_monitor(monitor);
+        const connector = this._monitorConnector(monitor);
+        const maximizeFlags = w.get_maximize_flags();
+        const fullscreen = w.is_fullscreen();
+        const frame = rectOf(w);
+        let rect = frame;
+        if (maximizeFlags || fullscreen || w.minimized || !fitsDesktopSize(rect, area)) {
+            const desktop = this._desktopRects.get(windowId(w));
+            const cached = desktop?.connector === connector ? desktop : null;
+            rect = cached?.rect;
+            if (rect && (cached.area.x !== area.x || cached.area.y !== area.y)) {
+                rect = {...rect, x: rect.x + area.x - cached.area.x,
+                    y: rect.y + area.y - cached.area.y};
+            }
+            if (maximizeFlags && maximizeFlags !== Meta.MaximizeFlags.BOTH && !fullscreen) {
+                rect = normalRect(frame, rect, area, (maximizeFlags & Meta.MaximizeFlags.HORIZONTAL) !== 0,
+                    (maximizeFlags & Meta.MaximizeFlags.VERTICAL) !== 0);
+            }
+        }
+        return {connector, area, rect, maximizeFlags, fullscreen, minimized: w.minimized,
+            frame, screen: this._screenRect(monitor)};
+    }
+
+    _screenRect(monitor) {
+        const {x, y, width, height} = global.display.get_monitor_geometry(monitor);
+        return {x, y, width, height};
+    }
+
+    // ---- desk windows stay on their monitors
+
+    // When the dashboard monitor comes or goes, Mutter first arranges the monitors its own way.
+    // Until the layout is put back, windows (above all maximized and fullscreen ones) can land on
+    // another monitor, and stay there. So remember where they all are before.
+    _deskPlaces() {
+        const places = new Map();
+        for (const w of allWindows()) {
+            const monitor = w.get_monitor();
+            if (!isEligible(w) || this._saved.has(windowId(w)) || monitor < 0 || monitor === this._dashMonitorIndex())
+                continue;
+            // Still on its way to where it belongs.
+            places.set(w, this._restoring.get(w)?.target ?? this._settlingPlace(w) ?? this._deskPlace(w));
+        }
+        return places;
+    }
+
+    // Call before the monitors change.
+    _noteDesk() {
+        this._deskKeep = {places: this._deskPlaces(), since: GLib.get_monotonic_time()};
+    }
+
+    // Where the user had the window, while it may not be there because the monitors change.
+    _settlingPlace(w) {
+        const keep = this._deskKeep;
+        return keep && GLib.get_monotonic_time() - keep.since < DESK_NOTE_MS * 1000 ? keep.places.get(w) : undefined;
+    }
+
+    // Call once the monitors are laid out as before.
+    _keepDesk() {
+        const keep = this._deskKeep;
+        if (!keep || keep.tries)
+            return;
+        const {places} = keep;
+        keep.tries = new Map();
+        const check = last => {
+            if (this._deskKeep !== keep)
+                return;
+            const focus = global.display.focus_window;
+            const alive = new Set(allWindows());
+            let moved = false;
+            for (const [w, place] of places) {
+                const tries = keep.tries.get(w) ?? 0;
+                if (!alive.has(w) || tries >= DESK_KEEP_TRIES || !this._misplaced(w, place))
+                    continue;
+                keep.tries.set(w, tries + 1);
+                log(`window ${windowId(w)} moved with the monitors; putting it back on ${place.connector}`);
+                this._restoreWindow(w, place, false).catch(e => logError(e, '[halcyon] putting a window back'));
+                moved = true;
+            }
+            // Changing the state of a window raises it.
+            if (moved && focus && alive.has(focus))
+                focus.raise();
+            if (last)
+                this._deskKeep = null;
+        };
+        for (const ms of DESK_KEEP_MS) {
+            const last = ms === DESK_KEEP_MS.at(-1);
+            if (!ms) {
+                check(last);
+                continue;
+            }
+            const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                this._timeouts.delete(id);
+                check(last);
+                return GLib.SOURCE_REMOVE;
+            });
+            this._timeouts.add(id);
+        }
+    }
+
+    _misplaced(w, place) {
+        // In VR, on its way, or being dragged by the user.
+        if (this._saved.has(windowId(w)) || this._restoring.has(w) || w.get_monitor() < 0 ||
+            (global.get_pointer()[2] & Clutter.ModifierType.BUTTON1_MASK))
+            return false;
+        const monitor = place.connector ? global.backend.get_monitor_manager().get_monitor_for_connector(place.connector) : -1;
+        // Its monitor is gone or was rearranged: Mutter's choice is as good as any.
+        if (monitor < 0 || !sameRect(this._screenRect(monitor), place.screen))
+            return false;
+        if (w.get_monitor() !== monitor)
+            return true;
+        if (w.minimized || place.minimized)
+            return false;
+        const flags = place.maximizeFlags;
+        if (w.is_fullscreen() !== place.fullscreen || (!place.fullscreen && w.get_maximize_flags() !== flags))
+            return true;
+        const now = rectOf(w);
+        if (place.frame && sameRect(now, place.frame, TILE_SIZE_TOLERANCE))
+            return false;
+        const wanted = shownRect(place.rect, w.get_work_area_for_monitor(monitor), place.screen, {
+            horizontal: (flags & Meta.MaximizeFlags.HORIZONTAL) !== 0,
+            vertical: (flags & Meta.MaximizeFlags.VERTICAL) !== 0,
+            fullscreen: place.fullscreen,
+        });
+        return Number.isFinite(wanted.x + wanted.y) && !sameRect(now, wanted, TILE_SIZE_TOLERANCE);
     }
 
     _hideWindow(w, retile, options) {
@@ -2459,6 +2594,7 @@ export default class HalcyonExtension extends Extension {
         const rect = desktopRestoreRect(saved?.rect, sameMonitor ? saved.area : null, area, this._natural.get(wid));
         const reason = fitsDesktopSize(saved?.rect, area) ? 'remembered desktop rectangle' : 'desktop fallback';
         return {monitor, connector: this._monitorConnector(monitor), area, rect, reason,
+            screen: this._screenRect(monitor),
             maximizeFlags, fullscreen, minimized: Boolean(saved?.minimized || w.minimized)};
     }
 
@@ -2477,7 +2613,7 @@ export default class HalcyonExtension extends Extension {
             `on monitor ${monitor} (${reason}${state})`);
 
         const job = {target};
-        this._dash?.returned.set(w, rect);
+        this._dash?.returned.set(w, target);
         this._dash?.fromVr.add(w);
         const dashboardConnector = this._dash?.connector;
         this._restoring.set(w, job);
@@ -2625,7 +2761,11 @@ export default class HalcyonExtension extends Extension {
         const pixels = size => ({width: (size.width + 2 * g) * scale, height: (size.height + 2 * g) * scale});
         const most = this._largestSize();
         const monitor = monitorSize({width, height}, this._dash.monitorSize, rects.map(pixels), pixels(most), DASH_MAX_PX);
+        const before = this._dash.monitorSize;
         this._dash.monitorSize = monitor;
+        // VR resizes the monitor as soon as it knows.
+        if (before && (before.width !== monitor.width || before.height !== monitor.height))
+            this._noteDesk();
         return {shelf, rects, rowHeight, ...monitor};
     }
 

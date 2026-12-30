@@ -479,6 +479,22 @@ def life_part():
     after = desk()
     check("the windows on the desktop keep their sizes", same(before, after), str({t: (before[t], after[t]) for t in before if before[t] != after[t]}))
 
+    print("-- a snapped and a fullscreen window")
+    how = "['Red', 'Blue'].map(t => [...rect(t), win(t).output.name, win(t).fullScreen, String(win(t).tile)])"
+    normal = kwin("[rect('Red'), rect('Blue')]")
+    time.sleep(3)  # until then the bridge keeps the desktop's windows as they were
+    kwin("workspace.activeWindow = win('Red'); workspace.slotWindowQuickTileLeft(); win('Blue').fullScreen = true; 1")
+    time.sleep(0.6)
+    was = kwin(how)
+    check("both can be shown", was[0][6] != "null" and was[1][5] and row("Red", "Blue"), str(was))
+    bridge("HideAll")
+    check("and come back snapped and fullscreen", wait("them", 4, lambda: kwin(how) == was), f"{was} -> {kwin(how)}")
+    kwin("win('Red').tile = null; win('Blue').fullScreen = false; 1")
+    time.sleep(0.4)
+    for t, r in zip(("Red", "Blue"), normal):
+        kwin(f"win('{t}').frameGeometry = {{x: {r[0]}, y: {r[1]}, width: {r[2]}, height: {r[3]}}}; 1")
+    time.sleep(0.4)
+
     print("-- items")
     now = items()
     check("the task manager's launchers come first", now[0]["id"] == "app:org.halcyon.spike.Launched.desktop" and now[0]["favorite"], str(now[0]))
