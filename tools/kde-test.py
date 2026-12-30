@@ -569,6 +569,35 @@ def life_part():
     nudge()
     pos = kwin("[workspace.cursorPos.x, workspace.cursorPos.y]")
     check("the desk's mouse has its pointer", pos == [900, 500], str(pos))
+    cursor = lambda: kwin("[workspace.cursorPos.x, workspace.cursorPos.y]")  # noqa: E731
+    on_vr = lambda: cursor()[0] >= kwin("workspace.screens.find(s => s.name.includes('halcyon')).geometry.x")  # noqa: E731
+    bridge("PointerMotion", red_at[0] + 300, 400.0, sig="dd")
+    check("no laser takes it from a mouse that moves", cursor() == [900, 500], str(cursor()))
+    time.sleep(1.2)
+    for i in range(20):
+        bridge("PointerMotion", red_at[0] + 300 + i % 3 * 8, 400.0, sig="dd")
+    check("nor one that only trembles", cursor() == [900, 500], str(cursor()))
+    n = len(clicks("Red"))
+    bridge("PointerButton", 1, True, sig="ub")
+    bridge("PointerButton", 1, False, sig="ub")
+    check("a click in VR takes it at once", wait("the click", 1, lambda: len(clicks("Red")) == n + 1) and on_vr())
+    time.sleep(0.5)
+    nudge()
+    time.sleep(1.2)
+    bridge("PointerMotion", red_at[0] + 300, 400.0, sig="dd")
+    bridge("PointerMotion", red_at[0] + 500, 400.0, sig="dd")
+    check("and so does a laser that really moves", on_vr(), str(cursor()))
+    # It trembles without a pause while the mouse moves.
+    for i in range(20):
+        bridge("PointerMotion", red_at[0] + 500 + i % 2, 400.0, sig="dd")
+        time.sleep(0.02)
+    monitor = kwin("workspace.screens.find(s => s.name.includes('halcyon')).geometry.x")
+    wl(f"move {monitor + 700} 200")
+    wait("the pointer to go back", 1, lambda: not on_vr())
+    check("the mouse gets it back from one that trembles on", not on_vr(), str(cursor()))
+    wl(f"move {monitor + 700} 200")
+    wait("the pointer to go back", 1, lambda: not on_vr())
+    check("a mouse that jumps to VR's monitor comes back", not on_vr(), str(cursor()))
 
     print("-- typing")
     focus = []

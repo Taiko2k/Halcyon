@@ -65,6 +65,12 @@ const TYPE_INTERVAL: Duration = Duration::from_millis(4);
 const TEXT_FOCUS_DEBOUNCE: Duration = Duration::from_millis(150);
 /// The desk mouse has the pointer again once it moves this long after VR's last motion.
 const VR_POINTER: Duration = Duration::from_millis(150);
+/// A laser that stays this close, logical px, does not move: a controller that lies around trembles.
+const TREMBLE: f64 = 3.0;
+/// While the desk's mouse moves, and this long after, lasers don't take the pointer.
+const DESK_MOUSE: Duration = Duration::from_secs(1);
+/// After that a laser has to move this far for it, logical px. A click takes it at once.
+const LASER_TAKES: f64 = 60.0;
 /// A window that appears this soon after a click or key press in VR was opened by it.
 const VR_LAUNCH: Duration = Duration::from_secs(30);
 /// Focus changes this soon after something of ours or a closed window are not the user's.
@@ -222,7 +228,43 @@ struct Stuck {
 struct VrPointer {
     x: f64,
     y: f64,
+    /// Where it last really moved to, and when.
+    from: (f64, f64),
     at: Instant,
+}
+
+impl VrPointer {
+    fn new(x: f64, y: f64) -> Self {
+        Self { x, y, from: (x, y), at: Instant::now() }
+    }
+
+    /// The laser is at another place, or only trembles.
+    fn moved(self, x: f64, y: f64) -> Self {
+        if (self.from.0 - x).hypot(self.from.1 - y) > TREMBLE { Self::new(x, y) } else { Self { x, y, ..self } }
+    }
+
+    /// The desk's mouse has moved the pointer away from the laser, which rests.
+    fn nudged(&self, (x, y): (f64, f64), now: Instant) -> bool {
+        now - self.at > VR_POINTER && (self.x - x).hypot(self.y - y) > 2.0 * TREMBLE
+    }
+}
+
+/// The desk's mouse has the pointer.
+struct DeskMouse {
+    moved: Instant,
+    /// Where the laser rests meanwhile.
+    laser: Option<(f64, f64)>,
+}
+
+impl DeskMouse {
+    /// Whether a laser at this place takes the pointer.
+    fn gives_way(&mut self, at: (f64, f64), now: Instant) -> bool {
+        if now - self.moved < DESK_MOUSE {
+            self.laser = Some(at);
+        }
+        let rest = *self.laser.get_or_insert(at);
+        (rest.0 - at.0).hypot(rest.1 - at.1) > LASER_TAKES
+    }
 }
 
 struct Consent {
@@ -368,6 +410,7 @@ pub struct Bridge {
     drag_up: bool,
     pointer_waits: Option<(f64, f64)>,
     desk: Option<(f64, f64)>,
+    desk_mouse: Option<DeskMouse>,
     vr_input: Option<Instant>,
     vr_press: Option<Instant>,
     desk_input: Option<Instant>,
@@ -423,7 +466,7 @@ impl Bridge {
             saved: HashMap::new(), desktop: HashMap::new(), natural: HashMap::new(), keep: HashMap::new(), keep_until: now, restoring: HashMap::new(),
             last_shown: vec![], last_locked: vec![], pending_apps: HashMap::new(), opened_from: HashMap::new(), games: HashSet::new(),
             streams: HashMap::new(), next_stream: 1,
-            held: HashSet::new(), typing: VecDeque::new(), pointer: None, drag_up: false, pointer_waits: None, desk: None,
+            held: HashSet::new(), typing: VecDeque::new(), pointer: None, drag_up: false, pointer_waits: None, desk: None, desk_mouse: None,
             vr_input: None, vr_press: None, desk_input: None, desk_busy: false, quiet_until: now,
             text_sent: None, last_layout: String::new(), unused_since: now, quit: false,
         }
@@ -876,7 +919,11 @@ impl Bridge {
                 let (x, y): (f64, f64) = body.deserialize()?;
                 if self.input_allowed() && x.is_finite() && y.is_finite() {
                     self.pointer_waits = None;
-                    self.point(x, y, false);
+                    if self.held.is_empty() && self.desk_mouse.as_mut().is_some_and(|d| !d.gives_way((x, y), Instant::now())) {
+                        self.pointer_waits = Some((x, y));
+                    } else {
+                        self.point(x, y, false);
+                    }
                 }
             }
             "PointerButton" => {
@@ -890,6 +937,9 @@ impl Bridge {
             }
             "PointerScroll" => {
                 let (dx, dy): (f64, f64) = body.deserialize()?;
+                if self.input_allowed() && self.desk_mouse.is_some() && let Some((x, y)) = self.pointer_waits.take() {
+                    self.point(x, y, true);
+                }
                 if self.input_allowed() && self.pointer_waits.is_none() && self.pointer.is_some() && dx.is_finite() && dy.is_finite() {
                     self.note_vr_input(false);
                     self.kwin.scroll(dx, dy);
@@ -1451,6 +1501,7 @@ impl Bridge {
         self.pointer_waits = None;
         self.return_pointer();
         self.pointer = None;
+        self.desk_mouse = None;
         self.tray = None;
         for n in self.stuck.keys().copied().collect::<Vec<_>>() {
             self.forget_troubles(n);
@@ -2294,7 +2345,8 @@ impl Bridge {
         self.sync();
         self.drag_up = true;
         self.note_vr_input(false);
-        self.pointer = Some(VrPointer { x, y, at: Instant::now() });
+        self.pointer = Some(VrPointer::new(x, y));
+        self.desk_mouse = None;
         // The pointer has to move for the window under it to be looked up again.
         self.kwin.motion(if x > m.x + 1.0 { x - 1.0 } else { x + 1.0 }, y);
         self.kwin.motion(x, y);
@@ -2324,7 +2376,11 @@ impl Bridge {
         }
         self.note_vr_input(false);
         let (px, py) = (m.x + on_monitor.clamp(0.0, m.w - 1.0), m.y + y.clamp(0.0, m.h - 1.0));
-        self.pointer = Some(VrPointer { x: px, y: py, at: Instant::now() });
+        self.pointer = Some(match self.pointer.take() {
+            Some(p) => p.moved(px, py),
+            None => VrPointer::new(px, py),
+        });
+        self.desk_mouse = None;
         self.kwin.motion(px, py);
     }
 
@@ -2345,16 +2401,24 @@ impl Bridge {
         let (x, y) = self.cursor;
         if !m.contains(x, y) {
             self.desk = Some((x, y));
-            // Nobody but VR's own motion can put it back on the monitor.
-            if self.pointer.as_ref().is_some_and(|p| p.at.elapsed() > VR_POINTER) {
+            // Else VR has only just taken it, and this is older.
+            if self.pointer.as_ref().is_none_or(|p| p.at.elapsed() > VR_POINTER) {
                 self.pointer = None;
+                self.desk_has_mouse();
             }
             return;
         }
-        let nudged = self.pointer.as_ref().is_some_and(|p| p.at.elapsed() > VR_POINTER && (p.x - x).hypot(p.y - y) > 2.0);
+        // Without VR's doing, a quick flick has carried it over the gap between the monitors.
+        let nudged = self.pointer.as_ref().is_none_or(|p| p.nudged(self.cursor, Instant::now()));
         if nudged && self.held.is_empty() {
             self.return_pointer();
+            self.desk_has_mouse();
         }
+    }
+
+    fn desk_has_mouse(&mut self) {
+        let laser = self.desk_mouse.take().and_then(|d| d.laser);
+        self.desk_mouse = Some(DeskMouse { moved: Instant::now(), laser });
     }
 
     fn return_pointer(&mut self) {
@@ -2526,6 +2590,24 @@ mod tests {
         assert_eq!(game("example", b"HOME=/x\0SteamAppId=42\0SteamGameId=43\0"), 42);
         assert_eq!(game("steam", b"HOME=/x\0NotSteamAppId=42\0"), 0);
         assert_eq!(game("steam_app_0", b"SteamGameId=12345678901234567890"), 0);
+    }
+
+    #[test]
+    fn a_trembling_laser_leaves_the_pointer_to_the_desks_mouse() {
+        let start = Instant::now();
+        let later = |ms: u64| start + Duration::from_millis(ms);
+        // The laser had it: it trembles on, and the mouse still gets it.
+        let p = VrPointer::new(500.0, 300.0).moved(501.0, 299.0).moved(499.5, 300.5);
+        assert_eq!((p.from, p.x), ((500.0, 300.0), 499.5));
+        assert!(!p.nudged((501.0, 299.0), later(1000)), "only the tremble");
+        assert!(p.nudged((520.0, 300.0), later(1000)));
+        assert!(!p.nudged((520.0, 300.0), p.at + VR_POINTER / 2), "the laser is moving");
+        assert_eq!(p.moved(510.0, 300.0).from, (510.0, 300.0));
+        // The mouse has it: no laser takes it while it moves, then only one that is really moved.
+        let mut d = DeskMouse { moved: start, laser: None };
+        assert!(!d.gives_way((100.0, 100.0), later(100)) && !d.gives_way((900.0, 100.0), later(500)));
+        assert!(!d.gives_way((902.0, 101.0), later(1500)) && !d.gives_way((930.0, 100.0), later(1600)));
+        assert!(d.gives_way((970.0, 100.0), later(1700)));
     }
 
     #[test]

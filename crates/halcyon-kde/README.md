@@ -37,7 +37,8 @@ Found by experiment with KWin 6.8.4.
 - **Commands and input take different ways into KWin.** The windows in VR lie on top of each other,
   so a click must not overtake the raising of its window: the bridge waits for the script (`sync`).
 - **The virtual monitor comes at scale 1** whatever was asked, so the bridge sets its scale and place.
-  It leaves a gap to the desk's monitors, which the desk's mouse can't cross.
+  It leaves a gap to the desk's monitors. The desk's mouse can only jump over it with a quick flick,
+  and the bridge then sends it back.
 - **X11 windows shrink** when a monitor with a higher scale appears. The bridge puts them back.
 - **PipeWire reuses node numbers.** Streams stay open for a second after their last use, or the host
   could take a new one for the one it already has.
