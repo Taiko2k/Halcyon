@@ -9,12 +9,15 @@
 
 mod manifest;
 mod marks;
+mod print;
 mod process;
 mod protocol;
 mod runner;
+mod simple;
 mod temp;
 
 pub use manifest::{Choice, Found, Gizmo, GizmoInput, GizmoMenuItem, InputType, MenuItem, Problem, Root, Scaffold, find};
 pub use protocol::{Action, Field, GizmoOption};
 pub use runner::{AgentState, AskId, Event, Folders, Input, JobId, Runner};
+pub use simple::{SIMPLE, Simple, SimpleInput};
 pub use temp::{Cleaned, KEEP_UNUSED, TempStore};

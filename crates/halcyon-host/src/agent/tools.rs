@@ -47,6 +47,20 @@ pub fn list() -> Value {
         tool("move", "Moves an object.", json!({ "id": id("The object"), "to": { "type": "string", "enum": ["here", "left", "right", "up", "down", "closer", "away"], "description": "here: before the user" } }), &["id", "to"]),
         tool("put_away", "Puts an object away. Files stay on the disk.", json!({ "id": id("The object") }), &["id"]),
         tool("write_file", "Writes a real text file on the disk, new or in place of what it says now. Only when the user has said that they want that; otherwise make a temporary text. The user is asked to allow it.", json!({ "path": s("The path"), "text": s("All of the new text") }), &["path", "text"]),
+        tool("build_gizmo", "Builds a new kind of gizmo from Python code, or replaces one that you built before (same id). Only when the user asks for a new gizmo, or none that look lists can do it. The user has to allow it before it runs.", json!({
+            "id": s("Short, a-z, 0-9 and -, such as: word-counter"),
+            "name": s("Its name for the user"),
+            "action": s("One word for its button, such as: Count"),
+            "guide": s("How to use it, in a sentence or two"),
+            "inputs": { "type": "array", "description": "What it is given. May be empty", "items": { "type": "object", "properties": {
+                "id": s("A short name, the key in inputs"), "label": s("Its name for the user"),
+                "type": { "type": "string", "enum": ["text", "file", "folder", "choice"] },
+                "choices": { "type": "array", "items": { "type": "string" }, "description": "Only for the type choice; the first one is chosen at the start" },
+                "extensions": { "type": "array", "items": { "type": "string" }, "description": "Only for the type file, such as [\"png\"]" },
+                "optional": { "type": "boolean", "description": "It works without this one" }
+            }, "required": ["id", "label", "type"] } },
+            "code": s("Python 3 with a function run(inputs, out). inputs is a dict by input id: a text or choice is a str, a folder is its path, a file is a list of paths, an optional one that is not set is None. out is the folder for results. Return a text, or the paths of the files it wrote into out. Raise an exception with a clear message if it can't work. Only the standard library, and programs that are installed. Never change the files it is given.")
+        }), &["id", "name", "action", "inputs", "code"]),
     ])
 }
 
@@ -67,6 +81,7 @@ pub fn summary(name: &str, a: &Value) -> String {
         "move" => "moving an object".into(),
         "put_away" => "putting an object away".into(),
         "write_file" => format!("writing {}", s("path")),
+        "build_gizmo" => format!("building the gizmo {}", s("name")),
         _ => super::event::clip(name, 40),
     }
 }
@@ -276,6 +291,10 @@ impl Change {
     fn at(path: PathBuf, text: &str) -> Result<Self, String> {
         // What a link leads to is what is shown and written.
         let path = if path.exists() { path.canonicalize().map_err(|e| e.to_string())? } else { path };
+        // Only a press of the button on the gizmo allows one.
+        if crate::files::scaffolds::allowed_file().is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path)) {
+            return Err("only the user can allow gizmos, with the button on them".into());
+        }
         let was = match fs::symlink_metadata(&path) {
             Ok(m) if !m.is_file() => return Err("that is not a file".into()),
             Ok(m) if m.len() > LARGEST_TEXT => return Err("that file is too large".into()),

@@ -76,8 +76,13 @@ fn start(address: String) -> (Sender<String>, Receiver<String>, Sights) {
 }
 
 fn start_with(address: String, calls: tools::Calls) -> (Sender<String>, Receiver<String>, Sights) {
+    start_in(address, calls, None)
+}
+
+/// `gizmos`: where those that it builds go.
+fn start_in(address: String, calls: tools::Calls, gizmos: Option<std::path::PathBuf>) -> (Sender<String>, Receiver<String>, Sights) {
     let sights = Sights::default();
-    let (tx, rx) = spawn_at(address, None, sights.clone(), calls, Arc::new(AtomicBool::new(true)), Vram::with(|| None)).unwrap();
+    let (tx, rx) = spawn_at(address, None, sights.clone(), calls, gizmos, Arc::new(AtomicBool::new(true)), Vram::with(|| None)).unwrap();
     (tx, rx, sights)
 }
 
@@ -156,7 +161,7 @@ fn it_remembers_after_its_model_had_to_leave() {
     let (address, asked) = ollama(usual_replies, Duration::ZERO);
     let vram = Vram::with(|| None);
     let sights = Sights::default();
-    let (tx, rx) = spawn_at(address, None, sights, calls(), Arc::new(AtomicBool::new(true)), vram.clone()).unwrap();
+    let (tx, rx) = spawn_at(address, None, sights, calls(), None, Arc::new(AtomicBool::new(true)), vram.clone()).unwrap();
     let ask = |text: &str| {
         tx.send(Session.send_user(text).remove(0)).unwrap();
         turn(&rx);
@@ -181,7 +186,7 @@ fn without_room_it_says_why() {
         vec![json!({ "models": [{ "name": "sees:1", "capabilities": ["vision"], "size": 18u64 << 30 }] }).to_string()]
     } else { usual_replies(path, v) }, Duration::ZERO);
     let full = Vram::with(|| Some(crate::vram::Card { used: 12 << 30, total: 24 << 30, shared: 0 }));
-    let (tx, rx) = spawn_at(address, None, Sights::default(), calls(), Arc::new(AtomicBool::new(true)), full).unwrap();
+    let (tx, rx) = spawn_at(address, None, Sights::default(), calls(), None, Arc::new(AtomicBool::new(true)), full).unwrap();
     tx.send(prepare_line()).unwrap();
     tx.send(Session.send_user("hello").remove(0)).unwrap();
     let evs = turn(&rx);
@@ -404,24 +409,72 @@ fn a_real_file_is_only_written_after_the_user_has_allowed_it() {
     std::fs::remove_file(file).unwrap();
 }
 
+#[test]
+fn a_gizmo_is_built_in_its_own_folder_and_waits_for_the_user() {
+    let (address, _asked) = ollama(uses_a_tool, Duration::ZERO);
+    let root = std::env::temp_dir().join(format!("halcyon-agent-builds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (calls, desk) = mpsc::channel::<tools::Call>();
+    let (made, makes) = mpsc::channel();
+    let own = root.clone();
+    std::thread::spawn(move || {
+        for c in desk {
+            let there = own.join("shout").exists();
+            let _ = c.reply.send(Ok(match c.name.as_str() {
+                "look" => json!({ "gizmos_to_make": if there { json!([{ "id": "shout/gizmo" }, { "id": "theirs/x" }]) } else { json!([{ "id": "theirs/x" }]) } }).to_string(),
+                other => {
+                    made.send((other.to_string(), c.args)).unwrap();
+                    "It is object 7.".into()
+                }
+            }));
+        }
+    });
+    let (tx, rx, _) = start_in(address, calls, Some(root.clone()));
+    let build = |id: &str, code: &str| {
+        let plan = json!({ "id": id, "name": "Shout", "action": "Shout", "inputs": [{ "id": "words", "label": "Words", "type": "text" }], "code": code });
+        tx.send(Session.send_user(&format!("build_gizmo {plan}")).remove(0)).unwrap();
+        match turn(&rx).pop() {
+            Some(Ev::Result { text, .. }) => text,
+            e => panic!("{e:?}"),
+        }
+    };
+    let code = "def run(inputs, out):\n    return inputs['words'].upper()\n";
+    assert!(build("shout", "def run(:").contains("the code is not right"));
+    assert!(build("theirs", code).contains("another id"));
+    assert!(!root.join("shout").exists() && !root.join("theirs").exists() && makes.try_recv().is_err());
+    let said = build("shout", code);
+    assert!(said.contains("object 7") && said.contains("Allow"), "{said}");
+    assert_eq!(makes.try_recv().unwrap(), ("make".into(), json!({ "kind": "shout/gizmo" })));
+    assert_eq!(std::fs::read_to_string(root.join("shout/gizmo.py")).unwrap(), code);
+    // The next version takes the place of the first one, and isn't another object.
+    assert!(build("shout", &code.replace("upper", "lower")).contains("Allow"));
+    assert!(makes.try_recv().is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// `HALCYON_ASK="QUESTION|NEXT" cargo test -p halcyon-host the_real_model -- --ignored --nocapture`,
 /// with Ollama, and `HALCYON_MODEL` for another than the usual one. Objects are made up, and no file is written: every question is answered with no.
+/// Gizmos that it builds go to `HALCYON_BUILDS`, and nothing runs them.
 #[test]
 #[ignore]
 fn the_real_model_uses_the_tools() {
     let (calls, desk) = mpsc::channel::<tools::Call>();
+    let builds = std::env::var_os("HALCYON_BUILDS").map(std::path::PathBuf::from);
+    let own = builds.clone();
     std::thread::spawn(move || {
         for c in desk {
+            let built = own.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.'));
+            let gizmos: Vec<Value> = built.map(|n| json!({ "id": format!("{n}/gizmo"), "name": n })).chain([json!({ "id": "comfy-printer/printer", "name": "Comfy printer" })]).collect();
             println!("  -> {} {}", c.name, c.args);
             let _ = c.reply.send(Ok(match c.name.as_str() {
-                "look" => json!({ "objects": [{ "id": 4, "kind": "gizmo", "name": "Comfy printer", "held": false, "pointed_at": false }], "gizmos_to_make": [{ "id": "comfy-printer/printer", "name": "Comfy printer" }] }).to_string(),
+                "look" => json!({ "objects": [{ "id": 4, "kind": "gizmo", "name": "Comfy printer", "held": false, "pointed_at": false }], "gizmos_to_make": gizmos }).to_string(),
                 "describe" => json!({ "id": 4, "name": "Comfy printer", "inputs": [{ "id": "prompt", "name": "Prompt", "takes": "text", "is": "" }], "settings": [], "action": "Print", "missing": null }).to_string(),
                 "make" => "It is object 5, beside the user. It is temporary.".into(),
                 _ => "Done.".into(),
             }));
         }
     });
-    let (tx, rx, _) = start_with(ADDRESS.into(), calls);
+    let (tx, rx, _) = start_in(ADDRESS.into(), calls, builds);
     if let Ok(m) = std::env::var("HALCYON_MODEL") {
         tx.send(model_line(&m)).unwrap();
     }

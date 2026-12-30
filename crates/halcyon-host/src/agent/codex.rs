@@ -104,11 +104,12 @@ impl Session {
         p.insert("approvalPolicy".into(), json!("on-request"));
         p.insert("sandbox".into(), json!("workspace-write"));
         p.insert("developerInstructions".into(), json!(self.cfg.instructions));
+        let roots: Vec<String> = [Some(cargo_home()), super::proc::gizmos().map(|p| p.display().to_string())].into_iter().flatten().collect();
         p.insert(
             "config".into(),
             json!({
                 "model_reasoning_effort": self.cfg.effort,
-                "sandbox_workspace_write": { "network_access": true, "writable_roots": [cargo_home()] },
+                "sandbox_workspace_write": { "network_access": true, "writable_roots": roots },
             }),
         );
         p

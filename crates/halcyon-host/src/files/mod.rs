@@ -60,7 +60,7 @@ pub mod object;
 pub mod player;
 mod playing;
 mod printer;
-mod scaffolds;
+pub(crate) mod scaffolds;
 pub mod preview;
 mod shown;
 mod spacing;

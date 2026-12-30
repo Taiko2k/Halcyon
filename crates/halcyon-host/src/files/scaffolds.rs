@@ -3,6 +3,11 @@
 //! scaffold makes are temporary ones like Halcyon's own.
 //!
 //! Starting takes a moment, so finding them happens on a thread, and the drawer has them after that.
+//! The thread goes on looking, so new and changed ones come without a restart.
+//!
+//! A scaffold has all the rights of the user. So one that didn't come with Halcyon runs only after the
+//! user has allowed just what is in its folder now, with a button on its gizmo that no tool of an agent
+//! can press. The same goes for one of Halcyon's own that is new or changed since the start.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -23,6 +28,9 @@ use crate::vram::{Use, Vram, Who};
 const PRINTER: &str = "photo-printer";
 /// A task for the agent that comes so soon after a press of a button was asked for with that.
 const PRESSED: Duration = Duration::from_secs(10);
+const ALLOW: &str = "scaffold:allow";
+/// So often the folders are looked at.
+const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
 const YES: &str = "agent:yes";
 const NO: &str = "agent:no";
 /// Failed work stays in the queue until it is taken out, but no more of it than this.
@@ -38,6 +46,69 @@ fn roots(data: &Path) -> Vec<Root> {
     });
     let shipped = shipped.into_iter().map(|path| Root { path, builtin: true });
     shipped.chain([Root { path: data.join("scaffolds"), builtin: false }]).collect()
+}
+
+/// Where the user's own scaffolds are, and those that agents make for them.
+pub(crate) fn own() -> Option<PathBuf> {
+    Some(data()?.join("scaffolds"))
+}
+
+/// Which scaffolds the user has allowed: the fingerprint of each, by its id.
+pub(crate) fn allowed_file() -> Option<PathBuf> {
+    Some(crate::panels::dashboard_settings::folder().ok()?.join("allowed-scaffolds.json"))
+}
+
+type Prints = BTreeMap<String, String>;
+
+fn read_allowed(file: &Path) -> Prints {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Prints::new(),
+        Err(e) => {
+            log::warn!("[scaffolds] what was allowed can't be read, so all are asked about: {e}");
+            return Prints::new();
+        }
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        log::warn!("[scaffolds] what was allowed can't be read, so all are asked about: {e}");
+        Prints::new()
+    })
+}
+
+fn write_allowed(file: &Path, all: &Prints) -> std::io::Result<()> {
+    std::fs::create_dir_all(file.parent().unwrap_or(Path::new("/")))?;
+    let new = file.with_extension(format!("new-{}", std::process::id()));
+    std::fs::write(&new, serde_json::to_string_pretty(all)?)?;
+    std::fs::rename(new, file)
+}
+
+/// Something about all files in the roots that changes when they do, without reading them.
+fn stamp(roots: &[Root]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    fn folder(at: &Path, deep: usize, h: &mut DefaultHasher, left: &mut usize) {
+        let mut all: Vec<_> = std::fs::read_dir(at).into_iter().flatten().flatten().collect();
+        all.sort_by_key(|e| e.file_name());
+        for e in all {
+            // Hidden ones beside the scaffolds are none.
+            if *left == 0 || deep == 0 && e.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            *left -= 1;
+            e.file_name().hash(h);
+            if let Ok(m) = e.metadata() {
+                use std::os::unix::fs::MetadataExt;
+                (m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec(), m.mode()).hash(h);
+                if m.is_dir() && deep < 8 {
+                    folder(&e.path(), deep + 1, h, left);
+                }
+            }
+        }
+        0u8.hash(h);
+    }
+    let mut h = DefaultHasher::new();
+    let mut left = 10_000;
+    roots.iter().for_each(|r| folder(&r.path, 0, &mut h, &mut left));
+    h.finish()
 }
 
 fn data() -> Option<PathBuf> {
@@ -59,6 +130,9 @@ struct Work {
 #[derive(Default)]
 struct Mine {
     scaffold: String,
+    /// As it was taken. It is out of date if there is another by now.
+    design: Option<Design>,
+    old: bool,
     label: String,
     /// Its inputs that take a choice.
     choices: Vec<String>,
@@ -174,10 +248,21 @@ impl Seats {
     }
 }
 
-type Start = (Vec<Scaffold>, Runner);
+enum News {
+    /// The first ones, and those that the user has allowed.
+    Start(Vec<Scaffold>, Runner, Prints),
+    /// All that there are now.
+    Found(Vec<Scaffold>),
+}
 
 pub struct Scaffolds {
-    coming: Option<mpsc::Receiver<Option<Start>>>,
+    news: mpsc::Receiver<News>,
+    /// While it is there, the thread looks for others.
+    _looks: Arc<()>,
+    /// Halcyon's own, as they were at the start.
+    shipped: Prints,
+    allowed: Prints,
+    allowed_file: PathBuf,
     runner: Option<Runner>,
     list: Vec<Scaffold>,
     icons: Icons,
@@ -215,18 +300,25 @@ impl Scaffolds {
     /// `temp`: the folder of all temporary files.
     pub fn new(icons: Icons, temp: PathBuf) -> Option<Self> {
         let data = data()?;
-        Some(Self::with(icons, move || roots(&data), temp, self::data()?.join("scaffold-data"), crate::vram::shared()))
+        Some(Self::with(icons, move || roots(&data), temp, self::data()?.join("scaffold-data"), allowed_file()?, crate::vram::shared()))
     }
 
-    pub(super) fn with(icons: Icons, roots: impl FnOnce() -> Vec<Root> + Send + 'static, temp: PathBuf, data: PathBuf, vram: Vram) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let find = move || {
-            // Those of others run with all the rights of the user: none does before there is a way to allow it.
-            let Found { scaffolds, problems } = halcyon_scaffold::find(&roots(), |s| s.builtin);
+    pub(super) fn with(icons: Icons, roots: impl FnOnce() -> Vec<Root> + Send + 'static, temp: PathBuf, data: PathBuf, allowed_file: PathBuf, vram: Vram) -> Self {
+        let (tx, news) = mpsc::channel();
+        let looks = Arc::new(());
+        let (still, file) = (Arc::downgrade(&looks), allowed_file.clone());
+        let look = |roots: &[Root], allowed: &Prints| {
+            let Found { scaffolds, problems } = halcyon_scaffold::find(roots, |s| s.builtin || allowed.get(&s.id) == Some(&s.print));
             for p in problems {
                 log::warn!("[scaffolds] {:?} is not used: {}", p.folder.file_name().unwrap_or_default(), p.text);
             }
-            let ready: Vec<Scaffold> = scaffolds.into_iter().filter(|s| s.enabled).collect();
+            scaffolds
+        };
+        let find = move || {
+            let roots = roots();
+            let mut seen = stamp(&roots);
+            let allowed = read_allowed(&file);
+            let ready = look(&roots, &allowed);
             for s in ready.iter().filter(|s| !s.missing.is_empty()) {
                 log::warn!("[scaffolds] {} needs what is not installed: {}", s.id, s.missing.join(", "));
             }
@@ -235,23 +327,90 @@ impl Scaffolds {
                 std::thread::sleep(Duration::from_millis(100));
                 TempStore::new(&temp)
             }).and_then(|temp| Runner::new(ready.clone(), Folders { temp, data }));
-            let _ = tx.send(runner.map(|r| (ready, r)).inspect_err(|e| log::warn!("[scaffolds] none can run: {e}")).ok());
+            match runner {
+                Ok(r) => drop(tx.send(News::Start(ready, r, allowed))),
+                Err(e) => return log::warn!("[scaffolds] none can run: {e}"),
+            }
+            let mut before = seen;
+            while still.strong_count() > 0 {
+                std::thread::sleep(LOOK_AGAIN);
+                let now = stamp(&roots);
+                // Whoever writes there has to be done.
+                if now != seen && now == before {
+                    seen = now;
+                    // Whether they may run is decided where that is known.
+                    if tx.send(News::Found(look(&roots, &Prints::new()))).is_err() {
+                        return;
+                    }
+                }
+                before = now;
+            }
         };
-        let coming = std::thread::Builder::new().name("find-scaffolds".into()).spawn(find).is_ok().then_some(rx);
-        Self { coming, runner: None, list: Vec::new(), icons, objects: BTreeMap::new(), jobs: HashMap::new(), offers: HashMap::new(), bars: 0, previews: mpsc::channel(), reading: false, seats: Seats::new(vram), out: VecDeque::new() }
+        if let Err(e) = std::thread::Builder::new().name("find-scaffolds".into()).spawn(find) {
+            log::warn!("[scaffolds] none can run: {e}");
+        }
+        Self { news, _looks: looks, shipped: Prints::new(), allowed: Prints::new(), allowed_file, runner: None, list: Vec::new(), icons, objects: BTreeMap::new(), jobs: HashMap::new(), offers: HashMap::new(), bars: 0, previews: mpsc::channel(), reading: false, seats: Seats::new(vram), out: VecDeque::new() }
     }
 
     /// Takes over what was found.
     fn arrive(&mut self) {
-        let Some(found) = self.coming.as_ref().and_then(|c| c.try_recv().ok()) else { return };
-        self.coming = None;
-        let Some((list, runner)) = found else { return };
-        for s in &list {
-            let icons = s.gizmos.iter().flat_map(|g| g.icon.iter().chain(g.menu.iter().filter_map(|m| m.icon.as_ref()))).chain(s.menu.iter().filter_map(|m| m.icon.as_ref()));
-            icons.for_each(|i| self.icons.know(&icon(s, Some(i), ""), i.clone()));
+        while let Ok(news) = self.news.try_recv() {
+            let mut list = match news {
+                News::Start(list, runner, allowed) => {
+                    self.shipped = list.iter().filter(|s| s.builtin).map(|s| (s.id.clone(), s.print.clone())).collect();
+                    (self.runner, self.allowed) = (Some(runner), allowed);
+                    list
+                }
+                News::Found(list) => list,
+            };
+            for s in &mut list {
+                let same = |of: &Prints| of.get(&s.id) == Some(&s.print);
+                s.enabled = s.builtin && same(&self.shipped) || same(&self.allowed);
+                let icons = s.gizmos.iter().flat_map(|g| g.icon.iter().chain(g.menu.iter().filter_map(|m| m.icon.as_ref()))).chain(s.menu.iter().filter_map(|m| m.icon.as_ref()));
+                icons.for_each(|i| self.icons.know(&icon(s, Some(i), ""), i.clone()));
+                if !s.enabled {
+                    log::info!("[scaffolds] {} waits until the user allows it{}", s.id, if s.gizmos.is_empty() { ", but has no gizmo to ask with" } else { "" });
+                }
+            }
+            log::info!("[scaffolds] {} found", list.len());
+            self.list = list;
+            self.renew();
         }
-        log::info!("[scaffolds] {} found", list.len());
-        (self.list, self.runner) = (list, Some(runner));
+    }
+
+    /// The runner and the gizmos that are out hear of the scaffolds as they are now.
+    fn renew(&mut self) {
+        if let Some(r) = &self.runner {
+            r.update(self.list.clone());
+        }
+        let designs = self.designs();
+        for m in self.objects.values_mut() {
+            m.old = m.design.as_ref().is_some_and(|d| !designs.contains(d));
+        }
+        let all: Vec<u32> = self.objects.keys().copied().collect();
+        all.into_iter().for_each(|o| self.face(o));
+    }
+
+    /// The user has pressed the button for it, on a gizmo of this scaffold.
+    fn allow(&mut self, scaffold: &str) {
+        let Some(s) = self.list.iter_mut().find(|s| s.id == scaffold) else { return };
+        s.enabled = true;
+        // Only this content: the runner looks at it once more before it starts it.
+        self.allowed.insert(s.id.clone(), s.print.clone());
+        log::info!("[scaffolds] the user allows {scaffold}");
+        let (file, all) = (self.allowed_file.clone(), self.allowed.clone());
+        let write = move || {
+            if let Err(e) = write_allowed(&file, &all) {
+                log::warn!("[scaffolds] what was allowed can't be kept: {e}");
+            }
+        };
+        let _ = std::thread::Builder::new().name("allow-scaffold".into()).spawn(write);
+        self.renew();
+    }
+
+    /// It may not run yet.
+    fn waits(&self, scaffold: &str) -> Option<&Scaffold> {
+        self.list.iter().find(|s| s.id == scaffold && !s.enabled)
     }
 
     fn gizmo(&self, id: &str) -> Option<(&Scaffold, &halcyon_scaffold::Gizmo)> {
@@ -267,7 +426,13 @@ impl Scaffolds {
     /// What it asks for now, most urgent first.
     fn face(&mut self, object: u32) {
         let Some(m) = self.objects.get(&object) else { return };
-        let say = if let Some((_, text, actions)) = m.asks.front() {
+        let say = if m.old {
+            Say::Question { object, text: "This one is out of date: put it away, and take a new one if there is one.".into(), actions: Vec::new() }
+        } else if let Some(s) = self.waits(&m.scaffold) {
+            let what = if self.allowed.contains_key(&s.id) || self.shipped.contains_key(&s.id) { "has changed" } else { "is new" };
+            let text = format!("{} {what}. Allow it only if you trust who made it: it can do all that you can on this computer.", s.name);
+            Say::Question { object, text, actions: vec![choice(ALLOW, "Allow")] }
+        } else if let Some((_, text, actions)) = m.asks.front() {
             Say::Question { object, text: text.clone(), actions: actions.clone() }
         } else if let Some((why, _)) = &m.offer {
             Say::Question { object, text: why.clone(), actions: vec![choice(YES, "Ask the agent"), choice(NO, "Not now")] }
@@ -342,6 +507,14 @@ impl Scaffolds {
     }
 
     fn action(&mut self, object: u32, action: &str) {
+        let Some(m) = self.objects.get(&object) else { return };
+        let scaffold = m.scaffold.clone();
+        if !action.starts_with(STOP) && (m.old || self.waits(&scaffold).is_some()) {
+            if action == ALLOW && !m.old {
+                self.allow(&scaffold);
+            }
+            return;
+        }
         let Some(m) = self.objects.get_mut(&object) else { return };
         let Some(runner) = &self.runner else { return };
         let name = object.to_string();
@@ -432,6 +605,8 @@ impl Scaffolds {
                     object.into_iter().for_each(|o| self.works(o));
                 }
             }
+            // Its gizmo says that it has to be allowed first. The runner remembers what it is given meanwhile.
+            Event::Failed { scaffold, job: None, .. } if self.waits(&scaffold).is_some() => {}
             Event::Failed { job, object, text, detail, inputs, .. } => self.failed(job, object.as_deref(), text, detail, inputs),
             Event::Cancelled { job, .. } => {
                 if let Some((job, object, _)) = self.ended(job) {
@@ -631,7 +806,8 @@ impl Maker for Scaffolds {
             });
             items.collect::<Vec<_>>()
         };
-        self.list.iter().flat_map(of).collect()
+        // Nobody could be asked there.
+        self.list.iter().filter(|s| s.enabled).flat_map(of).collect()
     }
 
     fn ask(&mut self, ask: Ask) {
@@ -639,10 +815,14 @@ impl Maker for Scaffolds {
         let of = |object: &u32| self.objects.get(object).map(|m| (m.scaffold.clone(), object.to_string()));
         match ask {
             Ask::Taken { object, gizmo, tag } => {
+                let design = self.designs().into_iter().find(|d| d.id == gizmo);
                 let Some((s, g)) = self.gizmo(&gizmo) else { return };
                 runner.gizmo_taken(&s.id, &object.to_string(), &g.id, tag.as_deref());
-                let mine = Mine { scaffold: s.id.clone(), label: g.label.clone(), choices: g.inputs.iter().filter(|i| i.takes == InputType::Choice).map(|i| i.id.clone()).collect(), queue: g.output, ..Mine::default() };
+                let mine = Mine { scaffold: s.id.clone(), design, label: g.label.clone(), choices: g.inputs.iter().filter(|i| i.takes == InputType::Choice).map(|i| i.id.clone()).collect(), queue: g.output, ..Mine::default() };
                 self.objects.insert(object, mine);
+                if self.waits(gizmo.split('/').next().unwrap_or_default()).is_some() {
+                    self.face(object);
+                }
             }
             Ask::Gone { object } => {
                 if let Some((s, o)) = of(&object) {

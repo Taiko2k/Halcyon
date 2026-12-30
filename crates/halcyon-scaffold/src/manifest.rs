@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
+use crate::print::fingerprint;
 use serde::Deserialize;
 
 /// The only protocol version there is so far.
@@ -162,6 +163,8 @@ pub struct Scaffold {
     pub network: Vec<String>,
     pub menu: Vec<MenuItem>,
     pub gizmos: Vec<Gizmo>,
+    /// Of all that is in its folder. [`crate::Runner`] starts nothing else than this.
+    pub print: String,
 }
 
 /// Why a folder was not taken as a scaffold.
@@ -299,6 +302,8 @@ const MAX_EMPTY: usize = 130;
 fn load(folder: &Path, builtin: bool) -> Result<Scaffold, String> {
     let folder_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
     let folder = folder.canonicalize().map_err(|e| format!("the folder can't be read: {e}"))?;
+    // What is wrong in scaffold.toml is said first.
+    let print = fingerprint(&folder);
     let file = inside(&folder, "scaffold.toml", "scaffold.toml")?;
     let size = file.metadata().map_err(|e| format!("scaffold.toml can't be read: {e}"))?.len();
     if size > MAX_MANIFEST {
@@ -430,7 +435,13 @@ fn load(folder: &Path, builtin: bool) -> Result<Scaffold, String> {
         });
     }
 
+    // What was read is what the fingerprint stands for.
+    let print = print?;
+    if fingerprint(&folder)? != print {
+        return Err("it is being changed".into());
+    }
     Ok(Scaffold {
+        print,
         missing: missing(&run, &raw.needs),
         id: raw.id,
         name: raw.name,
@@ -446,7 +457,7 @@ fn load(folder: &Path, builtin: bool) -> Result<Scaffold, String> {
 }
 
 /// Ids end up in file names, so only a small set of characters is allowed.
-fn safe_name(id: &str, what: &str) -> Result<(), String> {
+pub(crate) fn safe_name(id: &str, what: &str) -> Result<(), String> {
     let ok = (1..=64).contains(&id.len())
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
         && id.as_bytes()[0].is_ascii_alphanumeric();

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::manifest::{GizmoInput, InputType, PROTOCOL, Scaffold, missing};
+use crate::print::fingerprint;
 use crate::process::{Process, Report, describe};
 use crate::protocol::{Action, Field, FromScaffold, GizmoOption, tidy};
 use crate::temp::{TempStore, make_folder, remove};
@@ -218,6 +219,13 @@ impl Runner {
         self.call(scaffold, Call::Enable(enabled));
     }
 
+    /// Takes these scaffolds in place of the ones it has, such as after [`crate::find`] has found others or the user
+    /// has allowed one. One that has changed, was disabled or is gone is stopped. Gizmos that are out stay, and a
+    /// new version that is enabled is started and told about them.
+    pub fn update(&self, scaffolds: Vec<Scaffold>) {
+        let _ = self.calls.send(Message::Update(scaffolds));
+    }
+
     /// Asks whether a menu item with `ask` set applies to these files.
     pub fn applies(&self, scaffold: &str, item: &str, files: &[PathBuf]) -> AskId {
         let ask = AskId(self.id());
@@ -332,6 +340,7 @@ impl Drop for Runner {
 
 enum Message {
     Call(String, Call),
+    Update(Vec<Scaffold>),
     Cancel(JobId),
     From { scaffold: String, generation: u64, report: Report },
     Quit,
@@ -616,6 +625,7 @@ impl Manager {
                         self.refuse(&id, call, why);
                     }
                 }
+                Some(Message::Update(scaffolds)) if !self.quitting => self.update(scaffolds),
                 Some(Message::Cancel(job)) => self.cancel(job),
                 Some(Message::From { scaffold, generation, report }) => self.report(&scaffold, generation, report),
                 Some(Message::Quit) => {
@@ -625,9 +635,42 @@ impl Manager {
                         self.stop(&id);
                     }
                 }
-                Some(Message::Call(..)) | None => {}
+                Some(Message::Call(..) | Message::Update(_)) | None => {}
             }
             self.check_limits();
+        }
+    }
+
+    fn update(&mut self, scaffolds: Vec<Scaffold>) {
+        let gone: Vec<_> = self.units.keys().filter(|id| !scaffolds.iter().any(|s| s.id == **id)).cloned().collect();
+        for id in gone {
+            self.stop(&id);
+            if let Some(unit) = self.units.get_mut(&id) {
+                unit.scaffold.enabled = false;
+            }
+        }
+        for s in scaffolds {
+            let id = s.id.clone();
+            let Some(unit) = self.units.get(&id) else {
+                self.units.insert(id, Unit::new(s));
+                continue;
+            };
+            if (&unit.scaffold.print, &unit.scaffold.folder, unit.scaffold.enabled) == (&s.print, &s.folder, s.enabled) {
+                continue;
+            }
+            self.stop(&id);
+            let Some(unit) = self.units.get_mut(&id) else { continue };
+            unit.scaffold = s;
+            unit.crashed = false;
+            unit.restarts.clear();
+            if !unit.scaffold.enabled || unit.objects.is_empty() {
+                continue;
+            }
+            if unit.process.is_some() {
+                unit.wanted = true;
+            } else if let Err(why) = self.launch(&id) {
+                self.emit(failed(&id, None, None, why));
+            }
         }
     }
 
@@ -867,6 +910,10 @@ impl Manager {
         if !missing.is_empty() {
             let is = if missing.len() == 1 { "is" } else { "are" };
             return Err(plain(&format!("{name} needs {}, which {is} not installed.", missing.join(" and "))));
+        }
+        // It is what was found, and so what the user has allowed.
+        if fingerprint(&unit.scaffold.folder).ok().as_ref() != Some(&unit.scaffold.print) {
+            return Err(plain(&format!("{name} has just been changed. Try again in a moment.")));
         }
         if unit.crashed {
             let now = Instant::now();

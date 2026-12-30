@@ -169,6 +169,12 @@ pub fn find_binary() -> Option<PathBuf> {
     found.pop().map(|f| f.2)
 }
 
+/// The user's own scaffolds. The agents may write there besides the repository: nothing in it runs before the
+/// user has allowed it on the gizmo.
+pub fn gizmos() -> Option<PathBuf> {
+    crate::files::scaffolds::own()
+}
+
 /// The command line for the real agent (also used by the tests).
 pub fn args(cfg: &AgentCfg, resume: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "acceptEdits"]
@@ -176,6 +182,9 @@ pub fn args(cfg: &AgentCfg, resume: Option<&str>) -> Vec<String> {
         .map(|s| s.to_string())
         .collect();
     a.extend(["--allowedTools".into(), cfg.allowed_tools.clone(), "--append-system-prompt".into(), system_prompt(&cfg.cwd)]);
+    if let Some(g) = gizmos() {
+        a.extend(["--add-dir".into(), g.display().to_string()]);
+    }
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);
     }
@@ -207,6 +216,10 @@ pub fn spawn(cfg: &AgentCfg, resume: Option<&str>) -> Result<Proc> {
             al.store(false, Ordering::SeqCst);
         })?;
         return Ok(Proc { tx: in_tx, rx: out_rx, alive, child: None, stderr: Arc::default() });
+    }
+    // A folder that isn't there can't be opened for them.
+    if let Some(Err(e)) = gizmos().map(std::fs::create_dir_all) {
+        log::warn!("[agent] no folder for gizmos: {e}");
     }
     let (bin, argv) = match cfg.backend {
         Backend::Claude => (cfg.binary.clone().or_else(find_binary).context("no `claude` binary (not on PATH, nothing under ~/.config/Claude/claude-code)")?, args(cfg, resume)),

@@ -37,6 +37,7 @@ Map:
 - `crates/halcyon-voice/`: speech recognition.
 - `gnome-extension/`: the GNOME Shell extension. Changes to it apply only after the user logs out and back in, so say so.
 - `crates/halcyon-kde/`: the same bridge for KDE Plasma.
+- `scaffolds/`: gizmos and menu items that are programs of their own. `scaffolds/README.md` says how to make one.
 
 ## Making changes so they appear immediately
 For in-headset edits, keep the path from request to reload short. Inspect the files needed to make the change, then save or run the one build that applies it. Skip test suites and extra builds unless the user asks for them. Use the build result or the relevant reload log to confirm the change.
@@ -51,6 +52,13 @@ Prefer the change that reloads live, in this order:
    Then tell the user it is ready and needs a restart.
 
 Never stop or restart a monado-service.
+
+## Making a gizmo
+When the user wants a new gizmo (a thing in the drawer that takes inputs and makes something), read `scaffolds/README.md` and make a scaffold. It needs no build and no restart.
+- Put it into `$XDG_DATA_HOME/halcyon/scaffolds/<id>/` (default `~/.local/share/halcyon/scaffolds`), which you may write to, unless the user wants it to be part of Halcyon itself. Write its files in one go.
+- Prefer the short way with one Python function.
+- It is in the drawer after about two seconds. Tell the user to take it out and press Allow on it. Only they may allow it: never write `allowed-scaffolds.json` or press that button yourself.
+- After each change they are asked again, so test the function on its own first, with files you made in a temporary folder.
 
 ## Checking your work
 `halcyonctl` works only if Halcyon was started with `--dev`. If it says there is no dev control, do without it: use the log, or ask the user what they see. Never try to answer your own Allow/Deny bubbles.
@@ -74,6 +82,6 @@ Code you write must follow the same rule: it reads and writes user files only in
 ## Ground rules
 - Keep changes small and focused on what was asked. Don't refactor or redesign beyond the request; suggest it instead.
 - Don't commit or run git commands that change state unless the user asks. The user may have uncommitted changes of their own: leave them alone. So that "undo that" works, remember what you changed in this conversation (files and old values) and be ready to put it back.
-- Don't install packages, download files, or change anything outside the repository without asking. The user will see an Allow/Deny bubble for actions that aren't pre-approved; keep those rare and explain them in a few words.
+- Don't install packages, download files, or change anything outside the repository (other than the user's scaffolds, above) without asking. The user will see an Allow/Deny bubble for actions that aren't pre-approved; keep those rare and explain them in a few words.
 - Never let a change block the frame loop. Do heavy work off the frame thread, as the existing code does.
 - The design language isn't settled. Follow the current theme unless the user asks for something new, and add new looks as theme tokens.

@@ -515,3 +515,34 @@ fn graphics_memory_is_asked_for_and_given_back() {
     runner.free("fake");
     wait(&runner, 5.0, |e| matches!(e, Event::Freed { .. }).then_some(()));
 }
+
+#[test]
+fn only_what_was_found_is_started_and_a_new_version_takes_over() {
+    use halcyon_scaffold::{Root, find};
+    let place = Place::new();
+    let runner = place.runner("good");
+    let folder = place.0.join("scaffolds/fake");
+    let look = |enabled| find(&[Root { path: place.0.join("scaffolds"), builtin: false }], |_| enabled).scaffolds;
+    let failed = |e: &Event| if let Event::Failed { text, .. } = e { Some(text.clone()) } else { None };
+    // It was changed after it was found.
+    std::fs::write(folder.join("note"), "new").unwrap();
+    runner.gizmo_taken("fake", "g1", "printer", None);
+    assert!(wait(&runner, 5.0, failed).contains("changed"));
+    assert!(place.pids().is_empty());
+    // Not allowed: nothing runs, but the gizmo is remembered.
+    runner.update(look(false));
+    runner.input("fake", "g1", "prompt", Input::Text("a cat".into()));
+    assert!(wait(&runner, 5.0, failed).contains("not enabled"));
+    assert!(place.pids().is_empty());
+    runner.update(look(true));
+    wait(&runner, 5.0, |e| matches!(e, Event::Started { .. }).then_some(()));
+    assert!(eventually(5.0, || place.told().iter().any(|m| m["type"] == "input" && m["text"] == "a cat")));
+    // The same again changes nothing.
+    runner.update(look(true));
+    assert!(!drain(&runner, 0.3).iter().any(|e| matches!(e, Event::Stopped { .. })));
+    std::fs::write(folder.join("note"), "newer").unwrap();
+    runner.update(look(false));
+    wait(&runner, 5.0, |e| matches!(e, Event::Stopped { .. }).then_some(()));
+    assert!(!drain(&runner, 0.3).iter().any(|e| matches!(e, Event::Started { .. })));
+    runner.shut_down();
+}

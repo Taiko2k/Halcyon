@@ -127,10 +127,14 @@ for line in sys.stdin:
 "#;
 
 fn with(root: PathBuf) -> Rig {
+    from(root, true)
+}
+
+fn from(root: PathBuf, builtin: bool) -> Rig {
     let mut r = Rig::new();
     let cache = r.files.cache.clone();
-    let roots = move || vec![Root { path: root, builtin: true }];
-    r.files.add_maker(Box::new(Scaffolds::with(Icons::default(), roots, cache.join("temporary"), cache.join("data"), crate::vram::shared())));
+    let roots = move || vec![Root { path: root, builtin }];
+    r.files.add_maker(Box::new(Scaffolds::with(Icons::default(), roots, cache.join("temporary"), cache.join("data"), cache.join("allowed.json"), crate::vram::shared())));
     r
 }
 
@@ -426,4 +430,102 @@ fn the_photo_printer_is_in_the_drawer_and_says_that_it_is_not_set_up() {
     assert!(r.files.tasks[0].task.contains("point the printer at an installation"));
     drop(r);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Writes a scaffold that notes that it runs, in a file outside of its folder.
+fn write_own(root: &Path, version: &str) -> PathBuf {
+    let ran = root.join("../ran").to_path_buf();
+    std::fs::create_dir_all(root.join("kiln")).unwrap();
+    std::fs::write(root.join("kiln/scaffold.toml"), MANIFEST).unwrap();
+    std::fs::write(root.join("kiln/main.py"), format!("open({:?}, 'a').write({version:?})\n{PROGRAM}", ran.display().to_string())).unwrap();
+    ran
+}
+
+#[test]
+fn one_of_the_users_own_only_runs_once_it_is_allowed_and_again_after_a_change() {
+    let place = std::env::temp_dir().join(format!("halcyon-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&place);
+    let root = place.join("scaffolds");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut r = from(root.clone(), false);
+    r.run(&[], 5);
+    assert!(!r.files.drawer().contains("kiln"));
+    // It comes while Halcyon runs.
+    let ran = write_own(&root, "1");
+    let ran = || std::fs::read_to_string(&ran).unwrap_or_default();
+    r.until(|f| f.drawer().contains("kiln/kiln"));
+    let id = r.taken("kiln/kiln", Vec3::new(0.0, 1.2, -1.0));
+    r.until(|f| asks(f, id) == ["Allow"]);
+    // Nothing that an agent can do starts it.
+    let agent = |r: &mut Rig, name: &str, a: serde_json::Value| r.files.agent_call(name, &a, None);
+    assert!(agent(&mut r, "run", serde_json::json!({ "id": id })).unwrap_err().contains("Allow"));
+    let _ = agent(&mut r, "set", serde_json::json!({ "id": id, "what": "clay", "value": "a jug" }));
+    assert!(agent(&mut r, "set", serde_json::json!({ "id": id, "what": "scaffold:allow", "value": "scaffold:allow" })).is_err());
+    let _ = r.files.tell_gizmo(id, 1, "a pot");
+    press(&mut r, id, "help");
+    for _ in 0..60 {
+        r.run(&[], 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(ran().is_empty() && asks(&r.files, id) == ["Allow"], "{}", ran());
+    press(&mut r, id, "scaffold:allow");
+    r.until(|f| gizmo(f, id).needs.is_none() && !gizmo(f, id).options.is_empty());
+    assert_eq!(ran(), "1");
+    r.files.tell_gizmo(id, 1, "a pot").unwrap();
+    r.until(|f| pots(f).len() == 1);
+    // Any change is another program.
+    write_own(&root, "2");
+    r.until(|f| asks(f, id) == ["Allow"]);
+    assert!(gizmo(&r.files, id).needs.as_ref().unwrap().text.contains("has changed"));
+    assert_eq!(ran(), "1");
+    press(&mut r, id, "scaffold:allow");
+    r.until(|f| gizmo(f, id).needs.is_none());
+    r.until(|_| ran() == "12");
+    // With other inputs, the one that is out is no longer of use.
+    std::fs::write(root.join("kiln/scaffold.toml"), MANIFEST.replace("\"Clay\"", "\"Mud\"")).unwrap();
+    r.until(|f| gizmo(f, id).needs.as_ref().is_some_and(|n| n.text.contains("out of date") && n.actions.is_empty()));
+    assert_eq!(ran(), "12");
+    std::fs::remove_dir_all(place).unwrap();
+}
+
+#[test]
+fn what_was_allowed_is_remembered() {
+    let place = std::env::temp_dir().join(format!("halcyon-remembered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&place);
+    let root = place.join("scaffolds");
+    write_own(&root, "1");
+    let start = || {
+        let (root, dir) = (root.clone(), place.clone());
+        let mut r = Rig::new();
+        let roots = move || vec![Root { path: root, builtin: false }];
+        r.files.add_maker(Box::new(Scaffolds::with(Icons::default(), roots, dir.join("temporary"), dir.join("data"), dir.join("allowed.json"), crate::vram::shared())));
+        r.until(|f| f.drawer().contains("kiln/kiln"));
+        let id = r.taken("kiln/kiln", Vec3::new(0.0, 1.2, -1.0));
+        (r, id)
+    };
+    let (mut r, id) = start();
+    r.until(|f| asks(f, id) == ["Allow"]);
+    press(&mut r, id, "scaffold:allow");
+    r.until(|_| place.join("allowed.json").exists());
+    r.until(|f| !gizmo(f, id).options.is_empty());
+    drop(r);
+    let (mut r, id) = start();
+    r.until(|f| !gizmo(f, id).options.is_empty());
+    assert!(gizmo(&r.files, id).needs.is_none());
+    drop(r);
+    std::fs::remove_dir_all(place).unwrap();
+}
+
+#[test]
+fn one_of_halcyons_own_that_changes_meanwhile_is_asked_about() {
+    let root = std::env::temp_dir().join(format!("halcyon-changes-{}/scaffolds", std::process::id()));
+    write_own(&root, "1");
+    let mut r = with(root.clone());
+    r.until(|f| f.drawer().contains("kiln/kiln"));
+    let id = r.taken("kiln/kiln", Vec3::new(0.0, 1.2, -1.0));
+    r.until(|f| !gizmo(f, id).options.is_empty());
+    assert!(gizmo(&r.files, id).needs.is_none());
+    write_own(&root, "2");
+    r.until(|f| asks(f, id) == ["Allow"]);
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
