@@ -1856,8 +1856,8 @@ fn run_inner(
         ctx.set_gaze(gaze);
         // Behind a preview in the middle nothing of the dashboard answers a laser.
         if files.enlarged() {
-            for h in (0..2).filter(|h| mod_pressed[*h].is_none() && grip_panel[*h].is_none()) {
-                mhit[h].take_if(|m| Some(m.0.0) == dashboard_module && Some(m.0) != preview_panel);
+            for h in 0..2 {
+                mhit[h].take_if(|m| behind_preview(m.0, preview_panel, mod_pressed[h]));
             }
         }
 
@@ -4736,6 +4736,13 @@ fn window_grab_actions(acts: Vec<window_grab::Action>, cmd_tx: Option<&mpsc::Sen
     }
 }
 
+/// Whether a laser on this panel meets nothing while a preview is in the middle. Only a press that began
+/// there still ends there. A grip doesn't count: a hand often squeezes a little while it points, and
+/// its clicks would go to the page behind, which doesn't send the preview back.
+fn behind_preview(on: Key, preview: Option<Key>, pressed: Option<Key>) -> bool {
+    pressed.is_none() && preview.is_some_and(|p| on.0 == p.0 && on != p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4746,6 +4753,16 @@ mod tests {
         assert_eq!(parse_aim("win:1,500.5,300"), Ok(Aim::Win(1, 500.5, 300.0)));
         assert_eq!((parse_aim("dots:0"), parse_aim("answer:0,1")), (Ok(Aim::Menu(0, false, None)), Ok(Aim::Menu(0, true, Some(1)))));
         assert!(parse_aim("win:1,2").is_err() && parse_aim("x").is_err());
+    }
+
+    #[test]
+    fn behind_a_preview_nothing_of_the_dashboard_answers() {
+        use halcyon_proto::{ModuleId, PanelId};
+        let of = |module, panel| (ModuleId(module), PanelId(panel));
+        let (page, preview) = (of(1, 31), Some(of(1, 33)));
+        assert!(behind_preview(page, preview, None), "whatever the grip does");
+        assert!(!behind_preview(page, preview, Some(page)), "a press ends where it began");
+        assert!(!behind_preview(preview.unwrap(), preview, None) && !behind_preview(of(2, 31), preview, None) && !behind_preview(page, None, None));
     }
 
     #[test]
