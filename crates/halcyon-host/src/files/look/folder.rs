@@ -7,7 +7,7 @@ use glam::Vec2;
 
 use super::super::folder::{Folder, Picture};
 use super::super::object::EM;
-use super::{AMBER, DARK, Kind, Look, PALE, PX, WHITE, plate, vertical};
+use super::{DARK, EDGE, Kind, LIT, Look, PALE, PX, WHITE, plate, vertical};
 
 /// From one file to the next, and the frame around them, px.
 const PITCH: Vec2 = Vec2::new(108.0, 100.0);
@@ -162,8 +162,8 @@ impl Look {
         let size = p.size();
         let at = |k: usize, r: Rect| Rect::new(r.x + origins[k][0], r.y + origins[k][1], r.w, r.h);
         let whole = Rect::new(0.0, 0.0, size.x, size.y);
-        let edge = if lit { AMBER } else { Rgba::new(230, 238, 250, 170) };
-        back.push(plate(at(0, whole), vertical(&[(0.0, Rgba::new(38, 43, 56, 250)), (1.0, Rgba::new(18, 21, 30, 251))]), 1.2, Rgba::new(196, 204, 216, 130)));
+        let edge = if lit { LIT } else { EDGE.with_alpha(0.67) };
+        back.push(plate(at(0, whole), vertical(&[(0.0, Rgba::new(35, 35, 39, 250)), (1.0, Rgba::new(16, 16, 18, 251))]), 1.2, Rgba::new(210, 206, 217, 130)));
         front.push(plate(at(2, whole), vertical(&[(0.0, WHITE.with_alpha(0.06)), (0.25, WHITE.with_alpha(0.0))]), if lit { 1.8 } else { 1.1 }, edge));
 
         // A row that is only partly in view is cut off at the title and at the lower edge.
@@ -192,7 +192,7 @@ impl Look {
                     middle.push(sheet(m, Fill::None, 0.8, tone.with_alpha(0.6)));
                 }
                 None => {
-                    let dark = |a| Rgba::new((tone.0[0] / 5) + 12, (tone.0[1] / 5) + 14, (tone.0[2] / 5) + 20, a);
+                    let dark = |a| Rgba::new((tone.0[0] / 5) + 14, (tone.0[1] / 5) + 14, (tone.0[2] / 5) + 16, a);
                     middle.push(sheet(m, vertical(&[(0.0, dark(165)), (1.0, dark(235))]), 0.8, tone.with_alpha(0.5)));
                     middle.push(Primitive::Image(Image { id: t.kind.icon().into(), rect: Rect::new(cx - 17.0, cy - 22.0, 34.0, 34.0), tint: Some(tone) }));
                 }
@@ -201,14 +201,14 @@ impl Look {
             let f = at(2, r);
             let taken = t.held || p.lit == Some(i);
             let shade = vertical(&[(0.0, WHITE.with_alpha(0.08)), (0.5, DARK.with_alpha(0.0)), (1.0, DARK.with_alpha(0.62))]);
-            front.push(sheet(f, shade, if taken { 2.0 } else { 0.9 }, if taken { AMBER } else { Rgba::new(230, 238, 250, 170) }));
+            front.push(sheet(f, shade, if taken { 2.0 } else { 0.9 }, if taken { LIT } else { EDGE.with_alpha(0.67) }));
             if t.held {
                 // Out in a hand: a second line around it.
-                front.push(sheet(Rect::new(f.x - 3.5, f.y - 3.5, f.w + 7.0, f.h + 7.0), Fill::None, 1.0, AMBER.with_alpha(0.7)));
+                front.push(sheet(Rect::new(f.x - 3.5, f.y - 3.5, f.w + 7.0, f.h + 7.0), Fill::None, 1.0, LIT.with_alpha(0.7)));
             }
             self.text(&t.label, 11.0, 700, WHITE, f.x + 6.0, f.bottom() - 18.0, f.w - 10.0, front);
             let c = at(2, cell);
-            self.centered(&t.name, 11.5, 600, if taken { AMBER } else { WHITE }, c.x + 4.0, c.y + ROOM.y + 6.0, c.w - 8.0, front);
+            self.centered(&t.name, 11.5, 600, if taken { LIT } else { WHITE }, c.x + 4.0, c.y + ROOM.y + 6.0, c.w - 8.0, front);
         }
         for list in [back, middle, &mut *front] {
             list.push(Primitive::PopClip);
@@ -227,7 +227,7 @@ impl Look {
             let point = Vec2::new(drag.x, -drag.y) / EM * PX + size * 0.5;
             let r = 10.0;
             front.push(super::disc(origins[2][0] + point.x, origins[2][1] + point.y, r,
-                AMBER.with_alpha(0.32), Some(halcyon_proto::display::Border { width: 1.8, color: AMBER }), None));
+                LIT.with_alpha(0.32), Some(halcyon_proto::display::Border { width: 1.8, color: LIT }), None));
         }
         if !p.range.is_empty() {
             let used = self.width(&p.range, 11.5, 600);
@@ -248,7 +248,7 @@ impl Look {
             let track = at(2, Rect::new(size.x - 17.0, area.y + 2.0, 4.0, area.h - 58.0));
             let bar = |y, h, color| Primitive::Rect { rect: Rect::new(track.x, y, track.w, h), radii: Radii::all(2.0), fill: Fill::Solid(color), border: None, shadow: None };
             front.push(bar(track.y, track.h, WHITE.with_alpha(0.14)));
-            front.push(bar(track.y + start * track.h, long * track.h, AMBER));
+            front.push(bar(track.y + start * track.h, long * track.h, LIT));
         }
     }
 }

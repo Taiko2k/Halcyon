@@ -133,12 +133,17 @@ impl Peek {
     }
 }
 
-/// The wire of a move, linear RGB.
-const WIRE_RED: Vec3 = Vec3::new(1.0, 0.11, 0.09);
+/// The wires of a copy and of a move, linear RGB, like their nodes.
+const WIRE_COPY: Vec3 = Vec3::new(0.947, 0.665, 0.799);
+const WIRE_MOVE: Vec3 = Vec3::new(0.527, 0.068, 0.279);
+/// The shots of the sort gun.
+const BOLT_COPY: Vec3 = Vec3::new(1.0, 0.85, 0.62);
+const BOLT_MOVE: Vec3 = Vec3::new(1.0, 0.11, 0.09);
 /// The wire from a file object is drawn in this many straight pieces.
 const WIRE_PIECES: usize = 10;
+/// The wire of an input or an output.
+const WIRE_LIVE: Vec3 = Vec3::new(0.479, 0.314, 0.956);
 /// The end of a wire that is refused.
-const WIRE_CYAN: Vec3 = Vec3::new(0.09, 0.76, 1.0);
 const WIRE_GREY: Vec3 = Vec3::new(0.34, 0.36, 0.4);
 /// The laser of a hand that holds a file and aims at something that takes it.
 /// The agents' own lasers.
@@ -1705,7 +1710,7 @@ fn run_inner(
                 let Some(d) = (to - from).try_normalize() else { continue };
                 let rot = Quat::from_rotation_arc(Vec3::NEG_Z, d);
                 // Not white: windows often are.
-                let bright = wire_color(node) * 1.3;
+                let bright = if node == crate::files::Node::Copy { BOLT_COPY } else { BOLT_MOVE } * 1.3;
                 // Thicker than a laser.
                 for side in [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
                     let middle = (from + to) * 0.5 + rot * side * 0.003;
@@ -4479,9 +4484,9 @@ fn wall_clock() -> (i64, i32) {
 
 fn wire_color(node: crate::files::Node) -> Vec3 {
     match node {
-        crate::files::Node::Copy => LASER_AMBER_HIT.truncate(),
-        crate::files::Node::Move | crate::files::Node::Contents => WIRE_RED,
-        crate::files::Node::Input(_) | crate::files::Node::Output | crate::files::Node::Shot => WIRE_CYAN,
+        crate::files::Node::Copy => WIRE_COPY,
+        crate::files::Node::Move | crate::files::Node::Contents => WIRE_MOVE,
+        crate::files::Node::Input(_) | crate::files::Node::Output | crate::files::Node::Shot => WIRE_LIVE,
     }
 }
 

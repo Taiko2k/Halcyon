@@ -6,7 +6,8 @@ use glam::Vec2;
 
 use super::super::object::{Body, DOTS_RADIUS_EM, EM, NODE_DROP_EM, NODE_RADIUS_EM, State};
 use super::gizmo::port;
-use super::{AMBER, CYAN, DARK, Dots, Glow, Kind, Look, PALE, PX, RED, WHITE, disc, vertical};
+use super::machine::{AMBER, CYAN, DARK, PALE, RED, WHITE};
+use super::{Dots, Glow, Kind, Look, PX, disc, vertical};
 
 /// The corners of the screens, px.
 const ROUND: f32 = 7.0;

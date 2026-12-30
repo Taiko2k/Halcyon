@@ -10,7 +10,7 @@ use super::super::menu::{CHOICES, Detail, MORE, Menu, Panel, Picks, ROWS, Settin
 use super::super::name::TextBox;
 use super::super::object::EM;
 use super::super::shown;
-use super::{AMBER, CYAN, DARK, Kind, Look, PALE, PX, RADIUS, WHITE, vertical};
+use super::{DARK, EDGE, ERROR, INK, Kind, LIT, LIT_PALE, LIVE, Look, PALE, PX, RADIUS, WHITE, vertical};
 
 /// Left of each panel: the line to where it comes from, px.
 const STEM: f32 = 13.0;
@@ -25,11 +25,8 @@ const DETAIL: f32 = 29.0;
 const DETAIL_SIZE: f32 = 10.5;
 /// The text box from here, and the buttons below it and its message.
 const FIELD: (f32, f32) = (31.0, 86.0);
-/// Text on a lit row.
-const WARM: Rgba = Rgba::new(255, 224, 184, 255);
 /// What can't be set or chosen now.
 const FAINT: f32 = 0.24;
-const TRASH_RED: Rgba = Rgba::new(255, 122, 107, 255);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -278,18 +275,17 @@ impl Look {
         let mut list = DisplayList::new([size.x, size.y], 2.0);
         let out = &mut list.prims;
         let red = matches!(s.content, Content::Confirm { .. } | Content::Note { bad: true, .. });
-        let of_gizmo = matches!(s.content, Content::List { .. });
-        let (tone, line) = if red { (TRASH_RED, TRASH_RED) } else { (if of_gizmo { CYAN } else { s.kind.color() }, AMBER) };
+        let (tone, line) = if red { (ERROR, ERROR) } else { (LIVE, LIT) };
         let y = size.y - s.stem;
         if !s.bare && !matches!(s.content, Content::Refused(_)) {
             out.push(Primitive::Line { from: [0.0, y], to: [STEM + 2.0, y], width: 1.8, color: line });
         }
-        // A sheet in the colour of the file's kind looks out behind the glass.
+        // A lilac sheet looks out behind the glass.
         let glass = Rect::new(STEM + 2.0, 2.0, size.x - STEM - 3.0, size.y - 3.0);
         let behind = Rect::new(glass.x - 1.6, glass.y - 1.4, glass.w, glass.h);
         out.push(rounded(behind, RADIUS * PX, Fill::Solid(tone.with_alpha(0.75)), None));
-        let dark = vertical(&[(0.0, Rgba::new(42, 47, 60, 250)), (1.0, Rgba::new(23, 26, 36, 252))]);
-        out.push(rounded(glass, RADIUS * PX, dark, Some(Border { width: 1.0, color: Rgba::new(230, 238, 250, 120) })));
+        let dark = vertical(&[(0.0, Rgba::new(35, 35, 39, 250)), (1.0, Rgba::new(19, 19, 21, 252))]);
+        out.push(rounded(glass, RADIUS * PX, dark, Some(Border { width: 1.0, color: EDGE.with_alpha(0.47) })));
 
         match &s.content {
             Content::Items { rows, trash } => {
@@ -333,18 +329,18 @@ impl Look {
                 for (i, l) in lines.iter().enumerate() {
                     self.text(l, DETAIL_SIZE, 500, PALE, x, TITLE + 1.0 + y + 13.5 * i as f32, room + 1.0, out);
                 }
-                self.buttons(s, "Confirm", TRASH_RED, *lit, out);
+                self.buttons(s, "Confirm", ERROR, *lit, out);
             }
             Content::Text { title, confirm, text, lit } => {
                 let (x, room) = (STEM + 13.0, size.x - STEM - 24.0);
                 self.text(title, 13.5, 700, WHITE, x, 9.0, room, out);
                 self.field(text, Rect::new(STEM + 10.0, FIELD.0, size.x - STEM - 20.0, 30.0), out);
                 let (message, color) = match &text.message {
-                    Some((m, bad)) => (m.as_str(), if *bad { TRASH_RED } else { PALE }),
+                    Some((m, bad)) => (m.as_str(), if *bad { ERROR } else { PALE }),
                     None => ("Hold B and say it, or type", PALE),
                 };
                 self.text(message, 11.5, if color == PALE { 500 } else { 700 }, color, x, FIELD.0 + 34.0, room, out);
-                self.buttons(s, confirm, AMBER, *lit, out);
+                self.buttons(s, confirm, LIT, *lit, out);
             }
             Content::Asks { title, text, buttons, lit } => {
                 let (x, room) = (STEM + 13.0, size.x - STEM - 24.0);
@@ -355,7 +351,7 @@ impl Look {
                 }
                 for (i, label) in buttons.iter().enumerate() {
                     let r = s.part(i).unwrap();
-                    let (fill, edge) = if *lit == Some(i) { (AMBER.with_alpha(0.24), AMBER) } else { (WHITE.with_alpha(0.07), WHITE.with_alpha(0.35)) };
+                    let (fill, edge) = if *lit == Some(i) { (LIT.with_alpha(0.09), LIT) } else { (WHITE.with_alpha(0.07), WHITE.with_alpha(0.35)) };
                     out.push(rounded(r, 8.0, Fill::Solid(fill), Some(Border { width: if *lit == Some(i) { 1.6 } else { 1.0 }, color: edge })));
                     self.centered(label, 12.0, 700, WHITE, r.x, r.y + 7.0, r.w, out);
                 }
@@ -385,8 +381,8 @@ impl Look {
             let on = lit == i;
             // Full colour only when it is this one that a press would meet.
             let (fill, edge, text) = match (on, i) {
-                (true, 0) => (AMBER.with_alpha(0.24), AMBER, WHITE),
-                (true, _) => (tone, tone, DARK),
+                (true, 0) => (LIT.with_alpha(0.09), LIT, WHITE),
+                (true, _) => (tone, tone, INK),
                 (false, 0) => (WHITE.with_alpha(0.07), WHITE.with_alpha(0.35), WHITE),
                 (false, _) => (tone.with_alpha(0.1), tone.with_alpha(0.6), tone),
             };
@@ -398,7 +394,7 @@ impl Look {
     /// The text with its cursor, moved so far that the cursor is in view.
     fn field(&mut self, t: &TextBox, r: Rect, out: &mut Vec<Primitive>) {
         const SIZE: f32 = 13.0;
-        out.push(rounded(r, 7.0, Fill::Solid(DARK.with_alpha(0.75)), Some(Border { width: 1.4, color: AMBER })));
+        out.push(rounded(r, 7.0, Fill::Solid(DARK.with_alpha(0.75)), Some(Border { width: 1.4, color: LIT })));
         let inner = Rect::new(r.x + 8.0, r.y + 2.0, r.w - 16.0, r.h - 4.0);
         // A space at the end has no width of its own.
         let width = |look: &mut Self, s: &str| look.width(&format!("{s}|"), SIZE, 500) - look.width("|", SIZE, 500);
@@ -407,11 +403,11 @@ impl Look {
         let x = inner.x - (before + after - inner.w).max(0.0);
         out.push(Primitive::PushClip { rect: inner, radii: Radii::default() });
         if t.selected {
-            out.push(rounded(Rect::new(x - 1.0, inner.y + 3.0, before + 2.0, inner.h - 6.0), 2.0, Fill::Solid(AMBER.with_alpha(0.35)), None));
+            out.push(rounded(Rect::new(x - 1.0, inner.y + 3.0, before + 2.0, inner.h - 6.0), 2.0, Fill::Solid(LIT.with_alpha(0.35)), None));
         }
         self.text(&t.before, SIZE, 500, WHITE, x, r.y + 6.0, 1e4, out);
         self.text(&t.after, SIZE, 500, WHITE, x + before, r.y + 6.0, 1e4, out);
-        out.push(Primitive::Line { from: [x + before, inner.y + 4.0], to: [x + before, inner.bottom() - 4.0], width: 1.6, color: AMBER });
+        out.push(Primitive::Line { from: [x + before, inner.y + 4.0], to: [x + before, inner.bottom() - 4.0], width: 1.6, color: LIT });
         out.push(Primitive::PopClip);
     }
 
@@ -428,7 +424,7 @@ impl Look {
         let x = STEM + (size.x - STEM) * 0.5;
         let mut head = |y: f32, up: f32| {
             for side in [-5.0, 5.0] {
-                out.push(Primitive::Line { from: [x, y - up], to: [x + side, y + up], width: 1.6, color: AMBER });
+                out.push(Primitive::Line { from: [x, y - up], to: [x + side, y + up], width: 1.6, color: LIT });
             }
         };
         if let Some(top) = s.part(rows.first).filter(|_| rows.first > 0) {
@@ -443,9 +439,9 @@ impl Look {
     fn setting(&mut self, set: &Setting, r: Rect, lit: bool, out: &mut Vec<Primitive>) {
         let r = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 1.0, r.h - 2.0);
         if lit {
-            out.push(rounded(r, 7.0, Fill::Solid(AMBER.with_alpha(0.24)), Some(Border { width: 1.4, color: AMBER })));
+            out.push(rounded(r, 7.0, Fill::Solid(LIT.with_alpha(0.09)), Some(Border { width: 1.4, color: LIT })));
         }
-        let ink = |c: Rgba| if set.fixed.is_some() { c.with_alpha(FAINT) } else if lit { WARM } else { c };
+        let ink = |c: Rgba| if set.fixed.is_some() { c.with_alpha(FAINT) } else if lit { LIT_PALE } else { c };
         let (x, end) = (r.x + 9.0, r.right() - 24.0);
         let used = self.text(&set.label, 12.5, 500, ink(PALE), x, r.y + 5.0, 90.0, out);
         let room = end - x - used - 10.0;
@@ -460,13 +456,13 @@ impl Look {
     fn choice(&mut self, row: &Row, id: &String, picks: &Picks, r: Rect, lit: bool, out: &mut Vec<Primitive>) {
         let (chosen, dim) = (picks.chosen.as_ref() == Some(id), picks.dim.contains(id));
         let r = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 1.0, r.h - 2.0);
-        let ink = |c: Rgba, a: f32| if lit { WARM } else { c }.with_alpha(if dim { FAINT } else { a });
+        let ink = |c: Rgba, a: f32| if lit { LIT_PALE } else { c }.with_alpha(if dim { FAINT } else { a });
         if lit {
             let faint = if dim { 0.4 } else { 1.0 };
-            out.push(rounded(r, 7.0, Fill::Solid(AMBER.with_alpha(0.24 * faint)), Some(Border { width: 1.4, color: AMBER.with_alpha(faint) })));
+            out.push(rounded(r, 7.0, Fill::Solid(LIT.with_alpha(0.09 * faint)), Some(Border { width: 1.4, color: LIT.with_alpha(faint) })));
         }
         if chosen {
-            out.push(Primitive::Image(Image { id: "file:check".into(), rect: Rect::new(r.x + 6.5, r.y + (r.h - 13.0) * 0.5, 13.0, 13.0), tint: Some(CYAN.with_alpha(if dim { FAINT } else { 1.0 })) }));
+            out.push(Primitive::Image(Image { id: "file:check".into(), rect: Rect::new(r.x + 6.5, r.y + (r.h - 13.0) * 0.5, 13.0, 13.0), tint: Some(LIVE.with_alpha(if dim { FAINT } else { 1.0 })) }));
         }
         // All of them make room for the tick, if one can have it.
         let (x, end) = (r.x + if picks.chosen.is_some() { 26.0 } else { 7.0 }, r.right() - 8.0);
@@ -481,13 +477,13 @@ impl Look {
     fn row(&mut self, row: &Row, r: Rect, lit: bool, out: &mut Vec<Primitive>) {
         let r = Rect::new(r.x, r.y + 1.0, r.w, r.h - 2.0);
         let color = match (row.danger, lit) {
-            (true, true) => DARK,
-            (true, false) => TRASH_RED,
-            (false, true) => WARM,
+            (true, true) => INK,
+            (true, false) => ERROR,
+            (false, true) => LIT_PALE,
             (false, false) => WHITE,
         };
         if lit {
-            let (fill, edge) = if row.danger { (TRASH_RED, TRASH_RED) } else { (AMBER.with_alpha(0.24), AMBER) };
+            let (fill, edge) = if row.danger { (ERROR, ERROR) } else { (LIT.with_alpha(0.09), LIT) };
             out.push(rounded(r, 7.0, Fill::Solid(fill), Some(Border { width: 1.4, color: edge })));
         }
         let mut x = r.x + 8.0;

@@ -13,7 +13,7 @@ use super::super::gizmo::{Bar, Board, Doing};
 use super::super::object::EM;
 use super::super::printer::Flag;
 use super::super::shown;
-use super::{AMBER, CYAN, DARK, Look, PALE, PX, RADIUS, RED, WHITE, disc, plate, vertical};
+use super::{DARK, ERROR, INK, LIT, LIVE, Look, PALE, PX, RADIUS, SHEET_END, SHEET_TOP, WARN, WHITE, disc, plate, vertical};
 
 pub(super) const SIZE: Vec2 = Vec2::new(300.0, 285.0);
 /// Height of the picture, and the shapes that cover it; others show whole.
@@ -27,7 +27,7 @@ const PAD: f32 = 20.0;
 const RUN: Rect = Rect { x: PAD, y: 229.0, w: 260.0, h: 38.0 };
 /// The settings button above the lower edge, em.
 pub(super) const SETTINGS_UP: f32 = 7.7;
-const FACTS: Rgba = Rgba::new(228, 233, 240, 255);
+const FACTS: Rgba = Rgba::new(228, 224, 236, 255);
 
 /// So many bars show; the others are only counted.
 const BARS: usize = 4;
@@ -156,8 +156,8 @@ impl Look {
         let moved = |r: Rect| Rect::new(origin.x + r.x, origin.y + r.y, r.w, r.h);
         let (x, y) = (origin.x, origin.y);
         let sheet = moved(Rect::new(0.0, 0.0, SIZE.x, SIZE.y));
-        let rim = CYAN.with_alpha(0.2);
-        out.push(plate(sheet, vertical(&[(0.0, Rgba::new(30, 36, 46, 255)), (1.0, Rgba::new(14, 17, 24, 255))]), 1.0, rim));
+        let rim = LIVE.with_alpha(0.22);
+        out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP), (1.0, SHEET_END)]), 1.0, rim));
 
         let frame = moved(Rect::new(0.0, 0.0, SIZE.x, PICTURE));
         let upper = Radii([RADIUS * PX, RADIUS * PX, 0.0, 0.0]);
@@ -165,7 +165,7 @@ impl Look {
         let middle = x + SIZE.x * 0.5;
         if b.empty {
             out.push(rounded(frame, 0.0, DARK.with_alpha(0.55), None));
-            out.push(Primitive::Image(Image { id: "file:video-large".into(), rect: Rect::new(middle - 29.0, y + 33.5, 58.0, 58.0), tint: Some(CYAN.with_alpha(0.4)) }));
+            out.push(Primitive::Image(Image { id: "file:video-large".into(), rect: Rect::new(middle - 29.0, y + 33.5, 58.0, 58.0), tint: Some(LIVE.with_alpha(0.4)) }));
         } else {
             out.push(rounded(frame, 0.0, DARK.with_alpha(0.7), None));
             if let Some((id, (w, h))) = picture {
@@ -184,7 +184,7 @@ impl Look {
             }
         }
         out.push(Primitive::PopClip);
-        out.push(Primitive::Line { from: [x + 1.0, y + PICTURE], to: [x + SIZE.x - 1.0, y + PICTURE], width: 1.0, color: CYAN.with_alpha(0.1) });
+        out.push(Primitive::Line { from: [x + 1.0, y + PICTURE], to: [x + SIZE.x - 1.0, y + PICTURE], width: 1.0, color: LIVE.with_alpha(0.1) });
         // The picture is over it.
         out.push(plate(sheet, Fill::None, 1.0, rim));
 
@@ -204,18 +204,18 @@ impl Look {
         let (left, end) = (x + PAD, x + 272.0);
         if b.problem {
             for (i, l) in self.wrap(&b.outcome, 12.0, end - left - 6.0, 2).iter().enumerate() {
-                self.on_line(l, 12.0, 700, RED, left, y + 196.0 + 16.0 * i as f32, end - left, out);
+                self.on_line(l, 12.0, 700, ERROR, left, y + 196.0 + 16.0 * i as f32, end - left, out);
             }
         } else {
             let large = self.width(&b.size, 12.0, 500);
             let room = end - left - if large > 0.0 { large + 10.0 } else { 0.0 };
             let size = self.size_for(&b.outcome, 14.0, 700, room);
-            self.on_line(&b.outcome, size, 700, if b.ready { CYAN } else { PALE }, left, y + 196.0, room, out);
+            self.on_line(&b.outcome, size, 700, if b.ready { LIVE } else { PALE }, left, y + 196.0, room, out);
             self.on_line(&b.size, 12.0, 500, PALE, end - large, y + 196.0, large + 1.0, out);
             let (words, color) = match &b.notes[..] {
                 [] => (b.words.clone(), if b.ready { WHITE } else { PALE }),
-                [one] => (one.clone(), AMBER),
-                [first, more @ ..] => (format!("{first}  +{}", more.len()), AMBER),
+                [one] => (one.clone(), WARN),
+                [first, more @ ..] => (format!("{first}  +{}", more.len()), WARN),
             };
             let size = self.size_for(&words, 12.0, 500, 244.0);
             self.on_line(&words, size, 500, color, left, y + 214.0, 244.0, out);
@@ -223,9 +223,9 @@ impl Look {
 
         let r = moved(RUN);
         let (fill, edge, ink) = match (lit, b.ready) {
-            (true, true) => (AMBER, AMBER, DARK),
-            (true, false) => (AMBER.with_alpha(0.1), AMBER, WHITE),
-            (false, true) => (CYAN, CYAN, DARK),
+            (true, true) => (LIT, LIT, INK),
+            (true, false) => (LIT.with_alpha(0.1), LIT, WHITE),
+            (false, true) => (LIVE, LIVE, INK),
             (false, false) => (WHITE.with_alpha(0.012), WHITE.with_alpha(0.08), PALE.with_alpha(0.33)),
         };
         out.push(rounded(r, 10.0, fill, Some((1.0, edge))));
@@ -239,13 +239,13 @@ impl Look {
         let size = Vec2::new(66.0, 66.0 * half.y / half.x);
         let mut list = DisplayList::new([size.x, size.y], 3.0);
         let (text, tone) = match flag {
-            Flag::Asks => ("?".to_owned(), AMBER),
-            Flag::Failed => ("!".to_owned(), RED),
+            Flag::Asks => ("?".to_owned(), WARN),
+            Flag::Failed => ("!".to_owned(), ERROR),
             Flag::Queue(0) => ("0".to_owned(), PALE.with_alpha(0.45)),
-            Flag::Queue(n @ 1..100) => (n.to_string(), CYAN),
-            Flag::Queue(_) => ("99+".to_owned(), CYAN),
+            Flag::Queue(n @ 1..100) => (n.to_string(), LIVE),
+            Flag::Queue(_) => ("99+".to_owned(), LIVE),
         };
-        list.prims.push(rounded(Rect::new(0.0, 0.0, size.x, size.y), 9.0, Rgba::new(10, 13, 19, 255), None));
+        list.prims.push(rounded(Rect::new(0.0, 0.0, size.x, size.y), 9.0, SHEET_END, None));
         self.centered(&text, 30.0, 700, tone, 0.0, size.y * 0.5 - 18.5, size.x, &mut list.prims);
         list.font_table_hash = Some(self.fonts.table_info().hash);
         list
@@ -256,7 +256,7 @@ impl Look {
         let mut list = DisplayList::new([size.x, size.y], 2.0);
         let out = &mut list.prims;
         if let Some((text, lines)) = &s.caption {
-            out.push(rounded(Rect::new(1.0, 1.0, size.x - 2.0, size.y - 2.0), 9.0, Rgba::new(18, 22, 30, 255), Some((1.0, CYAN.with_alpha(0.2)))));
+            out.push(rounded(Rect::new(1.0, 1.0, size.x - 2.0, size.y - 2.0), 9.0, Rgba::new(18, 18, 20, 255), Some((1.0, LIVE.with_alpha(0.2)))));
             for (i, line) in self.wrap(text, 11.5, size.x - 24.0, *lines).iter().enumerate() {
                 self.text(line, 11.5, 500, WHITE, 12.0, 5.5 + i as f32 * CAPTION_LINE, size.x - 23.0, out);
             }
@@ -266,16 +266,16 @@ impl Look {
             // A border is drawn on the edge.
             let r = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
             let (tone, ink) = match b.doing {
-                Doing::Running(_) => (CYAN, 1.0),
-                Doing::Failed => (RED, 1.0),
+                Doing::Running(_) => (LIVE, 1.0),
+                Doing::Failed => (ERROR, 1.0),
                 Doing::Waiting => (PALE, 0.5),
             };
-            out.push(rounded(r, 10.0, Rgba::new(18, 22, 30, 255), None));
+            out.push(rounded(r, 10.0, Rgba::new(18, 18, 20, 255), None));
             if let Doing::Running(Some(percent)) = b.doing {
                 out.push(Primitive::PushClip { rect: r, radii: Radii::all(10.0) });
                 let done = Rect::new(r.x, r.y, r.w * f32::from(percent.min(100)) / 100.0, r.h);
-                out.push(rounded(done, 0.0, CYAN.with_alpha(0.1), None));
-                out.push(rounded(Rect::new(done.x, done.bottom() - 3.0, done.w, 3.0), 0.0, CYAN, None));
+                out.push(rounded(done, 0.0, LIVE.with_alpha(0.1), None));
+                out.push(rounded(Rect::new(done.x, done.bottom() - 3.0, done.w, 3.0), 0.0, LIVE, None));
                 out.push(Primitive::PopClip);
             }
             out.push(rounded(r, 10.0, Rgba::TRANSPARENT, Some((1.2, tone.with_alpha(if ink < 1.0 { 0.1 } else { 0.55 })))));
@@ -287,20 +287,20 @@ impl Look {
             self.on_line(&b.label, 12.5, 700, WHITE.with_alpha(ink), x, y + 16.0, room, out);
             if b.doing == Doing::Failed {
                 for (k, line) in Stack::why(b).iter().enumerate() {
-                    self.on_line(line, 10.5, 500, RED, x, y + 29.5 + k as f32 * WHY_LINE, end - x + 2.0, out);
+                    self.on_line(line, 10.5, 500, ERROR, x, y + 29.5 + k as f32 * WHY_LINE, end - x + 2.0, out);
                 }
             } else {
                 self.on_line(&b.detail, 10.5, 500, PALE.with_alpha(ink), x, y + 29.5, room, out);
             }
             let (x, y, lit) = (size.x - 21.0, r.y + r.h * 0.5, s.lit == Some(b.id));
-            out.push(rounded(Rect::new(x - 12.0, y - 12.0, 24.0, 24.0), 12.0, if lit { AMBER } else { WHITE.with_alpha(0.03) }, Some((1.2, if lit { AMBER } else { WHITE.with_alpha(0.18) }))));
+            out.push(rounded(Rect::new(x - 12.0, y - 12.0, 24.0, 24.0), 12.0, if lit { LIT } else { WHITE.with_alpha(0.03) }, Some((1.2, if lit { LIT } else { WHITE.with_alpha(0.18) }))));
             for side in [-4.3, 4.3] {
-                out.push(Primitive::Line { from: [x - 4.3, y - side], to: [x + 4.3, y + side], width: 1.8, color: if lit { DARK } else { WHITE } });
+                out.push(Primitive::Line { from: [x - 4.3, y - side], to: [x + 4.3, y + side], width: 1.8, color: if lit { INK } else { WHITE } });
             }
         }
         if s.more > 0 {
             let r = Rect::new(size.x * 0.5 - 42.0, 1.0, 84.0, MORE - 1.0);
-            out.push(rounded(r, 9.0, Rgba::new(18, 22, 30, 255), Some((1.0, PALE.with_alpha(0.25)))));
+            out.push(rounded(r, 9.0, Rgba::new(18, 18, 20, 255), Some((1.0, PALE.with_alpha(0.25)))));
             self.centered(&format!("+{} more", s.more), 11.0, 600, PALE, r.x, r.y + 2.0, r.w, out);
         }
         list.font_table_hash = Some(self.fonts.table_info().hash);

@@ -16,7 +16,7 @@ use super::super::gizmo::Gizmo;
 use super::super::hex::source::{Kind, Letter, Piece};
 use super::super::preview::human;
 use super::board::rounded;
-use super::{AMBER, CYAN, DARK, Look, PALE, WHITE, plate, vertical};
+use super::{DARK, INK, LIT, LIVE, Look, PALE, SHEET_END, SHEET_TOP, WHITE, plate, vertical};
 
 pub mod layout {
     use super::*;
@@ -83,9 +83,9 @@ pub mod layout {
 use layout::{bar, button, grid};
 
 const BYTE: f32 = 12.2;
-const GRAY: Rgba = Rgba::new(134, 146, 162, 255);
+const GRAY: Rgba = Rgba::new(145, 141, 153, 255);
 /// A byte that is no text.
-const ICE: Rgba = Rgba::new(135, 218, 240, 255);
+const LILAC: Rgba = Rgba::new(203, 181, 251, 255);
 const PACES: [&str; 4] = ["Whole file", "Fine", "Finer", "Row by row"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,7 +252,7 @@ impl Look {
         let size = h.sheet_px();
         let (x, y) = (origin.x, origin.y);
         let sheet = Rect::new(x, y, size.x, size.y);
-        out.push(plate(sheet, vertical(&[(0.0, Rgba::new(32, 40, 52, 212)), (1.0, Rgba::new(11, 14, 20, 236))]), 1.0, CYAN.with_alpha(0.3)));
+        out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.83)), (1.0, SHEET_END.with_alpha(0.93))]), 1.0, LIVE.with_alpha(0.3)));
         // Light catches the upper edge.
         out.push(Primitive::Line { from: [x + 16.0, y + 1.4], to: [x + size.x - 16.0, y + 1.4], width: 1.0, color: WHITE.with_alpha(0.16) });
 
@@ -263,10 +263,10 @@ impl Look {
         let used = self.text(&h.name, 14.5, 700, WHITE, x + pad, y + 13.0, room, out);
         self.text(&facts, 11.0, 500, PALE, x + pad + used + 8.0, y + 16.0, wide + 2.0, out);
         if lit {
-            out.push(rounded(Rect::new(x + b.x, y + b.y, b.w, b.h), 7.0, AMBER.with_alpha(0.2), None));
+            out.push(rounded(Rect::new(x + b.x, y + b.y, b.w, b.h), 7.0, LIT.with_alpha(0.2), None));
         }
         let icon = if h.wide { "file:shrink" } else { "file:expand" };
-        out.push(Primitive::Image(Image { id: icon.into(), rect: Rect::new(x + b.x + 5.0, y + b.y + 5.0, 16.0, 16.0), tint: Some(if lit { AMBER } else { PALE }) }));
+        out.push(Primitive::Image(Image { id: icon.into(), rect: Rect::new(x + b.x + 5.0, y + b.y + 5.0, 16.0, 16.0), tint: Some(if lit { LIT } else { PALE }) }));
 
         if h.size == 0 {
             return self.centered("This file is empty", 13.0, 500, PALE, x, y + size.y * 0.44, size.x, out);
@@ -309,11 +309,11 @@ impl Look {
                 let it = chosen.is_some_and(|c| c.0 == at);
                 let (bx, lx) = (origin.x + h.byte_x(column), origin.x + g.letters + column as f32 * g.letter);
                 if among {
-                    let fill = if it { AMBER } else { AMBER.with_alpha(0.13) };
+                    let fill = if it { LIT } else { LIT.with_alpha(0.13) };
                     out.push(rounded(Rect::new(bx + 0.6, y + 1.0, g.byte - 1.2, g.row - 2.0), 4.0, fill, None));
-                    out.push(rounded(Rect::new(lx, y + 1.0, g.letter, g.row - 2.0), 0.0, AMBER.with_alpha(0.13), None));
+                    out.push(rounded(Rect::new(lx, y + 1.0, g.letter, g.row - 2.0), 0.0, LIT.with_alpha(0.13), None));
                 }
-                let color = if it { DARK } else if among { AMBER } else if byte == 0 { GRAY } else if letter.shown.is_some() { WHITE } else { ICE };
+                let color = if it { INK } else if among { LIT } else if byte == 0 { GRAY } else if letter.shown.is_some() { WHITE } else { LILAC };
                 let to = if it { &mut dark } else { &mut runs };
                 let half = BYTE * 0.6;
                 let left = bx + g.byte * 0.5 - half;
@@ -335,7 +335,7 @@ impl Look {
             return;
         }
         let long = (l.start + l.len).min(to) - l.start.max(from);
-        let color = if among { AMBER } else if l.shown.is_some() { WHITE } else { GRAY };
+        let color = if among { LIT } else if l.shown.is_some() { WHITE } else { GRAY };
         let shown = l.shown.is_some_and(|c| c == ' ' || self.put(c, BYTE, color, x, y, room * long as f32, runs));
         if !shown {
             self.put('·', BYTE, color, x, y, room, runs);
@@ -366,7 +366,7 @@ impl Look {
         let letter = h.piece.letter(at);
         let first = letter.shown.and_then(|c| self.one(c, 18.0).map(|_| c)).unwrap_or('·');
         let mut runs = Runs::default();
-        self.put(first, 18.0, AMBER, x + 20.0, y, 22.0, &mut runs);
+        self.put(first, 18.0, LIT, x + 20.0, y, 22.0, &mut runs);
         runs.draw(18.0, out);
         let mut left = x + 52.0;
         let from = (letter.start - h.piece.start.min(letter.start)) as usize;
@@ -396,8 +396,8 @@ impl Look {
         for part in h.map.chunk_by(PartialEq::eq) {
             let color = match part[0] {
                 Kind::Unknown => None,
-                Kind::Empty => Some(ICE.with_alpha(0.02)),
-                Kind::Data => Some(ICE.with_alpha(0.15)),
+                Kind::Empty => Some(LILAC.with_alpha(0.02)),
+                Kind::Data => Some(LILAC.with_alpha(0.15)),
                 Kind::Text => Some(WHITE.with_alpha(0.6)),
             };
             if let Some(color) = color {
@@ -411,7 +411,7 @@ impl Look {
         let on = h.pace.is_some() || h.bar_lit;
         let at = h.mark();
         let mark = if h.wide { Rect::new(whole.x - 7.0, whole.y + at - 3.0, whole.w + 14.0, 6.0) } else { Rect::new(whole.x + at - 3.0, whole.y - 6.0, 6.0, whole.h + 12.0) };
-        out.push(Primitive::Rect { rect: mark, radii: Radii::all(3.0), fill: Fill::Solid(if on { AMBER } else { WHITE }), border: Some(Border { width: 1.2, color: DARK }), shadow: None });
+        out.push(Primitive::Rect { rect: mark, radii: Radii::all(3.0), fill: Fill::Solid(if on { LIT } else { WHITE }), border: Some(Border { width: 1.2, color: DARK }), shadow: None });
         let Some(pace) = h.pace else { return };
         let text = format!("{:.1} %  ·  {}", h.part() * 100.0, PACES[usize::from(pace).min(3)]);
         let wide = self.width(&text, 11.0, 600) + 18.0;
@@ -420,7 +420,7 @@ impl Look {
         } else {
             Vec2::new((whole.x + at - wide * 0.5).clamp(origin.x + 8.0, origin.x + h.sheet_px().x - wide - 8.0), mark.y - 30.0)
         };
-        out.push(rounded(Rect::new(to.x, to.y, wide, 24.0), 7.0, DARK, Some((1.0, AMBER))));
+        out.push(rounded(Rect::new(to.x, to.y, wide, 24.0), 7.0, DARK, Some((1.0, LIT))));
         self.text(&text, 11.0, 600, WHITE, to.x + 9.0, to.y + 4.5, wide, out);
     }
 }

@@ -10,7 +10,7 @@
 //!   not in the window's picture. The frame loop finds out that a held button drags files by
 //!   raising the drag window for a moment ([`Files::peek`]);
 //! * a press on a node of a real object starts a drag of its file into the window it is released
-//!   over: from the left node a copy, from the right, red one a move. The object stays. The app
+//!   over: from the left node a copy, from the right, darker one a move. The object stays. The app
 //!   does the moving; the object then stands for the file at its new place ([`follow`]).
 //!
 //! One hand is enough: the thumbstick of the hand that holds an object, held back for a moment,

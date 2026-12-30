@@ -141,6 +141,25 @@ fn folder_gizmo_pictures() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A text and a folder that are only in memory, at rest and with a node pointed at.
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn loose_gizmo_pictures() {
+    let out = from("HALCYON_GIZMO_OUT");
+    let mut r = Rig::new();
+    let icons = r.files.icons.clone();
+    let size = Vec2::new(900.0, 420.0);
+    let mut prims = vec![ground(size)];
+    let text = r.taken(gizmos::TEXT, Vec3::new(0.0, 1.2, -1.0));
+    let folder = r.taken(gizmos::FOLDER, Vec3::new(0.6, 1.2, -1.0));
+    put(&mut r, text, Vec2::new(190.0, 180.0), &mut prims);
+    r.files.on_node = [Some((folder, Node::Copy)), None];
+    put(&mut r, folder, Vec2::new(480.0, 180.0), &mut prims);
+    r.files.on_node = [Some((folder, Node::Move)), None];
+    put(&mut r, folder, Vec2::new(740.0, 180.0), &mut prims);
+    save(prims, size, &icons, &out.join("loose.png"));
+}
+
 #[test]
 #[ignore = "needs a GPU, and writes pictures"]
 fn object_gizmo_pictures() {

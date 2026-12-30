@@ -2,7 +2,7 @@
 //! colour of the file's kind, the middle one its picture or icon and, on a short stem below, the
 //! nodes to drag from (copy, move), the front one is clear and says what it is. On its right edge
 //! is the three-dot button that opens the menu. Something without a place of the user's on the disk
-//! glows all round: yellow with a clock is a temporary file, red with a question mark is only in
+//! glows all round: lilac with a clock is a temporary file, lilac with a question mark is only in
 //! memory.
 
 mod board;
@@ -51,14 +51,12 @@ const PLAIN: Vec2 = Vec2::new(18.0, 12.0);
 /// A link: wide and low, em, with its icon in a round field of this radius.
 const LINK: Vec2 = Vec2::new(27.0, 8.0);
 const LINK_ICON: f32 = 2.4;
-const LINK_BLUE: Rgba = Rgba::new(96, 176, 255, 255);
-/// The address, on glass of the blue above.
-const LINK_PALE: Rgba = Rgba::new(190, 222, 255, 255);
+/// The address of a link.
+const LINK_PALE: Rgba = Rgba::new(218, 207, 242, 255);
 /// Room beside the front sheet for the three-dot button, em.
 const FRONT_MARGIN: f32 = 1.8;
 const SAVE_SIZE: Vec2 = Vec2::new(6.0, 2.8);
 const SAVE_GAP: f32 = 0.7;
-const SAVE_GREEN: Rgba = Rgba::new(111, 227, 153, 255);
 
 pub(super) fn save_half() -> Vec2 {
     SAVE_SIZE * EM * 0.5
@@ -72,17 +70,47 @@ const TEXTS: usize = 600;
 /// Longer side of the full picture, em (0.5 m).
 const EXPANDED: f32 = 59.0;
 
-const AMBER: Rgba = Rgba::new(255, 184, 107, 255);
-const RED: Rgba = Rgba::new(255, 92, 84, 255);
-const CYAN: Rgba = Rgba::new(84, 226, 255, 255);
-/// Yellower than the amber of the copy node and the laser; and deeper than the red of the move node.
-const YELLOW: Rgba = Rgba::new(255, 238, 40, 255);
-const CRIMSON: Rgba = Rgba::new(255, 38, 60, 255);
+// Each colour has one meaning.
+/// Connected, working, chosen or ready; and the edge of what is not saved.
+const LIVE: Rgba = Rgba::new(184, 152, 250, 255);
+/// Pointed at, open, or being typed into.
+const LIT: Rgba = Rgba::new(242, 170, 207, 255);
+const LIT_PALE: Rgba = Rgba::new(251, 221, 236, 255);
+const COPY: Rgba = LIT;
+/// Much darker than a copy, for those who see no difference in hue.
+const MOVE: Rgba = Rgba::new(192, 74, 144, 255);
+/// Never without a sign or words, like the next one.
+const WARN: Rgba = Rgba::new(255, 179, 107, 255);
+const ERROR: Rgba = Rgba::new(242, 118, 107, 255);
+/// The edge of a sheet at rest, and the line to a node.
+const EDGE: Rgba = Rgba::new(218, 207, 242, 255);
+const STEM: Rgba = Rgba::new(185, 181, 193, 170);
+/// A gizmo's sheets: the one behind, and the front one from top to bottom.
+const BEHIND: Rgba = Rgba::new(117, 96, 168, 255);
+const SHEET_TOP: Rgba = Rgba::new(20, 20, 22, 255);
+const SHEET_END: Rgba = Rgba::new(10, 10, 11, 255);
+/// The front sheet of a file or folder.
+const GLASS: [Rgba; 2] = [Rgba::new(35, 35, 39, 240), Rgba::new(16, 16, 18, 247)];
+/// Words on a filled button.
+const INK: Rgba = Rgba::new(20, 18, 23, 255);
+
+/// The colours of the sort gun and the printer, which go with their models.
+mod machine {
+    use super::Rgba;
+
+    pub const AMBER: Rgba = Rgba::new(255, 184, 107, 255);
+    pub const RED: Rgba = Rgba::new(255, 92, 84, 255);
+    pub const CYAN: Rgba = Rgba::new(84, 226, 255, 255);
+    pub const DARK: Rgba = Rgba::new(8, 10, 15, 255);
+    pub const WHITE: Rgba = Rgba::new(255, 255, 255, 255);
+    pub const PALE: Rgba = Rgba::new(206, 214, 224, 255);
+}
+
 /// A text gizmo, em.
 const SHEET: Vec2 = Vec2::new(26.0, 21.0);
-const DARK: Rgba = Rgba::new(8, 10, 15, 255);
-const WHITE: Rgba = Rgba::new(255, 255, 255, 255);
-const PALE: Rgba = Rgba::new(206, 214, 224, 255);
+const DARK: Rgba = Rgba::new(10, 10, 11, 255);
+const WHITE: Rgba = Rgba::new(241, 238, 247, 255);
+const PALE: Rgba = Rgba::new(185, 181, 193, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -112,13 +140,13 @@ impl Kind {
 
     pub fn color(self) -> Rgba {
         match self {
-            Kind::Document => Rgba::new(150, 184, 226, 255),
+            Kind::Document => PALE,
             Kind::Image => Rgba::new(128, 214, 176, 255),
             Kind::Video => Rgba::new(236, 134, 150, 255),
             Kind::Audio => Rgba::new(186, 160, 240, 255),
             Kind::Archive => Rgba::new(226, 212, 140, 255),
-            Kind::Code => Rgba::new(122, 212, 228, 255),
-            Kind::Folder => Rgba::new(196, 204, 216, 255),
+            Kind::Code => Rgba::new(165, 162, 171, 255),
+            Kind::Folder => Rgba::new(210, 206, 217, 255),
         }
     }
 
@@ -232,9 +260,9 @@ impl Dots {
     /// Fill, edge and what is on it.
     fn colors(self) -> (Rgba, Rgba, Rgba) {
         match self {
-            Dots::Idle => (DARK.with_alpha(0.98), Rgba::new(230, 238, 250, 190), WHITE),
-            Dots::Lit => (Rgba::new(58, 46, 32, 255), AMBER, AMBER),
-            Dots::Open => (AMBER, AMBER, DARK),
+            Dots::Idle => (DARK.with_alpha(0.98), EDGE.with_alpha(0.75), WHITE),
+            Dots::Lit => (Rgba::new(51, 35, 44, 255), LIT, LIT),
+            Dots::Open => (LIT, LIT, INK),
         }
     }
 }
@@ -251,8 +279,8 @@ pub enum Mark {
 impl Mark {
     fn color(self) -> Rgba {
         match self {
-            Mark::Temporary => YELLOW,
-            Mark::Transient => CRIMSON,
+            Mark::Temporary => LIVE,
+            Mark::Transient => LIVE,
         }
     }
 }
@@ -303,7 +331,10 @@ pub struct View {
 impl View {
     fn color(&self) -> Rgba {
         if self.link {
-            return LINK_BLUE;
+            return LIVE;
+        }
+        if self.face.is_some() || self.text.is_some() || self.mark == Some(Mark::Transient) {
+            return BEHIND;
         }
         if self.kind != Kind::Audio {
             return self.kind.color();
@@ -411,7 +442,7 @@ impl Look {
         if let Some(page) = &v.page {
             self.folder(page, v.lit, [&mut back.prims, &mut middle.prims, &mut front.prims], [[0.0, 0.0], [m.x, m.y], [side, 0.0]]);
         } else if v.face.as_ref().is_some_and(|f| f.hex.is_some()) {
-            back.prims.push(plate(sheet, Fill::Solid(Rgba::new(20, 26, 36, 90)), 1.0, CYAN.with_alpha(0.12)));
+            back.prims.push(plate(sheet, Fill::Solid(SHEET_TOP.with_alpha(0.35)), 1.0, LIVE.with_alpha(0.12)));
         } else if !v.expanded {
             let fill = Fill::Linear { from: [0.8, 0.0], to: [0.2, 1.0], stops: vec![Stop { at: 0.0, color: tone.with_alpha(0.85) }, Stop { at: 1.0, color: tone.with_alpha(0.3) }] };
             back.prims.push(plate(sheet, fill, 1.2, tone.with_alpha(0.9)));
@@ -421,10 +452,10 @@ impl Look {
 
         let inner = Rect::new(m.x, m.y, size.x, size.y);
         let preview = v.drop_glow.map(|(action, pulse)| {
-            let color = match action { Action::Copy => AMBER, Action::Move => RED };
+            let color = match action { Action::Copy => COPY, Action::Move => MOVE };
             (color, 0.35 + 0.65 * f32::from(pulse) / 8.0)
         });
-        let normal_glow = if v.joins { Some(CYAN) } else { v.mark.map(Mark::color) };
+        let normal_glow = if v.joins { Some(LIVE) } else { v.mark.map(Mark::color) };
         if let Some((color, gain)) = preview.or(normal_glow.map(|color| (color, 1.0))) {
             // The glow goes out from the edge; the sheet itself is drawn over its inside.
             for (out, alpha) in [(7.0, 0.16), (4.5, 0.26), (2.2, 0.5)] {
@@ -438,7 +469,7 @@ impl Look {
         if let Some((color, gain)) = preview && !framed_picture && v.page.is_some() {
             front.prims.push(plate(clear, Fill::None, 2.2, color.with_alpha(gain)));
         }
-        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { CYAN } else if v.lit { AMBER } else if let Some(mark) = v.mark { mark.color() } else { Rgba::new(230, 238, 250, if v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some()) { 45 } else { 120 }) };
+        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { LIVE } else if v.lit { LIT } else if let Some(mark) = v.mark { mark.color() } else { EDGE.with_alpha(if v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some()) { 0.18 } else { 0.47 }) };
         let edge_width = if preview.is_some() { 2.2 } else if v.lit || v.joins || v.mark.is_some() { 1.8 } else { 1.0 };
         if framed_picture {
             // The border and image share a surface so the edges stay aligned up close.
@@ -449,7 +480,7 @@ impl Look {
         }
         if !v.expanded && v.face.is_none() {
             // Light catches the upper edge.
-            front.prims.push(Primitive::Line { from: [side + RADIUS * PX, 0.8], to: [side + size.x - RADIUS * PX, 0.8], width: 1.2, color: if v.lit { AMBER } else { WHITE.with_alpha(0.9) } });
+            front.prims.push(Primitive::Line { from: [side + RADIUS * PX, 0.8], to: [side + size.x - RADIUS * PX, 0.8], width: 1.2, color: if v.lit { LIT } else { WHITE.with_alpha(0.9) } });
             if v.link {
                 self.link(v, clear, &mut front.prims);
             }
@@ -460,7 +491,7 @@ impl Look {
             }
         }
         if let Some(mark) = v.mark {
-            // On the upper left corner, and not in red or yellow alone.
+            // On the upper left corner, with a sign that tells the two apart.
             let (x, y, color) = (side + 15.0, 15.0, mark.color());
             front.prims.push(disc(x, y, 10.5, DARK.with_alpha(0.92), Some(Border { width: 1.6, color }), None));
             match mark {
@@ -489,8 +520,8 @@ impl Look {
         }
         if v.save {
             let button = Rect::new(clear.right() + SAVE_GAP * PX, 0.0, SAVE_SIZE.x * PX, SAVE_SIZE.y * PX);
-            front.prims.push(plate(button, Fill::Solid(if v.save_lit { SAVE_GREEN } else { DARK }), 1.8, SAVE_GREEN));
-            self.centered("Save", 15.0, 700, if v.save_lit { DARK } else { SAVE_GREEN }, button.x, button.y + 4.0, button.w, &mut front.prims);
+            front.prims.push(plate(button, Fill::Solid(if v.save_lit { LIVE } else { DARK }), 1.8, LIVE));
+            self.centered("Save", 15.0, 700, if v.save_lit { DARK } else { LIVE }, button.x, button.y + 4.0, button.w, &mut front.prims);
         }
         for list in [&mut back, &mut middle, &mut front] {
             list.font_table_hash = Some(self.fonts.table_info().hash);
@@ -509,7 +540,7 @@ impl Look {
         } else if let Some(card) = v.card {
             self.card(v, card, sheet, tone, out);
         } else if let Some((text, open)) = &v.text {
-            out.push(plate(sheet, vertical(&[(0.0, Rgba::new(26, 31, 41, 240)), (1.0, Rgba::new(14, 17, 24, 246))]), if *open { 1.8 } else { 0.8 }, if *open { AMBER } else { tone.with_alpha(0.45) }));
+            out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.94)), (1.0, SHEET_END.with_alpha(0.96))]), if *open { 1.8 } else { 0.8 }, if *open { LIT } else { tone.with_alpha(0.45) }));
             self.sheet_of_text(text, *open, sheet, out);
         } else if let Some((id, (w, h))) = &v.picture {
             let shape = *w as f32 / (*h).max(1) as f32;
@@ -533,14 +564,14 @@ impl Look {
                 out.push(Primitive::Image(Image { id: "icon:play".into(), rect: Rect::new(cx - 9.0, cy - 9.0, 18.0, 18.0), tint: Some(WHITE) }));
             }
         } else {
-            out.push(plate(sheet, vertical(&[(0.0, Rgba::new(16, 20, 28, 90)), (1.0, Rgba::new(16, 20, 28, 190))]), 0.8, tone.with_alpha(0.45)));
+            out.push(plate(sheet, vertical(&[(0.0, GLASS[0]), (1.0, GLASS[1])]), 0.8, tone.with_alpha(0.45)));
             if v.link {
                 let (x, r) = (sheet.x + sheet.h * 0.5, LINK_ICON * PX);
                 out.push(disc(x, cy, r, tone.with_alpha(0.2), Some(Border { width: 1.4, color: tone }), None));
                 out.push(Primitive::Image(Image { id: "file:link".into(), rect: Rect::new(x - r * 0.62, cy - r * 0.62, r * 1.24, r * 1.24), tint: Some(WHITE) }));
                 return;
             }
-            out.push(Primitive::Image(Image { id: v.kind.icon().into(), rect: Rect::new(cx - 34.0, cy - 50.0, 68.0, 68.0), tint: Some(tone) }));
+            out.push(Primitive::Image(Image { id: v.kind.icon().into(), rect: Rect::new(cx - 34.0, cy - 50.0, 68.0, 68.0), tint: Some(if tone == BEHIND { Rgba::new(203, 181, 251, 255) } else { tone }) }));
         }
         if v.expanded && v.page.is_none() && v.card != Some(player::Card::Sound) {
             let mut line = Rect::new(sheet.x + 4.0, sheet.bottom() + 5.0, sheet.w * 0.5 - NODE_SIDE_EM * PX - 16.0, 25.0);
@@ -552,7 +583,7 @@ impl Look {
             // Each with where its line begins.
             let below = |side: f32| ([cx + side * NODE_SIDE_EM * PX, sheet.bottom()], [0.0, NODE_DROP_EM * PX]);
             let beside = ([sheet.right(), sheet.y + CONTENTS_EM.y * PX], [CONTENTS_EM.x * PX, 0.0]);
-            let nodes = [(below(-1.0), AMBER, "file:copy", Some(v.node_lit[0])), (below(1.0), RED, "file:move", Some(v.node_lit[1])), (beside, RED, "file:empty", v.contents)];
+            let nodes = [(below(-1.0), COPY, "file:copy", Some(v.node_lit[0])), (below(1.0), MOVE, "file:move", Some(v.node_lit[1])), (beside, MOVE, "file:empty", v.contents)];
             for ((from, way), color, icon, glow) in nodes {
                 let Some(glow) = glow else { continue };
                 if !v.node && !matches!(glow, Glow::Pulse(_)) {
@@ -563,7 +594,7 @@ impl Look {
                 let (color, pale) = if glow == Glow::Dim { (color.with_alpha(0.3), PALE.with_alpha(0.3)) } else { (color, PALE) };
                 let (x, y) = (from[0] + way[0], from[1] + way[1]);
                 let short = 1.0 - r / way[0].max(way[1]);
-                out.push(Primitive::Line { from, to: [from[0] + way[0] * short, from[1] + way[1] * short], width: 1.4, color: Rgba::new(223, 230, 240, 170) });
+                out.push(Primitive::Line { from, to: [from[0] + way[0] * short, from[1] + way[1] * short], width: 1.4, color: STEM });
                 let (half, at) = (NODE_ICON * PX * 0.5, y + NODE_ICON_DROP * PX);
                 // Dark behind the icon, as it may hang in front of a white window. The node's glow goes over it.
                 out.push(disc(x, at, half * 1.4, DARK.with_alpha(0.7), None, None));

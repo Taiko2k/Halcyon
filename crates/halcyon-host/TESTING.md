@@ -276,7 +276,7 @@ found, with GNOME Files. In the headset:
 - [ ] Bring a file towards a floating folder: the frames show from about 10 cm. Is that the right distance, also with several folders close together? A file picked up right beside a folder doesn't go into it by itself.
 - [ ] Let go while swinging your arm: it flies on and drops, and vanishes when it is far away. Let go gently: it stays, or glides a hand's width or two and stops. A quick flick sends it straight off until it vanishes. Is the throwing speed natural?
 - [ ] Hold it in one hand and pull the trigger of the other on its left ring: a wire follows to the window, and releasing there copies the file.
-- [ ] Do the same from the red ring onto another folder: a red wire, and the file is moved. The object stays, and copying from it afterwards works. Also with Dolphin, and with a large file to another drive: the object stays until the file is there, then vanishes.
+- [ ] Do the same from the dark rose ring onto another folder: a dark rose wire, and the file is moved. The object stays, and copying from it afterwards works. Also with Dolphin, and with a large file to another drive: the object stays until the file is there, then vanishes.
 - [ ] Put two objects in front of a window and drag a wire from one over the other, and over its rings: the other rings are dim, the wire's end is grey, and the reason beside it is readable, near and far. Letting go there gives two short pulses, the wire springs back, and the window behind gets nothing. Over its own object, letting go just cancels. Also with one hand.
 - [ ] With one hand: hold an object and the thumbstick back. The left ring lights up, then the wire appears. Tap right and left: the ring and the wire change. Click the trigger over a folder: it drops there. Try letting go of the object first, and tapping forward to cancel. A short flick back still pulls the object closer. Are the 0.4 s right?
 - [ ] The two rings are easy to tell apart and to hit, from near and far, and their icons are readable.
@@ -286,10 +286,10 @@ found, with GNOME Files. In the headset:
 - [ ] Thumbstick right while holding an object opens its menu; up, down, trigger and left work and don't move the object. The same with the laser on the three dots. The text is readable, and the path in "Move to trash?" too.
 - [ ] Open and Show in Files bring up the app and the file manager, on the desktop or in VR.
 - [ ] The gizmo drawer opens from the cube on the rail, level with the rail's middle, and a press brings a gizmo to your hand. The VR keyboard doesn't hide it.
-- [ ] Empty folder: bring a file close: both glow in cyan with a light tick, and letting go puts it in. The red border and the question mark are clear. Drag its left ring, then its red ring, into a folder in Files and in Dolphin: a folder with the files is there within a second or two, nothing else is left behind, and after the red ring the border is gone.
+- [ ] Empty folder: bring a file close: both glow in lilac with a light tick, and letting go puts it in. The lilac border and the question mark are clear. Drag its left ring, then its dark rose ring, into a folder in Files and in Dolphin: a folder with the files is there within a second or two, nothing else is left behind, and after the dark rose ring the border is gone.
 - [ ] The same into a place that takes no files, such as a terminal: a note says that the folder wasn't found, and nothing is written.
-- [ ] Text: say something, type something, and drag its left ring into an editor, into a folder, and let go in the air: that one has a yellow border and a clock. Yellow is easy to tell from the amber of the laser.
-- [ ] Put away asks first when a red object holds something.
+- [ ] Text: say something, type something, and drag its left ring into an editor, into a folder, and let go in the air: that one has a lilac border and a clock, easy to tell from the question mark.
+- [ ] Put away asks first when an object with a question mark holds something.
 - [ ] Trash: Cancel is selected first. After Confirm the object fades away and the file is in the desktop's trash, from where it can be restored. A file on a drive without a trash stays, and a note says so.
 - [ ] Rename: hold B and say a name while pointing at a window: it goes into the box and not into the window, and the extension stays. Halcyon's keyboard types into the box. Rename changes the name on the object, in the file manager and in an open folder. A name that is taken is refused.
 - [ ] Move the desk's mouse a little, then drag from a ring to a window: it still copies.
@@ -323,7 +323,7 @@ Zip, 7z, tar (also with gz, bz2, xz or zst) and single files in gz, bz2, xz or z
 
 - [ ] The menu of an archive has Extract, on a file object and in the file manager. That of a `.rar`, a `.deb` or another file has not.
 - [ ] Extract: a low strip comes out beside it, with the bar along its upper edge, the count of files and the percentage. The name is readable, and the cross is easy to hit.
-- [ ] When it is done, the strip folds down into a folder with a yellow border and a clock. An archive with a single folder gives that folder, any other one gives a folder with the archive's name.
+- [ ] When it is done, the strip folds down into a folder with a lilac border and a clock. An archive with a single folder gives that folder, any other one gives a folder with the archive's name.
 - [ ] Hold the strip while it works, and let go: it stays in your hand as it becomes the folder, and doesn't fly away when thrown.
 - [ ] Put the folder into the file manager: it moves there. The archive is still where it was.
 - [ ] A large archive: everything stays smooth, and the launcher's window has the job. The cross ends it, and so does the launcher.

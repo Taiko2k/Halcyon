@@ -10,7 +10,6 @@ pub const FOLDED: u8 = 14;
 const BAR: f32 = 4.0;
 const BAR_SIDE: f32 = 14.0;
 /// Why it didn't work.
-const PALE_RED: Rgba = Rgba::new(255, 140, 133, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strip {
@@ -52,8 +51,8 @@ impl Look {
         back.prims.push(plate(sheet, fill, 1.2, tone.with_alpha(0.9)));
 
         let mut middle = DisplayList::new([size.x, size.y], 2.0);
-        middle.prims.push(plate(sheet, vertical(&[(0.0, Rgba::new(16, 20, 28, 90)), (1.0, Rgba::new(16, 20, 28, 190))]), 0.8, tone.with_alpha(0.45)));
-        let color = if s.trouble.is_some() { RED } else { Kind::Archive.color() };
+        middle.prims.push(plate(sheet, vertical(&[(0.0, GLASS[0]), (1.0, GLASS[1])]), 0.8, tone.with_alpha(0.45)));
+        let color = if s.trouble.is_some() { ERROR } else { Kind::Archive.color() };
         if words > 0.0 {
             let (x, y, r) = (40.0, 42.0, LINK_ICON * PX);
             middle.prims.push(disc(x, y, r, color.with_alpha(0.2 * words), Some(Border { width: 1.4, color: color.with_alpha(words) }), None));
@@ -72,7 +71,7 @@ impl Look {
         let side = FRONT_MARGIN * PX;
         let mut front = DisplayList::new([size.x + 2.0 * side, size.y], 2.0);
         let clear = Rect::new(side, 0.0, size.x, size.y);
-        let edge = if v.lit { AMBER } else if s.trouble.is_some() { RED } else { YELLOW.with_alpha(0.45 + 0.55 * folded) };
+        let edge = if v.lit { LIT } else if s.trouble.is_some() { ERROR } else { LIVE.with_alpha(0.45 + 0.55 * folded) };
         front.prims.push(plate(clear, vertical(&[(0.0, WHITE.with_alpha(0.1)), (0.3, WHITE.with_alpha(0.01)), (1.0, DARK.with_alpha(0.2))]), if v.lit || s.fold > 0 { 1.8 } else { 1.2 }, edge));
         if words > 0.0 {
             self.bar(s, clear, words, &mut front.prims);
@@ -86,7 +85,7 @@ impl Look {
             // As wide as it gets, so that the name stays as it is.
             let room = if s.trouble.is_some() { right - x } else { right - x - self.width("100%", 14.0, 700) - 8.0 };
             self.text(&v.name, 14.0, 600, WHITE.with_alpha(words), x, 24.0, room, &mut front.prims);
-            let below = if s.trouble.is_some() { PALE_RED } else { PALE };
+            let below = if s.trouble.is_some() { ERROR } else { PALE };
             self.text(&v.size, 10.5, 400, below.with_alpha(words), x, 46.0, right - x, &mut front.prims);
         }
         if let Some(state) = v.dots.filter(|_| s.fold == 0) {
@@ -105,7 +104,7 @@ impl Look {
         let radii = Radii::all(BAR * 0.5);
         let all = Rect::new(sheet.x + BAR_SIDE, sheet.y + 7.0, sheet.w - 2.0 * BAR_SIDE, BAR);
         out.push(Primitive::Rect { rect: all, radii, fill: Fill::Solid(WHITE.with_alpha(0.18 * words)), border: None, shadow: None });
-        let color = if s.trouble.is_some() { RED } else { CYAN };
+        let color = if s.trouble.is_some() { ERROR } else { LIVE };
         let Some(percent) = s.percent.filter(|p| *p > 0) else { return };
         let done = Rect { w: (all.w * f32::from(percent.min(100)) / 100.0).max(BAR), ..all };
         let shadow = Shadow { offset: [0.0, 0.0], blur: 6.0, spread: 0.5, color: color.with_alpha(0.55 * words) };
@@ -139,7 +138,7 @@ mod tests {
                 }
             }
             let icon = |id: &str| sheets.iter().flat_map(|l| &l.prims).any(|p| matches!(p, Primitive::Image(i) if i.id == id));
-            assert_eq!((icon("file:lock"), icon("file:alert")), (s.trouble == Some(true), s.trouble == Some(false)), "not in red alone");
+            assert_eq!((icon("file:lock"), icon("file:alert")), (s.trouble == Some(true), s.trouble == Some(false)), "not by colour alone");
             assert_eq!(icon("file:away"), s.fold == 0);
         }
         assert_eq!(strip(None, None, FOLDED).sheet(), PLAIN);
