@@ -1,0 +1,9 @@
+[package]
+name = "halcyon-records"
+description = "Record sleeves that fall, pile up and can be thrown: a small rigid body simulation for many thin boxes, on a thread of its own"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = { workspace = true }

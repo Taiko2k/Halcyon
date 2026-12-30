@@ -1751,6 +1751,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "halcyon-records"
+version = "0.0.1"
+dependencies = [
+ "glam",
+]
+
+[[package]]
 name = "halcyon-scaffold"
 version = "0.0.1"
 dependencies = [
