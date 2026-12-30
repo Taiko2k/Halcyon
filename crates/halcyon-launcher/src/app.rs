@@ -114,6 +114,14 @@ pub struct Extra {
     pub trouble: Option<String>,
 }
 
+/// What can be done at once about the bridge to the desktop, on the main page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub label: &'static str,
+    pub want: Want,
+    pub working: bool,
+}
+
 pub struct View {
     pub vr: Vr,
     pub config: Config,
@@ -125,6 +133,8 @@ pub struct View {
     pub devices: Vec<Device>,
     /// Halcyon, then what starts with the chosen runtime.
     pub plugins: Vec<Extra>,
+    /// For Halcyon, the first of them.
+    pub fix: Option<Fix>,
     /// All but Halcyon can't be changed while SteamVR runs.
     pub locked: bool,
     /// The headset's display modes, once Monado has listed them.
@@ -265,16 +275,25 @@ fn on_main(f: impl FnOnce() + Send + 'static) {
     glib::MainContext::default().invoke(f);
 }
 
-/// "Install the GNOME extension first", if that is what is missing.
-fn first(bridge: State) -> Option<String> {
-    let what = match bridge {
-        State::None => "Install",
-        State::Off => "Turn on",
-        State::Broken => "Repair",
-        State::Wait => return Some("Log out to finish".into()),
-        State::On => return None,
+fn fix(bridge: State, working: bool) -> Option<Fix> {
+    let (label, want) = match bridge {
+        State::None => ("Install", Want::Installed),
+        State::Off => ("Turn on", Want::On),
+        State::Broken => ("Repair", Want::Installed),
+        State::Wait | State::On => return None,
     };
-    Some(format!("{what} the {} first", parts::bridge().name()))
+    Some(Fix { label, want, working })
+}
+
+/// "Install the GNOME extension first", if that is what is missing, or why that failed.
+fn first(bridge: &Look, fix: Option<Fix>) -> Option<String> {
+    match fix {
+        Some(Fix { working: true, .. }) => Some("One moment".into()),
+        Some(f) => Some(bridge.trouble.clone().unwrap_or_else(|| format!("{} the {} first", f.label, parts::bridge().name()))),
+        // GNOME looks for new extensions, and new versions of them, only at a login.
+        None if bridge.state == State::Wait => Some("Installed. Log out and back in to finish".into()),
+        None => bridge.old.then(|| "Log out and back in to apply the update".into()),
+    }
 }
 
 fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> View {
@@ -285,7 +304,8 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         Vr::Off => now.trouble.clone().or_else(missing),
         _ => None,
     };
-    let bridge = now.parts.get(&parts::bridge()).map_or(State::On, |l| l.state);
+    let bridge = now.parts.get(&parts::bridge()).cloned().unwrap_or(Look { state: State::On, ..Look::default() });
+    let fix = fix(bridge.state, now.working == Some(parts::bridge()));
     let halcyon = Extra {
         id: HALCYON.into(),
         name: "Halcyon Dashboard".into(),
@@ -294,7 +314,8 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         there: true,
         // It may have been started elsewhere, or have ended.
         on: if matches!(vr, Vr::On(_)) || running { running } else { now.registered().map_or_else(|| now.config.has(HALCYON), |s| s == State::On) },
-        trouble: now.troubles.get(HALCYON).cloned().filter(|_| !running).or_else(|| first(bridge)).or_else(|| {
+        // What the button is for is said before anything else.
+        trouble: first(&bridge, fix).filter(|_| fix.is_some()).or_else(|| now.troubles.get(HALCYON).cloned().filter(|_| !running)).or_else(|| first(&bridge, fix)).or_else(|| {
             now.registered()?;
             now.parts.get(&Part::SteamVr)?.trouble.clone()
         }),
@@ -327,6 +348,7 @@ fn view(now: &Now, told: Option<&halcyon_jobs::wire::Now>, jobs: Vec<Shown>) -> 
         deviceless: now.runtime == Some(Runtime::SteamVr),
         devices: now.devices.clone(),
         plugins: std::iter::once(halcyon).chain(others).collect(),
+        fix,
         locked: steamvr && now.runtime == Some(Runtime::SteamVr),
         modes: now.modes.clone(),
         stale: now.busy.is_none() && now.started.as_ref().is_some_and(|s| s.runtime != now.config.runtime || (s.runtime == Runtime::Monado && s.with != now.config.environment())),
@@ -622,7 +644,7 @@ impl App {
                 self.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
             }
         }
-        if config.has(HALCYON) && first(bridge).is_none() && !own && vr::running().is_none() {
+        if config.has(HALCYON) && bridge == State::On && !own && vr::running().is_none() {
             self.begin(None);
         }
         s.learn();
@@ -1089,8 +1111,38 @@ mod tests {
         // Halcyon needs its bridge; the rest of VR doesn't.
         let v = view(&now(State::None, None), None, vec![]);
         assert_eq!((v.can_launch(), v.plugins[0].trouble.clone()), (true, Some(format!("Install the {} first", parts::bridge().name()))));
+        assert_eq!(v.fix, Some(Fix { label: "Install", want: Want::Installed, working: false }));
         // One that was started elsewhere can't be ended here.
         assert_eq!(view(&now(State::On, Some(Runtime::Monado)), None, vec![]).vr, Vr::On(false));
+    }
+
+    #[test]
+    fn the_bridge_can_be_seen_to_from_the_main_page() {
+        let shown = |n: &Now| {
+            let v = view(n, None, vec![]);
+            (v.fix.map(|f| (f.label, f.want, f.working)), v.plugins[0].trouble.clone())
+        };
+        let name = parts::bridge().name();
+        assert_eq!(shown(&now(State::On, None)), (None, None));
+        assert_eq!(shown(&now(State::Off, None)), (Some(("Turn on", Want::On, false)), Some(format!("Turn on the {name} first"))));
+        assert_eq!(shown(&now(State::Broken, None)), (Some(("Repair", Want::Installed, false)), Some(format!("Repair the {name} first"))));
+        assert_eq!(shown(&now(State::Wait, None)), (None, Some("Installed. Log out and back in to finish".into())));
+        let mut old = now(State::On, None);
+        old.parts.get_mut(&parts::bridge()).unwrap().old = true;
+        assert_eq!(shown(&old), (None, Some("Log out and back in to apply the update".into())));
+        // Before the first look, nothing is claimed.
+        assert_eq!(shown(&Now::default()), (None, None));
+        let mut n = Now { working: Some(parts::bridge()), ..now(State::None, None) };
+        assert_eq!(shown(&n), (Some(("Install", Want::Installed, true)), Some("One moment".into())));
+        // It failed: that is said, and it can be tried again.
+        n.working = None;
+        n.parts.get_mut(&parts::bridge()).unwrap().trouble = Some("No space".into());
+        assert_eq!(shown(&n), (Some(("Install", Want::Installed, false)), Some("No space".into())));
+        // An earlier crash waits until the button is gone.
+        n.troubles.insert(HALCYON.into(), "It crashed".into());
+        assert_eq!(shown(&n).1, Some("No space".into()));
+        n.parts.get_mut(&parts::bridge()).unwrap().state = State::Wait;
+        assert_eq!(shown(&n).1, Some("It crashed".into()));
     }
 
     #[test]

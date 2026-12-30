@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{glib, pango};
 
-use crate::app::{self, Act, Extra, View, Vr};
+use crate::app::{self, Act, Extra, Fix, View, Vr};
 use crate::config::Runtime;
 use crate::devices::{Device, Kind};
 use crate::icon::{self, Floor, Icon, Ring};
@@ -153,6 +153,9 @@ struct PluginRow {
     all: gtk::Box,
     icon: gtk::Widget,
     sub: gtk::Label,
+    /// Under the text, for what Halcyon needs first.
+    fix: gtk::Button,
+    want: Rc<Cell<Want>>,
     switch: gtk::Switch,
     ours: Rc<Cell<bool>>,
 }
@@ -178,12 +181,30 @@ impl PluginRow {
         icon.set_valign(gtk::Align::Center);
         icon.add_css_class("own");
         let text = Text::new(&p.name, "", "");
+        let want = Rc::new(Cell::new(Want::Installed));
+        let wanted = want.clone();
+        let fix = button("", &["btn", "main", "fix"], move || app::act(Act::Set(parts::bridge(), wanted.get())));
+        fix.set_halign(gtk::Align::Start);
+        fix.set_visible(false);
+        text.all.append(&fix);
         let id = p.id.clone();
         let (switch, ours) = switch(&p.name, move |on| app::act(Act::Plugin(id.clone(), on)));
         all.append(&icon);
         all.append(&text.all);
         all.append(&switch);
-        Self { all, icon, sub: text.about, switch, ours }
+        Self { all, icon, sub: text.about, fix, want, switch, ours }
+    }
+
+    fn show_fix(&self, fix: Option<Fix>) {
+        self.fix.set_visible(fix.is_some());
+        set_class(&self.all, "tall", fix.is_some());
+        if let Some(f) = fix {
+            self.want.set(f.want);
+            self.fix.set_label(f.label);
+            self.fix.update_property(&[gtk::accessible::Property::Label(&format!("{} the {}", f.label, parts::bridge().name()))]);
+            self.fix.set_sensitive(!f.working);
+            set_class(&self.sub, "warn", !f.working);
+        }
     }
 
     fn show(&self, p: &Extra, busy: bool) {
@@ -760,6 +781,9 @@ impl Window {
         }
         let busy = matches!(v.vr, Vr::Starting | Vr::Stopping);
         rows.iter().zip(&v.plugins).enumerate().for_each(|(i, ((_, r), p))| r.show(p, busy || (v.locked && i > 0)));
+        if let Some((_, halcyon)) = rows.first() {
+            halcyon.show_fix(v.fix);
+        }
         self.locked.set_visible(v.locked && rows.len() > 1);
     }
 
@@ -836,6 +860,7 @@ mod tests {
             deviceless: false,
             devices: vec![],
             plugins: vec![extra("halcyon", "Halcyon Dashboard", true), extra(OPENHOUSE, "openhouse", true), extra("b.desktop", "WayVR", false)],
+            fix: None,
             locked: false,
             modes: vec!["5088×2544, 75 Hz".into(), "3840×1920, 90 Hz".into()],
             stale: false,
@@ -909,7 +934,18 @@ mod tests {
         v.notice = Some("Monado isn't installed".into());
         (v.plugins[1].there, v.plugins[1].on) = (false, false);
         v.plugins[0].trouble = Some("Install the GNOME extension first".into());
+        v.fix = Some(Fix { label: "Install", want: Want::Installed, working: false });
         take("missing", MAIN, &v);
+        v.fix = Some(Fix { label: "Install", want: Want::Installed, working: true });
+        v.plugins[0].trouble = Some("One moment".into());
+        take("installing", MAIN, &v);
+        let mut first = view(Vr::Off);
+        first.fix = Some(Fix { label: "Install", want: Want::Installed, working: false });
+        first.plugins[0].trouble = Some("Install the KDE bridge first".into());
+        take("first-run", MAIN, &first);
+        first.fix = None;
+        first.plugins[0].trouble = Some("Installed. Log out and back in to finish".into());
+        take("log-out", MAIN, &first);
         take("settings-missing", SETTINGS, &v);
         take("settings", SETTINGS, &View { modes: vec![], ..view(Vr::Off) });
         let mut v = view(Vr::Off);

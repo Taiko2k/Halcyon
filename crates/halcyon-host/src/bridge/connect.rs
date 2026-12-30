@@ -90,11 +90,11 @@ pub fn notice(status: &Status, pending_for: Duration, desktop: Desktop) -> Optio
         Status::Starting | Status::Connected => return None,
         Status::Absent if desktop == Desktop::Kde => Notice::new(
             "KDE bridge not found",
-            "Halcyon needs its bridge to KDE Plasma. In the Halcyon launcher on your desktop, open the menu, choose Setup and install the KDE bridge. Halcyon then connects by itself.",
+            "Halcyon needs its bridge to KDE Plasma. In the Halcyon launcher on your desktop, press Install under Halcyon Dashboard. Halcyon then connects by itself.",
         ),
         Status::Absent => Notice::new(
             "GNOME extension not found",
-            "Halcyon needs its GNOME extension. In the Halcyon launcher on your desktop, open the menu, choose Setup and install the GNOME extension. \
+            "Halcyon needs its GNOME extension. In the Halcyon launcher on your desktop, press Install under Halcyon Dashboard. \
              Then log out and back in.",
         ),
         Status::Pending if pending_for < PENDING_SHOW_DELAY => return None,
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(t(&Status::Starting, 0), None);
         assert_eq!(t(&Status::Connected, 0), None);
         assert_eq!(t(&Status::Absent, 0).unwrap().title, "GNOME extension not found");
-        assert!(t(&Status::Absent, 0).unwrap().body.contains("choose Setup and install the GNOME extension"));
+        assert!(t(&Status::Absent, 0).unwrap().body.contains("press Install under Halcyon Dashboard"));
         assert_eq!(t(&Status::Pending, 100), None);
         assert_eq!(t(&Status::Pending, 1500).unwrap().title, "Approve Halcyon on your desktop");
         assert_eq!(t(&Status::Denied, 0).unwrap().title, "Halcyon was not allowed");
@@ -308,7 +308,7 @@ mod tests {
         assert!(f.body.contains("it broke"));
         assert!(t(&Status::Impostor("/x".into()), 0).unwrap().title.contains("posing as the GNOME extension"));
         let kde = |s: &Status| notice(s, Duration::from_secs(2), Desktop::Kde).unwrap();
-        assert!(kde(&Status::Absent).body.contains("choose Setup and install the KDE bridge"));
+        assert!(kde(&Status::Absent).body.contains("press Install under Halcyon Dashboard"));
         for s in [Status::Absent, Status::Pending, Status::Denied, Status::Busy, Status::Impostor("x".into()), Status::Failed("x".into())] {
             assert!(!format!("{:?}", kde(&s)).contains("GNOME"), "{s:?}");
         }

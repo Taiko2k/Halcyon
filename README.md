@@ -67,7 +67,7 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
    tools/start-launcher.sh
    ```
 
-In the launcher's menu, open **Setup** and install the GNOME extension (then log out and back in) or the KDE bridge. Choose Monado or SteamVR in the same menu, then press **Launch VR**. If VR runs already, turn on **Halcyon Dashboard** in the list instead. The first time, your desktop asks you to approve it. If it doesn't start, see [the log](BUILDING.md#if-it-doesnt-start).
+In the launcher, press **Install** under **Halcyon Dashboard**. That installs the GNOME extension (then log out and back in) or the KDE bridge. Choose Monado or SteamVR in the launcher's menu, then press **Launch VR**. If VR runs already, turn on **Halcyon Dashboard** in the list instead. The first time, your desktop asks you to approve it. If it doesn't start, see [the log](BUILDING.md#if-it-doesnt-start).
 
 
 ## Controls
