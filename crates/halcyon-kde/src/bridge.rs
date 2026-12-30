@@ -1364,7 +1364,8 @@ impl Bridge {
         self.finish_closing();
         self.apps = Apps::load();
         self.favourites = self.apps.favourites();
-        let others = self.kwin.outputs().into_iter().filter(|o| o.enabled && !o.name.contains(OUTPUT)).collect();
+        let others: Vec<_> = self.kwin.outputs().into_iter().filter(|o| o.enabled && !o.name.contains(OUTPUT)).collect();
+        crate::x11::hold(others.iter().map(|o| o.scale));
         self.keep_until = Instant::now(); // look at the windows as they are now
         self.keep_desktop();
         let id = self.new_stream_id();
@@ -1393,6 +1394,9 @@ impl Bridge {
 
     fn on_screens(&mut self) {
         let found = self.screens.iter().find(|s| s.name.contains(OUTPUT)).map(|s| s.name.clone());
+        if self.dash.is_none() && self.closing.is_none() && found.is_none() {
+            crate::x11::release();
+        }
         let Some(d) = &mut self.dash else { return };
         if d.output != found {
             if found.is_none() {
@@ -1515,6 +1519,15 @@ impl Bridge {
         self.queue_layout(true);
         self.queue_items();
         self.advance_restores();
+    }
+
+    /// At the end: the dashboard's monitor goes a moment after its stream.
+    pub fn release_x11(&self) {
+        let end = Instant::now() + Duration::from_millis(500);
+        while self.kwin.outputs().iter().any(|o| o.name.contains(OUTPUT)) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        crate::x11::release();
     }
 
     fn finish_closing(&mut self) {

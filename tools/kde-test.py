@@ -708,8 +708,22 @@ def hello(conn, token, answer):
     return out[0] if out else None
 
 
+def x11_dpi():
+    """What X11 apps that start now are told: 96 is a scale of 1."""
+    out = subprocess.run(["xrdb", "-query"], env={**os.environ, **X11}, capture_output=True, text=True).stdout
+    return int((re.findall(r"Xft\.dpi:\s*(\d+)", out) or [0])[0])
+
+
+def x11_setting(value=None):
+    args = ["--file", "kdeglobals", "--group", "KScreen", "--key", "XwaylandClientsScale"]
+    if value:
+        subprocess.run(["kwriteconfig6", "--notify", *args, value], check=True)
+    return subprocess.run(["kreadconfig6", *args], capture_output=True, text=True).stdout.strip()
+
+
 def access_part():
     before = desk()
+    kept = os.environ["XDG_STATE_HOME"] + "/halcyon/kde-x11-scaling"
     check("nothing works without permission", "AccessDenied" in refused("ListItems") and "AccessDenied" in refused("GetLayout"))
     check("a refusal holds", "AccessDenied" in str(hello(bus, "", "deny")) and "AccessDenied" in str(hello(bus, "", None)))
     client = new_client()
@@ -729,6 +743,7 @@ def access_part():
     window = lambda t: next(i["id"] for i in json.loads(bridge("ListItems", conn=client)) if i["title"] == t)  # noqa: E731
     wait("the monitor", 5, lambda: look()["ready"])
     check("KWin's permission check lets the installed bridge in", look()["ready"])
+    check("X11 apps keep the desktop's scale", x11_dpi() == 96 and x11_setting() == "false", f"{x11_dpi()} {x11_setting()}")
     check("typing needs a focused window in VR", "NoFocus" in refused("TypeText", "x", sig="s", conn=client))
     n = len(clicks("Red"))
     bridge("PointerMotion", 300.0, 300.0, sig="dd", conn=client)
@@ -752,6 +767,8 @@ def access_part():
     wait("the monitor to go", 5, lambda: kwin("workspace.screens.length") == 2)
     check("its Stop closes the dashboard and shuts the program out", "AccessDenied" in refused("GetLayout", conn=client))
     check("the window is back", same(before, desk()), str(desk()["Red"]))
+    check("the X11 setting is unset again", wait("it", 2, lambda: x11_setting() == "" and not os.path.exists(kept)) and x11_dpi() == 96, x11_setting())
+    x11_setting("true")
 
     print("-- the program ends")
     bridge("OpenDashboard", 3840, 2160, 2.5, sig="iid", conn=second)
@@ -760,6 +777,7 @@ def access_part():
     bridge("ActivateItem", window("Green"), sig="s", conn=second)
     wait("Green", 4, lambda: look()["tiles"] and not look()["blocked"])
     second.close_sync()
+    check("the user's own X11 setting comes back", wait("it", 5, lambda: x11_setting() == "true"), x11_setting())
     check("the dashboard closes with it", wait("the monitor to go", 5, lambda: kwin("workspace.screens.length") == 2) and same(before, desk()))
 
     print("-- the bridge crashes")
@@ -778,6 +796,7 @@ def access_part():
     after = desk()
     check("the windows return without it", same(before, after), str({t: (before[t], after[t]) for t in before if before[t] != after[t]}))
     check("and D-Bus starts a new one", hello(new_client(), token, None) == token and bridge_pid() != pid)
+    check("which puts the X11 setting back", wait("it", 2, lambda: x11_setting() == "true" and not os.path.exists(kept)), x11_setting())
 
     print("-- the bridge is told to end")
     client = new_client()
@@ -790,6 +809,7 @@ def access_part():
     wait("the monitor to go", 5, lambda: kwin("workspace.screens.length") == 2)
     time.sleep(0.4)
     after = desk()
+    check("and the X11 setting", wait("it", 2, lambda: x11_setting() == "true"), x11_setting())
     check("the windows return first", same(before, after), str({t: (before[t], after[t]) for t in before if before[t] != after[t]}))
 
 

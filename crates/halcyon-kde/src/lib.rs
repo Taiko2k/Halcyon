@@ -7,3 +7,4 @@ pub mod bridge;
 pub mod geometry;
 pub mod tray;
 pub mod wl;
+pub mod x11;

@@ -40,6 +40,10 @@ Found by experiment with KWin 6.8.4.
   It leaves a gap to the desk's monitors. The desk's mouse can only jump over it with a quick flick,
   and the bridge then sends it back.
 - **X11 windows shrink** when a monitor with a higher scale appears. The bridge puts them back.
+- **X11 apps have one scale**, that of the monitor with the highest, and many only read it when they
+  start: Steam started during VR stayed 2.5 times too large on the desktop. While the dashboard's
+  monitor is there, KWin enlarges them instead (`src/x11.rs`), so they are less sharp in VR. Not if a
+  monitor of the desk is scaled itself.
 - **PipeWire reuses node numbers.** Streams stay open for a second after their last use, or the host
   could take a new one for the one it already has.
 - **A window's stream is its frame** at the monitor's scale, without the shadow. Its format changes

@@ -106,6 +106,7 @@ fn main() -> Result<()> {
     bridge.wait_for_script()?;
     log::info!("bridge ready");
     bridge.run();
+    bridge.release_x11();
     unload_script(&bus);
     log::info!("bridge ended");
     Ok(())
