@@ -78,18 +78,16 @@ Point at a window with either controller's laser.
 |---|---|
 | Show or hide the dashboard | System button (right thumbstick click on SteamVR) |
 | Take a screenshot | Hold the system button |
-| Click | Trigger or `A` |
-| Right-click | `B` on a window |
-| Dismiss an object | `B` on the object |
+| Click | Trigger, `A` or `X` |
+| Right-click | `B` or `Y` on a window |
+| Dismiss an object | `B` or `Y` on the object |
 | Drag a window or object | Grip (for windows with a bar, this can be turned off in the settings) |
 | Move the whole dashboard | Trigger on the long bar |
 | Pull the docked window out and drag it | Trigger on the short bar beside the long bar |
-| Move the playspace (Monado only) | Tap, then press and hold left `B`, pointing away from windows |
-| Dictate to the target | Hold right `B` |
-| Talk to the chosen agent | Tap, then press and hold right `B` (dashboard open) |
-| Choose an agent | Double-tap right `B` on its orb |
-
-On Touch controllers, the left `A` and `B` are `X` and `Y`.
+| Move the playspace (Monado only) | Tap, then press and hold `Y`, pointing away from windows |
+| Dictate to the target | Hold `B` |
+| Talk to the chosen agent | Tap, then press and hold `B` (dashboard open) |
+| Choose an agent | Double-tap `B` on its orb |
 
 ### File 3D drag tutorial
 
