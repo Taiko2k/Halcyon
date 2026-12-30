@@ -2100,6 +2100,13 @@ impl Files {
         true
     }
 
+    /// A window was clicked: the keyboard is for that one, until a text is clicked again.
+    pub fn leave_text(&mut self) {
+        if let Some(id) = self.writing.take() {
+            log::info!("[files] object {id} no longer has the keyboard");
+        }
+    }
+
     /// The open text gizmo.
     fn sheet(&mut self) -> Option<(u32, &mut TextBox)> {
         let id = self.writing.filter(|_| self.menu.as_ref().is_none_or(|m| m.1.text.is_none()))?;
@@ -4280,6 +4287,23 @@ mod tests {
         r.files.take_feel();
         r.files.menu_key(0, id, Key::Select);
         assert_eq!((r.vanishing(id), r.files.take_feel()), (true, vec![Feel::Dismiss { hand: Some(0), pulse: true }]));
+    }
+
+    #[test]
+    fn a_clicked_window_takes_the_keyboard_from_a_text() {
+        let mut r = Rig::new();
+        r.run(&[], 1);
+        let text = r.taken(gizmos::TEXT, Vec3::new(0.0, 1.2, -1.0));
+        assert!(r.files.text_box().is_some(), "a new one has it");
+        r.files.typed(&Typed::Text("a".into()));
+        r.files.leave_text();
+        assert!(r.files.text_box().is_none());
+        r.files.typed(&Typed::Text("b".into()));
+        r.files.write(1, text);
+        assert!(r.files.text_box().is_some(), "clicked again");
+        r.files.typed(&Typed::Text("c".into()));
+        let Stuff::Text(t) = &r.files.objects[&text].stuff else { panic!() };
+        assert_eq!(t.text(), "ac");
     }
 
     #[test]

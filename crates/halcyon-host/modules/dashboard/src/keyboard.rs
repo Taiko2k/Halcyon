@@ -179,6 +179,14 @@ pub struct Launcher {
     pub z: f32,
 }
 
+/// A modifier that stays down for the next key.
+#[derive(Clone, Copy, Debug)]
+struct Latched {
+    of: Mod,
+    code: u32,
+    /// A key has gone with it: it goes up with that one, or before another.
+    used: bool,
+}
 
 pub struct Keyboard {
     pub saved: Saved,
@@ -190,11 +198,14 @@ pub struct Keyboard {
     btn_target: Option<Id>,
     btn_tip: Option<Id>,
     keys: Vec<(Id, KeyDef)>,
-    hovered: Option<usize>,
+    /// What lights up of each key.
+    faces: Vec<Id>,
+    /// The key under each hand's laser.
+    hovered: [Option<usize>; 2],
     btn_hovered: bool,
-    /// Key held down by the trigger (code, hand): sent pressed, released on Up.
-    held: Option<(u32, Hand)>,
-    latched: Vec<(Mod, u32)>,
+    /// The key that each hand's trigger holds down: sent pressed, released on Up.
+    held: [Option<u32>; 2],
+    latched: Vec<Latched>,
     /// Keys go to `typed` instead of the desktop.
     capture: bool,
     typed: Vec<Typed>,
@@ -232,9 +243,10 @@ impl Keyboard {
             btn_target: None,
             btn_tip: None,
             keys: Vec::new(),
-            hovered: None,
+            faces: Vec::new(),
+            hovered: [None; 2],
             btn_hovered: false,
-            held: None,
+            held: [None; 2],
             latched: Vec::new(),
             capture: false,
             typed: Vec::new(),
@@ -285,6 +297,7 @@ impl Keyboard {
             return;
         }
         self.keys.clear();
+        self.faces.clear();
         self.btn_target = None;
         self.btn_tip = None;
         let t = self.kb_ui.theme();
@@ -359,7 +372,7 @@ impl Keyboard {
 
     /// What key `i` types with the modifiers as they are.
     fn typed_by(&self, def: &KeyDef) -> Option<Typed> {
-        if self.latched.iter().any(|(m, _)| matches!(m, Mod::Ctrl | Mod::Alt)) {
+        if self.latched.iter().any(|m| matches!(m.of, Mod::Ctrl | Mod::Alt)) {
             return None;
         }
         match (def.code, def.cap) {
@@ -416,8 +429,7 @@ impl Keyboard {
         self.saved.open = false;
         self.saved.auto_opened = false;
         self.saved.last_interaction_ns = None;
-        self.hovered = None;
-        self.kb_ui.pointer_leave();
+        self.hovered = [None; 2];
         self.search_opened = false;
         self.rebuild_btn = true;
     }
@@ -437,7 +449,7 @@ impl Keyboard {
 
     pub fn auto_close(&mut self, now_ns: u64, out: &mut Output) {
         if self.saved.auto_opened && self.saved.focused_window.is_none()
-            && self.held.is_none() && self.grab.is_none()
+            && self.held == [None; 2] && self.grab.is_none()
             && self.saved.last_interaction_ns.is_none_or(|t| now_ns.saturating_sub(t) >= AUTO_CLOSE_IDLE_NS)
         {
             self.close(out);
@@ -447,11 +459,11 @@ impl Keyboard {
     /// Lets go of every key this keyboard holds down in the desktop (closing, hidden, leaving).
     pub fn release_all(&mut self, out: &mut Output) {
         self.grab = None;
-        if let Some((code, _)) = self.held.take() {
+        for code in std::mem::take(&mut self.held).into_iter().flatten() {
             self.send(code, false, out);
         }
-        for (_, code) in std::mem::take(&mut self.latched) {
-            self.send(code, false, out);
+        for m in std::mem::take(&mut self.latched) {
+            self.send(m.code, false, out);
         }
         self.rebuild_kb = true;
     }
@@ -492,6 +504,17 @@ impl Keyboard {
         })
     }
 
+    fn hover(&mut self, h: usize, key: Option<usize>) {
+        let old = std::mem::replace(&mut self.hovered[h], key);
+        // The other hand may be on the same one.
+        for i in old.into_iter().chain(key) {
+            if let Some(face) = self.faces.get(i) {
+                self.kb_ui.light(*face, self.hovered.contains(&Some(i)), false);
+            }
+        }
+    }
+
+    /// Each hand has a key of its own under its laser and its trigger.
     pub fn pointer_keys(&mut self, hand: Hand, (x, y): (f32, f32), kind: PointerKind, poses: Option<&Poses>, now_ns: u64, out: &mut Output) {
         if let Some(grab) = self.grab {
             if kind == PointerKind::Up(Button::Grip) && grab.hand == hand {
@@ -505,28 +528,24 @@ impl Keyboard {
             PointerKind::Enter | PointerKind::Move => {
                 self.pointer[h] = (x, y);
                 let k = self.key_at(x, y);
-                self.kb_ui.pointer_move(x, y);
-                if k != self.hovered {
-                    self.hovered = k;
+                if k != self.hovered[h] {
+                    self.hover(h, k);
                     if k.is_some() && crate::settings::hover_haptics() {
                         Self::haptic(out, hand, 0.12, 10);
                     }
                 }
             }
-            PointerKind::Leave => {
-                self.kb_ui.pointer_leave();
-                self.hovered = None;
-            }
+            PointerKind::Leave => self.hover(h, None),
             PointerKind::Down(Button::Primary) => {
                 let Some(i) = self.key_at(x, y) else { return };
-                self.hovered = Some(i);
+                self.hover(h, Some(i));
                 self.saved.last_interaction_ns = Some(now_ns);
                 self.press(i, hand, out);
             }
             PointerKind::Up(Button::Primary) => {
-                if self.held.is_some_and(|(_, hh)| hh == hand) {
+                if self.held[h].is_some() {
                     self.saved.last_interaction_ns = Some(now_ns);
-                    self.release_held(out);
+                    self.release_held(h, out);
                 }
             }
             PointerKind::Down(Button::Grip) => {
@@ -546,19 +565,28 @@ impl Keyboard {
         Self::sound(out, hand, SoundCue::Key);
         if let Some(m) = def.modifier {
             // Tap a modifier: it stays down for the next key (or until tapped again).
-            if let Some(pos) = self.latched.iter().position(|(lm, _)| *lm == m) {
-                let (_, code) = self.latched.remove(pos);
-                self.send(code, false, out);
+            if let Some(pos) = self.latched.iter().position(|l| l.of == m) {
+                if self.latched[pos].used {
+                    // The other hand still holds the key it was for: now it is for the next one.
+                    self.latched[pos].used = false;
+                } else {
+                    let l = self.latched.remove(pos);
+                    self.send(l.code, false, out);
+                }
             } else {
-                self.latched.push((m, def.code));
+                self.latched.push(Latched { of: m, code: def.code, used: false });
                 self.send(def.code, true, out);
             }
             self.rebuild_kb = true;
             return;
         }
-        if self.held.is_some() {
-            self.release_held(out);
+        for h in 0..2 {
+            // This hand's last one, or the same one under the other: it is typed again.
+            if h == hand as usize || self.held[h] == Some(def.code) {
+                self.release_held(h, out);
+            }
         }
+        self.unlatch(out);
         if def.code == CAPS_LOCK {
             self.caps = !self.caps;
         }
@@ -567,20 +595,25 @@ impl Keyboard {
             self.typed.extend(typed);
         }
         self.send(def.code, true, out);
-        self.held = Some((def.code, hand));
+        self.held[hand as usize] = Some(def.code);
+        if def.code != CAPS_LOCK {
+            self.latched.iter_mut().for_each(|l| l.used = true);
+        }
         self.rebuild_kb = true;
     }
 
-    fn release_held(&mut self, out: &mut Output) {
-        let Some((code, _)) = self.held.take() else { return };
+    fn release_held(&mut self, h: usize, out: &mut Output) {
+        let Some(code) = self.held[h].take() else { return };
         self.send(code, false, out);
-        // One-shot modifiers: released after the key they modified (not after Caps Lock).
-        if code != CAPS_LOCK {
-            for (_, m) in std::mem::take(&mut self.latched) {
-                self.send(m, false, out);
-            }
-        }
+        self.unlatch(out);
         self.rebuild_kb = true;
+    }
+
+    /// One-shot modifiers go up after the key they modified (that is not Caps Lock).
+    fn unlatch(&mut self, out: &mut Output) {
+        for l in self.latched.extract_if(.., |l| l.used).collect::<Vec<_>>() {
+            self.send(l.code, false, out);
+        }
     }
 
     // ------------------------------------------------------------ moving it (grip)
@@ -593,7 +626,7 @@ impl Keyboard {
         let grip_local = grip_point(x, y, size, MM * self.scale);
         let Some(drag) = Drag::begin(poses, hand, Vec3::from(pose.pos), Quat::from_array(pose.rot), grip_local, Tilt::Lean(LEAN_DEG.to_radians()), now_ns) else { return };
         self.release_all(out);
-        self.hovered = None;
+        self.hovered = [None; 2];
         self.grab = Some(drag);
     }
 
@@ -656,8 +689,8 @@ impl Keyboard {
     /// The legends a key shows now: (main, shift legend, altgr legend).
     fn legends(&self, def: &KeyDef) -> (String, String, String) {
         let Some(l) = self.keymap.keys.get(&def.code) else { return Default::default() };
-        let shift = self.latched.iter().any(|(m, _)| *m == Mod::Shift);
-        let altgr = self.latched.iter().any(|(m, _)| *m == Mod::AltGr);
+        let shift = self.latched.iter().any(|l| l.of == Mod::Shift);
+        let altgr = self.latched.iter().any(|l| l.of == Mod::AltGr);
         if is_letter(l) {
             let main = if shift ^ self.caps { l[1].clone() } else { l[0].clone() };
             let alt = if altgr { String::new() } else { l[2].clone() };
@@ -688,14 +721,15 @@ impl Keyboard {
             )
         };
         let legends: Vec<Vec<(String, String, String)>> = defs.iter().map(|r| r.iter().map(|d| self.legends(d)).collect()).collect();
-        let latched: Vec<u32> = self.latched.iter().map(|(_, c)| *c).collect();
-        let held = self.held.map(|(c, _)| c);
+        let latched: Vec<u32> = self.latched.iter().map(|l| l.code).collect();
+        let held = self.held;
         let caps = self.caps;
         let smoke = if self.over_game { 1.0 } else { 0.0 };
         let name = self.keymap.name.clone();
         let ui = &mut self.kb_ui;
         ui.clear();
         self.keys.clear();
+        self.faces.clear();
         let root = ui.root();
         let outer = ui.add(root, Div::new().col().pad(KB_GUTTER));
         let tray = ui.add(outer, Div::new().col().pad(14.0).card(ui.theme(), smoke).radius(ui.dim("radius.xl")));
@@ -710,7 +744,7 @@ impl Keyboard {
             let line = ui.add(tray, Div::new().row());
             for (k, def) in row.iter().enumerate() {
                 let on = latched.contains(&def.code) || (def.code == CAPS_LOCK && caps);
-                let down = held == Some(def.code);
+                let down = held.contains(&Some(def.code));
                 let (fill, border, text) = if on {
                     (Fill::Solid(Self::scaled(accent, 0.28)), Self::scaled(accent, 0.55), accent)
                 } else {
@@ -753,6 +787,13 @@ impl Keyboard {
                     }
                 }
                 self.keys.push((cell, *def));
+                self.faces.push(key);
+            }
+        }
+        // What was lit stays so.
+        for i in self.hovered.into_iter().flatten() {
+            if let Some(face) = self.faces.get(i) {
+                self.kb_ui.light(*face, true, true);
             }
         }
         self.rebuild_kb = false;
@@ -819,7 +860,6 @@ impl Keyboard {
         }
         if self.rebuild_kb {
             self.build_keyboard();
-            // Keep the hover on the rebuilt keys.
         }
         let dl = self.kb_ui.update().cloned().or_else(|| self.sent_kb.is_none().then(|| self.kb_ui.current().cloned()).flatten());
         if let Some(dl) = dl {
@@ -923,6 +963,57 @@ mod tests {
         assert!(!kb.is_open());
     }
 
+    fn codes(out: &mut Output) -> Vec<String> {
+        std::mem::take(out).commands.into_iter().filter_map(|c| if let CommandKind::Bridge { args_json, .. } = c.kind { Some(args_json) } else { None }).collect()
+    }
+
+    #[test]
+    fn two_hands_type_at_once() {
+        use Hand::{Left, Right};
+        let mut kb = Keyboard::new();
+        let mut out = Output::default();
+        kb.toggle(&mut out);
+        kb.build_keyboard();
+        let mut at = |kb: &mut Keyboard, hand, code, kind| {
+            let p = kb.key_center(code).unwrap();
+            kb.pointer_keys(hand, p, kind, None, 1, &mut out);
+            codes(&mut out)
+        };
+        let (down, up) = (PointerKind::Down(Button::Primary), PointerKind::Up(Button::Primary));
+        let lit = |kb: &Keyboard| kb.hovered.map(|k| k.map(|i| kb.keys[i].1.code));
+        at(&mut kb, Left, 30, PointerKind::Enter);
+        at(&mut kb, Right, 36, PointerKind::Enter);
+        assert_eq!(lit(&kb), [Some(30), Some(36)], "both light up");
+        // They are held at once, and each goes up with its own trigger.
+        assert_eq!(at(&mut kb, Left, 30, down), ["[30,true]"]);
+        assert_eq!(at(&mut kb, Right, 36, down), ["[36,true]"]);
+        assert_eq!(kb.held, [Some(30), Some(36)]);
+        kb.build_keyboard();
+        assert_eq!(lit(&kb), [Some(30), Some(36)]);
+        assert_eq!(at(&mut kb, Left, 30, up), ["[30,false]"]);
+        assert_eq!(at(&mut kb, Right, 36, up), ["[36,false]"]);
+        at(&mut kb, Left, 30, PointerKind::Leave);
+        assert_eq!(lit(&kb), [None, Some(36)]);
+
+        // Shift is for one key, also when the next one comes before that is let go.
+        assert_eq!(at(&mut kb, Left, 42, down), ["[42,true]"]);
+        at(&mut kb, Left, 42, up);
+        assert_eq!(at(&mut kb, Left, 30, down), ["[30,true]"]);
+        assert_eq!(at(&mut kb, Right, 36, down), ["[42,false]", "[36,true]"]);
+        assert_eq!(at(&mut kb, Left, 30, up), ["[30,false]"]);
+        // Tapped while a key is held: for the next.
+        assert_eq!(at(&mut kb, Left, 42, down), ["[42,true]"]);
+        at(&mut kb, Left, 42, up);
+        assert_eq!(at(&mut kb, Right, 36, up), ["[36,false]"]);
+        assert_eq!(at(&mut kb, Right, 36, down), ["[36,true]"]);
+        // The same key with the other hand types it again.
+        assert_eq!(at(&mut kb, Left, 36, down), ["[36,false]", "[42,false]", "[36,true]"]);
+        assert!(at(&mut kb, Right, 36, up).is_empty());
+        let mut out = Output::default();
+        kb.release_all(&mut out);
+        assert_eq!(codes(&mut out), ["[36,false]"]);
+    }
+
     #[test]
     fn manual_dismissal_survives_purpose_updates_and_reload() {
         let mut kb = Keyboard::new();
@@ -961,7 +1052,7 @@ mod tests {
         assert_eq!(k.legends(&two), ("2".into(), "\"".into(), "²".into()));
         k.caps = true;
         assert_eq!(k.legends(&q).0, "Q");
-        k.latched.push((Mod::AltGr, 100));
+        k.latched.push(Latched { of: Mod::AltGr, code: 100, used: false });
         assert_eq!(k.legends(&q).0, "@");
     }
 }

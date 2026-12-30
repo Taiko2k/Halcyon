@@ -2305,6 +2305,7 @@ fn run_inner(
                     }
                     let Some(at) = hold.press(now, hand_live) else { continue };
                     active_hand = hand;
+                    files.leave_text();
                     // A click on a window that is not focused focuses it first.
                     let target_win = placement::panel_at_px(shown_panels, at.px).map(|i| win_panels[i].popup_of.clone().unwrap_or_else(|| win_panels[i].window.clone()));
                     if let Some(id) = target_win.filter(|id| id.starts_with("win:") && layout_json["focused_id"].as_str() != Some(id.as_str())) {
@@ -2619,6 +2620,7 @@ fn run_inner(
                         }
                         Target::Window { x, y } if pointer_tx.is_some() => {
                             if down {
+                                files.leave_text();
                                 let win = placement::panel_at_px(shown_panels, (x, y)).map(|i| win_panels[i].popup_of.clone().unwrap_or_else(|| win_panels[i].window.clone()));
                                 if let Some(id) = win.filter(|id| id.starts_with("win:") && layout_json["focused_id"].as_str() != Some(id.as_str())) {
                                     send(InputCmd::Focus(id));

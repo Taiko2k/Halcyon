@@ -1405,6 +1405,17 @@ impl Ui {
         ev.push(Event::HoverChanged(h));
     }
 
+    /// Lights a node as if the pointer were on it, for panels that look after several pointers by
+    /// themselves (and use none of the pointer functions here). `settled`: without the fade.
+    pub fn light(&mut self, id: Id, on: bool, settled: bool) {
+        let n = self.node_mut(id);
+        n.hovered = on;
+        if settled {
+            n.hover_amount = f32::from(u8::from(on));
+        }
+        self.paint_dirty = true;
+    }
+
     pub fn hovered(&self) -> Option<Id> {
         self.hover
     }
