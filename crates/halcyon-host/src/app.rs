@@ -2111,6 +2111,10 @@ fn run_inner(
                         if is_keyboard(k) && (anchor.is_none() || was_dragging.contains(&true) || grip_panel.contains(&Some(k))) {
                             continue;
                         }
+                        // Like a window with a bar, the preview has another way to be moved: the trigger.
+                        if Some(k) == preview_panel && settings.effective().disable_grip_drag {
+                            continue;
+                        }
                         let h = if hand == 0 { Hand::Left } else { Hand::Right };
                         modules.push_event(k.0, Event::Pointer { panel: k.1, hand: h, x: xy.0, y: xy.1, kind: PointerKind::Down(PButton::Grip) });
                         grip_panel[hand] = Some(k);

@@ -25,7 +25,8 @@
 //! `halcyon_web_covers = true` (top level) lets media bars load album covers behind https links;
 //! `--no-web-covers` turns it off for the session.
 //!
-//! `halcyon_disable_grip_drag = true` (top level): the grip leaves windows that have a bar alone.
+//! `halcyon_disable_grip_drag = true` (top level): the grip leaves windows that have a bar alone,
+//! and the file preview in the middle, which the trigger moves too.
 //!
 //! `halcyon_local_agents = true` and `halcyon_cloud_agents = true` (top level) let agents of that kind
 //! be turned on. Turning a kind off turns its agents off, too. A file from before these has a kind on

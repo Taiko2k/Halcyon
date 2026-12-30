@@ -304,7 +304,7 @@ found, with GNOME Files. In the headset:
 - [ ] Bring a file to a gizmo that lies among others: nothing slips away from the file, and once joined the two move together and stay connected.
 - [ ] Scrolling, text selection and moving windows work as before.
 - [ ] The clock has AM and PM when the desktop's has, and changes with it: in GNOME under Date & Time, in KDE in the panel's clock or the region settings.
-- [ ] With **Disable grip drag** on, a grip on the main window or a floating one does nothing, and their bars still move them. Windows in the side slots and on the wrist have no bar and still move with the grip.
+- [ ] With **Disable grip drag** on, a grip on the main window or a floating one does nothing, and their bars still move them. Nor does it move the preview of a file in the middle, which the trigger still does. Windows in the side slots and on the wrist have no bar and still move with the grip.
 
 ### Links
 
