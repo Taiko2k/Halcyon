@@ -970,6 +970,7 @@ impl Module for Dashboard {
         self.ui.advance_motion(u.dt_ms);
         self.rail.ui.advance_motion(u.dt_ms);
         self.ctl.ui.advance_motion(u.dt_ms);
+        self.ctl.advance(u.dt_ms);
         self.media.advance_motion(u.dt_ms);
         self.kb.advance_motion(u.dt_ms);
         self.games.advance_motion(u.dt_ms);
