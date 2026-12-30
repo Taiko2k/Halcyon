@@ -3,7 +3,11 @@
 //! only looks at what they are, one at a time; and the program of the last film has ended before the
 //! next one starts. What plays is the same
 //! [`Show`] as in a hand. A sound file plays the same way, only without a picture.
+//!
+//! In the hands of the user ([`Hover::hold`]) it can be paused and moved, and where a video was then
+//! is remembered for as long as Halcyon runs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
 
@@ -24,9 +28,14 @@ const REST_SOUND: f64 = 0.25;
 const LARGEST: u32 = 768;
 /// It floats without a frame: its corners are cut like those of the still picture (the dashboard's
 /// `LARGE_CORNER`), and it fades in over it for this long, s.
-const SOFT: Soft = Soft { corner: 0.022, fade: 0.12 };
+const SOFT: Soft = Soft { corner: super::CORNER, fade: 0.12 };
 /// The sound fades for this long when it goes, s: a little more than [`Player::fade_to`] takes.
 const FADE: f64 = 0.25;
+/// A video that was left so close to its end begins again, s, or this part of a short one.
+const END: f64 = 2.0;
+const END_PART: f64 = 0.1;
+/// One that has played on by more than this since it was left goes back, s.
+const OFF: f64 = 1.0;
 
 pub struct Hover {
     /// What is wanted, and since when.
@@ -41,6 +50,10 @@ pub struct Hover {
     failed: bool,
     sound: fn() -> Player,
     volume: f32,
+    /// The user has it before them, to play and pause.
+    held: bool,
+    /// Where videos were left, s.
+    places: HashMap<PathBuf, f64>,
 }
 
 impl Default for Hover {
@@ -49,7 +62,7 @@ impl Default for Hover {
         let sound = crate::sound::player::timed;
         #[cfg(not(test))]
         let sound = Player::new;
-        Self { file: None, show: None, leaves: Vec::new(), looks: Looks::default(), last: Weak::new(), failed: false, sound, volume: f32::from(DEFAULT_MEDIA_VOLUME) / 100.0 }
+        Self { file: None, show: None, leaves: Vec::new(), looks: Looks::default(), last: Weak::new(), failed: false, sound, volume: f32::from(DEFAULT_MEDIA_VOLUME) / 100.0, held: false, places: HashMap::new() }
     }
 }
 
@@ -58,11 +71,72 @@ impl Hover {
         self.volume = level;
     }
 
+    /// After each step: whether the file is in the user's hands. It plays when it gets there, from
+    /// where it was left.
+    pub fn hold(&mut self, held: bool) {
+        if held == self.held {
+            return;
+        }
+        if !held {
+            self.keep();
+        }
+        self.held = held;
+        if let (true, Some(show), Some((path, _))) = (held, &mut self.show, &self.file) {
+            if let (Some(&to), Some(at)) = (self.places.get(path), show.place())
+                && (to - at).abs() > OFF
+            {
+                show.go(to);
+            }
+            show.play();
+        }
+    }
+
+    fn keep(&mut self) {
+        let (Some(show), Some((path, _))) = (&mut self.show, &self.file) else { return };
+        // The bar may still be in a hand.
+        show.drop_bar();
+        let (Some(at), Some(length), true) = (show.place(), show.length(), show.is_film()) else { return };
+        if at < length - END.min(length * END_PART) {
+            self.places.insert(path.clone(), at);
+        } else {
+            self.places.remove(path);
+        }
+    }
+
+    pub fn toggle(&mut self, stores: &Stores) {
+        if let Some(s) = &mut self.show {
+            s.toggle(stores);
+        }
+    }
+
+    /// From the start.
+    pub fn restart(&mut self) {
+        if let Some(s) = &mut self.show {
+            s.again();
+        }
+    }
+
+    /// The bar is in a hand, at this part of the whole; none: it is let go.
+    pub fn scrub(&mut self, part: Option<f32>) {
+        match (&mut self.show, part) {
+            (Some(s), Some(part)) => s.drag(part),
+            (Some(s), None) => s.drop_bar(),
+            _ => {}
+        }
+    }
+
+    /// It is not paused.
+    pub fn wanted(&self) -> bool {
+        self.show.as_ref().is_none_or(Show::wanted)
+    }
 
     /// For each frame, with the file that is wanted now. `quiet`: something else can be heard.
     pub fn step(&mut self, file: Option<&Path>, now: f64, quiet: bool, stores: &Stores) {
         self.leaves.retain(|l| now < l.1);
         if self.file.as_ref().map(|f| f.0.as_path()) != file {
+            if std::mem::take(&mut self.held) {
+                self.keep();
+            }
             if let Some(mut s) = self.show.take() {
                 s.fade_to(0.0);
                 s.end_film();
@@ -93,7 +167,11 @@ impl Hover {
                 self.last = std::sync::Arc::downgrade(&film.shared);
                 let mut sound = (self.sound)();
                 sound.fade_to(0.0);
-                self.show = Some(Show::with(path, Some(film), sound));
+                let mut show = Show::with(path, Some(film), sound);
+                if let Some(&at) = self.places.get(path) {
+                    show.go(at);
+                }
+                self.show = Some(show);
             }
             return;
         };
@@ -109,6 +187,9 @@ impl Hover {
 
     /// At once, with its sound. What is wanted has to rest again.
     pub fn stop(&mut self) {
+        if std::mem::take(&mut self.held) {
+            self.keep();
+        }
         (self.show, self.file, self.failed) = (None, None, false);
         self.leaves.clear();
         self.looks.stop();
@@ -291,6 +372,46 @@ mod tests {
                 println!("{what}, {round}: first frame after {:.0} ms, moves after {:.0} ms", median(&mut times[0]), median(&mut times[1]));
             }
         }
+    }
+
+    #[test]
+    fn in_the_hands_of_the_user_it_pauses_and_goes_on_where_it_was_left() {
+        let d = Folder::new("held");
+        let (Some(p), Some(q)) = (d.make("a.mp4", "-f lavfi -i testsrc2=s=320x180:r=25:d=20 -c:v mpeg4"), d.make("b.mp4", FILM)) else { return };
+        let mut r = rig();
+        let at = |s: &Hover| s.show.as_ref().and_then(Show::place).unwrap_or(-1.0);
+        r.until(&p, "plays", |s| s.part() > 0.0);
+        r.s.hold(true);
+        r.s.scrub(Some(0.5));
+        r.frame(Some(&p));
+        r.s.scrub(None);
+        r.until(&p, "goes on from there", |s| at(s) > 10.1);
+        r.s.toggle(&in_memory());
+        r.frame(Some(&p));
+        let paused = at(&r.s);
+        (0..30).for_each(|_| r.frame(Some(&p)));
+        assert!(!r.s.wanted() && at(&r.s) == paused);
+        // Another file, and back: it plays from there, before it is in the hands again too.
+        r.until(&q, "the other one plays", |s| s.shown().is_some() && at(s) >= 0.0);
+        r.s.hold(true);
+        r.until(&p, "plays again", |s| s.shown().is_some() && s.length().is_some());
+        assert!(r.s.wanted() && (at(&r.s) - paused).abs() < 0.5, "{} {paused}", at(&r.s));
+        // It has played on at the side: it goes back to where it was left.
+        r.s.scrub(Some(0.9));
+        r.s.scrub(None);
+        r.s.hold(true);
+        assert!((at(&r.s) - paused).abs() < 0.5);
+        r.s.restart();
+        r.until(&p, "from the start", |s| (0.0..1.0).contains(&at(s)));
+        // The bar is still in the hand when it goes; and close to its end it begins again.
+        r.s.scrub(Some(0.25));
+        r.s.hold(false);
+        assert_eq!(r.s.places.get(&p).map(|t| t.round()), Some(5.0));
+        r.s.hold(true);
+        r.s.scrub(Some(0.97));
+        r.s.scrub(None);
+        r.s.stop();
+        assert!(!r.s.places.contains_key(&p));
     }
 
     const LOUD: &str = "-f lavfi -i testsrc2=s=320x180:r=25:d=1.2 -f lavfi -i sine=d=1.2 -c:v mpeg4";

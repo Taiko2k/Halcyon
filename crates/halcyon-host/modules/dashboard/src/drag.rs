@@ -13,6 +13,10 @@ use halcyon_proto::{Hand, Pose, Poses};
 /// remaining angle in this time, whatever the frame rate.
 pub const TURN_TAU_S: f32 = 0.12;
 
+/// A panel is pushed and pulled between these distances from the hand, m.
+const NEAREST: f32 = 0.3;
+const FARTHEST: f32 = 4.0;
+
 /// How a dragged panel is tilted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tilt {
@@ -77,6 +81,11 @@ impl Drag {
         let reach = (pos + rot * grip_local).distance(h0);
         let bias = (pos + rot * grip_local) - (h0 + d0.normalize_or_zero() * reach);
         Some(Self { hand, p0: pos, grip_local, tilt, reach, bias, rot, last_ns: now_ns })
+    }
+
+    /// Nearer (below 1) or further away, by this factor.
+    pub fn push(&mut self, factor: f32) {
+        self.reach = (self.reach * factor).clamp(NEAREST.min(self.reach), FARTHEST.max(self.reach));
     }
 
     /// The panel's pose now: the rotation eases from where it is towards facing the head

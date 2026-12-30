@@ -1460,6 +1460,7 @@ fn run_inner(
         let mut wire_ends = [None; 2];
         let mut keyboard_rays = [None; 2];
         let files_page = dashboard_module.map(|m| (m, crate::files::browser::PANEL));
+        let preview_panel = dashboard_module.map(|m| (m, crate::files::browser::PREVIEW));
         files.show_large(visible && focused);
         files.show_page(visible && focused && files_page.is_some_and(|k| retained.panels.contains_key(&k)));
         for h in 0..2 {
@@ -1550,7 +1551,7 @@ fn run_inner(
             }
             if visible {
                 let capture = mod_pressed[h].or(grip_panel[h]).filter(|k| {
-                    Some(k.0) == dashboard_module && (k.1.0 == 21 || (k.1.0 == 5 && mod_pressed[h].is_some()))
+                    Some(k.0) == dashboard_module && (k.1.0 == 21 || (k.1.0 == 5 && mod_pressed[h].is_some()) || k.1 == crate::files::browser::PREVIEW)
                 });
                 let captured = capture.and_then(|key| mpanels.captured_hit(key, origin, dir));
                 if let Some((k, t, xy, p, rot)) = captured.or_else(|| mpanels.hit(origin, dir)) {
@@ -1606,10 +1607,10 @@ fn run_inner(
             // A file object is in front of what is behind it, but not in the way of a drag.
             let dragging = files.carries(h) || pressed_by == Some(h) || right_down_by == Some(h) || mod_pressed[h].is_some() || resizer.is_dragging() || window_controls.dragging_hand() == Some(h) || win_grab.holding(h);
             let mut on_file = false;
-            // Only the keyboard is moved with a grip. On another panel it means nothing, and a hand often
-            // squeezes a little while it points.
-            let moves_keyboard = grip_panel[h].is_some_and(|k| Some(k) == keyboard_panel);
-            if visible && focused && !dragging && !moves_keyboard {
+            // Only the keyboard and the large preview are moved with a grip. On another panel it means
+            // nothing, and a hand often squeezes a little while it points.
+            let moves_panel = grip_panel[h].is_some_and(|k| Some(k) == keyboard_panel || Some(k) == preview_panel);
+            if visible && focused && !dragging && !moves_panel {
                 if let Some(p) = files.point(h, (origin, to_quat(aim.orientation)), len) {
                     len = p.distance;
                     (raw[h], mhit[h], orb_hit[h], bhit[h], control_hit[h]) = (None, None, None, None, None);
@@ -1791,6 +1792,12 @@ fn run_inner(
             }
         });
         ctx.set_gaze(gaze);
+        // Behind a preview in the middle nothing of the dashboard answers a laser.
+        if files.enlarged() {
+            for h in (0..2).filter(|h| mod_pressed[*h].is_none() && grip_panel[*h].is_none()) {
+                mhit[h].take_if(|m| Some(m.0.0) == dashboard_module && Some(m.0) != preview_panel);
+            }
+        }
 
         // Route the corner grip and detached sliders before desktop and module pointer input.
         if !(focused && windows_shown) {
@@ -1910,6 +1917,15 @@ fn run_inner(
                 }
             } else if files.sent(hand) && src == Some(Source::Trigger) && pressed {
                 // The grip holds it: the trigger neither clicks nor drops.
+                swallow_select[hand] = true;
+                continue;
+            }
+            // A click beside the preview in the middle does nothing but send it back. The panels of the
+            // agents and the notices still take theirs.
+            if src == Some(Source::Trigger) && pressed && visible && focused && files.enlarged() && mhit[hand].is_none()
+                && pressed_by.is_none() && right_down_by.is_none() && mod_pressed[hand].is_none() && !files.holding(hand) && !win_grab.holding(hand) && !voice.as_ref().is_some_and(|v| v.active())
+            {
+                files.leave_enlarged(hand);
                 swallow_select[hand] = true;
                 continue;
             }
@@ -3224,7 +3240,7 @@ fn run_inner(
                                 } else {
                                     host_call(name, args_json, &mut team)
                                 };
-                                if !matches!(name.as_str(), "audio.graph" | "files.view" | "system.gpu" | "system.batteries") {
+                                if !matches!(name.as_str(), "audio.graph" | "files.view" | "files.preview" | "system.gpu" | "system.batteries") {
                                     log::info!("[modules] {}: {name}({args_json}) -> {r:?}", modules.name(module));
                                 }
                                 if c.id.0 == 0 {
@@ -3426,6 +3442,7 @@ fn run_inner(
         }
         mpanels.only_window_controls = !visible;
         mpanels.enlarged = files.enlarged();
+        files.set_curve(curve_radius);
         mpanels.set_views(eye_extent, views.map(|v| v.fov));
         mpanels.dashboard_curve = dashboard_module.map(|id| (id, curve_radius));
         mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && windows_on, now_i)?;

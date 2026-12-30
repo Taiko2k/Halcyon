@@ -56,7 +56,7 @@ const PREVIEW: PanelId = crate::files::browser::PREVIEW;
 pub const DRAWER: PanelId = PanelId(32);
 /// Opacity of the system icons and Files shortcuts behind a fully open preview.
 const COVERED: f32 = 0.15;
-/// What is left of the file manager behind a preview in the middle, and how long it takes to dim.
+/// What is left of the rest of the dashboard behind a preview in the middle, and how long it takes to dim.
 const DIMMED: f32 = 0.25;
 const DIM: Duration = Duration::from_millis(250);
 /// The dashboard's media bars: they come and go with their players.
@@ -293,7 +293,7 @@ pub struct ModulePanels {
     /// How far the icons have faded behind the preview (0 to 1), and when that was so.
     covered: (f32, Option<Instant>),
     /// The large preview is in the middle, over the file manager and no longer over the icons; and how
-    /// far that is dimmed for it.
+    /// far everything else of the dashboard is dimmed for it.
     pub enlarged: bool,
     dimmed: f32,
     /// The moving pictures on them.
@@ -489,9 +489,7 @@ impl ModulePanels {
             let born = self.map.get(k).filter(|s| s.dying.is_none()).map_or(now, |s| s.born);
             // At least a trace on the first frame: it is submitted as soon as it exists.
             let there = if fades { fade_in(now.duration_since(born) + Duration::from_millis(8)) } else { 1.0 };
-            let opacity = if k.1 == FILES_PAGE && dashboard.is_some() {
-                there * (1.0 - (1.0 - DIMMED) * self.dimmed)
-            } else if fades {
+            let opacity = if fades {
                 there
             } else if k.1 == DASHBOARD_RAIL && dashboard.is_some() {
                 covered_opacity
@@ -500,6 +498,8 @@ impl ModulePanels {
             } else {
                 1.0
             };
+            let dims = dashboard.is_some() && k.1 != PREVIEW;
+            let opacity = if dims { opacity * (1.0 - (1.0 - DIMMED) * self.dimmed) } else { opacity };
             let shortcut_opacity = if k.1 == FILES_PAGE && dashboard.is_some() { covered_opacity } else { 1.0 };
             let grow = if fades && k.1 != PREVIEW { GROW_FROM + (1.0 - GROW_FROM) * there } else { 1.0 };
             let size = (p.desc.width_m, p.height_m());
@@ -816,6 +816,8 @@ impl ModulePanels {
         for (key, s) in self.visible().filter(|(key, s)| !s.in_scene && !s.hides_beams() && s.opacity > 0.5 && Some(**key) != self.prompt) {
             out.extend(s.solid.iter().filter_map(|&(on, radius)| self.rect_behind(key, s, on, radius, behind)));
         }
+        // A film lies on a sheet that has only an empty place for it.
+        out.extend(self.films.covers(behind));
     }
 
     /// A rectangle of a panel, px, moved back by `behind`, as the depth pass draws it.
@@ -856,7 +858,10 @@ impl ModulePanels {
         let v = 0.5 - y / s.size_m.1;
         // Scaling past unity moves the controls down with the window's lower
         // edge. Keep the horizontal slider captured across that vertical move.
-        let v = if captured && key.1 == PanelId(5) { v.clamp(0.0, 1.0) } else { v };
+        // On the preview the hand may leave it while it scrubs, or moves it.
+        let held = captured && key.1 == PREVIEW;
+        let v = if captured && key.1 == PanelId(5) || held { v.clamp(0.0, 1.0) } else { v };
+        let u = if held { u.clamp(0.0, 1.0) } else { u };
         if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
             return None;
         }

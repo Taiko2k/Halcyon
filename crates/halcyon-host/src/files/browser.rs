@@ -8,7 +8,8 @@
 //! goes into the folder under the laser, let go in the air it is an object of its own.
 //!
 //! A click on a file selects it: the large preview comes to the middle, over the page, and the next
-//! click on the page, wherever, does nothing but send it back.
+//! click beside it, wherever, does nothing but send it back ([`Files::leave_enlarged`]). There it has
+//! controls of its own, for a film and to go to the next file.
 //!
 //! Also the large preview in front of the system icons ([`PREVIEW_SIGNAL`]), which others may
 //! use while any page is open.
@@ -322,6 +323,8 @@ struct Playing {
     seconds: Option<f64>,
     /// How far it is, in steps that can be seen.
     part: f64,
+    /// It is not paused.
+    runs: bool,
 }
 
 /// A picture that takes longer than this gives way to the icon, s.
@@ -376,8 +379,10 @@ pub(super) struct Browser {
     /// The file whose preview is in the middle, and one whose preview is on its way back until then.
     selected: Option<PathBuf>,
     returning: Option<(PathBuf, f64)>,
-    /// The trigger is held on the page behind it.
-    closing: bool,
+    /// Since then.
+    selected_at: f64,
+    /// Radius that the dashboard is bent on, m; 0: it is flat.
+    curve: f32,
     /// What a drop would go to, and files that have an object in the room, as the page shows them.
     aimed: Option<(On, Action)>,
     out: Vec<PathBuf>,
@@ -447,7 +452,8 @@ impl Browser {
             press: None,
             selected: None,
             returning: None,
-            closing: false,
+            selected_at: f64::NEG_INFINITY,
+            curve: 0.0,
             aimed: None,
             out: Vec::new(),
             dragged: None,
@@ -497,12 +503,19 @@ impl Browser {
         self.loader.want(PAGE, Vec::new());
     }
 
-    fn select(&mut self, file: PathBuf) {
+    fn select(&mut self, file: PathBuf, now: f64) {
+        self.selected_at = now;
         (self.selected, self.returning, self.news) = (Some(file), None, [true; 2]);
     }
 
+    /// The file before or after the selected one in the list: folders are not among them.
+    fn beside(&self, back: bool) -> Option<&Path> {
+        let on = self.selected.as_ref()?;
+        let mut files = self.rows.iter().filter(|r| r.entry.kind != Kind::Folder).map(|r| r.entry.path.as_path());
+        if back { files.take_while(|p| *p != on).last() } else { files.find(|p| *p == on).and_then(|_| files.next()) }
+    }
+
     fn unselect(&mut self, now: f64) {
-        self.closing = false;
         if let Some(file) = self.selected.take() {
             (self.returning, self.news) = (Some((file, now + BACK_S)), [true; 2]);
         }
@@ -701,6 +714,7 @@ impl Browser {
         let held = self.selected.as_ref().or(self.returning.as_ref().map(|r| &r.0)).filter(|_| self.seen);
         let want = held.or(self.wanted.iter().flatten().next().filter(|_| free)).cloned();
         self.film.step(want.as_deref().filter(|f| matches!(preview::kind(f), Kind::Video | Kind::Audio)), now, self.quiet, stores);
+        self.film.hold(self.selected.is_some() && self.selected == want);
         let files = want.is_some();
         match want {
             Some(file) => {
@@ -738,7 +752,7 @@ impl Browser {
             let playing = self.film.plays().then(|| {
                 let seconds = self.film.length();
                 let step = seconds.map_or(1.0, |s| LINE_S / s).max(1.0 / LINE);
-                Playing { size: self.film.shown().map(|s| s.size), seconds, part: (self.film.part() / step).floor() * step }
+                Playing { size: self.film.shown().map(|s| s.size), seconds, part: (self.film.part() / step).floor() * step, runs: self.film.wanted() }
             });
             if l.film != playing || l.failed != self.film.failed() {
                 (l.film, l.failed) = (playing, self.film.failed());
@@ -852,7 +866,9 @@ impl Browser {
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
             "icon": l.about.kind.icon(), "tint": hex(l.about.kind),
             "image": self.mark().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
-            "center": self.selected.as_ref() == Some(&l.file),
+            "center": self.selected.as_ref() == Some(&l.file), "curve": self.curve,
+            "previous": self.beside(true).is_some(), "next": self.beside(false).is_some(),
+            "seconds": l.film.as_ref().and_then(|f| f.seconds), "runs": l.film.as_ref().is_none_or(|f| f.runs),
             "film": matches!(l.about.kind, Kind::Video | Kind::Audio), "part": l.film.as_ref().map_or(0.0, |f| f.part),
             // Empty: it will never be known.
             "length": l.film.as_ref().map(|f| f.seconds.map(super::look::player::time).unwrap_or_default()).or_else(|| l.failed.then(String::new)),
@@ -892,7 +908,7 @@ impl Browser {
     }
 
     pub(super) fn drop_press(&mut self) {
-        (self.press, self.closing, self.spots) = (None, false, [None; 2]);
+        (self.press, self.spots) = (None, [None; 2]);
     }
 }
 
@@ -939,6 +955,22 @@ impl Files {
     /// The large preview is in the middle, and the page behind it is to be dim.
     pub fn enlarged(&self) -> bool {
         self.browser.selected.is_some()
+    }
+
+    /// A click beside the preview in the middle: it goes back. The second one of a double click doesn't
+    /// mean that.
+    pub fn leave_enlarged(&mut self, hand: usize) {
+        if self.now - self.browser.selected_at >= SECOND_CLICK {
+            self.browser.unselect(self.now);
+            self.feel.push(Feel::Click(hand));
+        }
+    }
+
+    /// The radius that the dashboard is bent on, m.
+    pub fn set_curve(&mut self, radius: f32) {
+        if self.browser.curve != radius {
+            (self.browser.curve, self.browser.news[1]) = (radius, true);
+        }
     }
 
     /// Once per frame, after the lasers: what is dragged follows, and the page learns what a drop
@@ -1050,6 +1082,40 @@ impl Files {
                     b.want();
                 }
             }
+            "files.preview" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "lowercase")]
+                enum Do {
+                    Toggle,
+                    Restart,
+                    Previous,
+                    Next,
+                    /// Without a part the bar is let go.
+                    Scrub,
+                    /// To the side again.
+                    Back,
+                }
+                #[derive(serde::Deserialize)]
+                struct Control {
+                    r#do: Do,
+                    part: Option<f32>,
+                }
+                let c: Control = serde_json::from_str(args).map_err(|e| e.to_string())?;
+                if b.selected.is_none() {
+                    return Err("no preview is in the middle".into());
+                }
+                match c.r#do {
+                    Do::Toggle => b.film.toggle(&self.stage.stores),
+                    Do::Restart => b.film.restart(),
+                    Do::Scrub => b.film.scrub(c.part),
+                    Do::Back if now - b.selected_at >= SECOND_CLICK => b.unselect(now),
+                    Do::Back => {}
+                    Do::Previous | Do::Next => {
+                        let to = b.beside(matches!(c.r#do, Do::Previous)).ok_or("there is no other file")?.to_path_buf();
+                        b.select(to, now);
+                    }
+                }
+            }
             "files.new" => {
                 let n: New = serde_json::from_str(args).map_err(|e| e.to_string())?;
                 if n.visit != b.visit {
@@ -1142,10 +1208,6 @@ impl Files {
         }
         let since = self.now;
         let b = &mut self.browser;
-        if b.selected.is_some() && b.spots[hand].is_some() {
-            b.closing = true;
-            return true;
-        }
         let Some(Spot { on: On::Item(i), px, at, rot }) = b.spots[hand] else { return false };
         if since - b.entered < SECOND_CLICK {
             return false;
@@ -1236,18 +1298,13 @@ impl Files {
         log::info!("[files] object {out} comes out of the file manager");
     }
 
-    /// The trigger came up without a drag: a folder opens, and the preview of a file comes to the middle
-    /// or goes back. A file has its menu only when it is held.
+    /// The trigger came up without a drag: a folder opens, and the preview of a file comes to the middle.
+    /// A file has its menu only when it is held.
     /// False: it was not pressed on the page.
     pub(super) fn click_page(&mut self) -> bool {
-        if self.browser.closing {
-            self.browser.unselect(self.now);
-            self.feel.push(Feel::Click(self.clicked));
-            return true;
-        }
         let Some(p) = self.browser.press.take() else { return false };
         if p.entry.kind != Kind::Folder {
-            self.browser.select(p.entry.path);
+            self.browser.select(p.entry.path, self.now);
             self.feel.push(Feel::Click(p.hand));
         } else {
             self.browser.go(p.entry.path, self.now);
@@ -1634,9 +1691,8 @@ mod tests {
         r.press("new.txt");
         r.release();
         assert!(r.files.menu.is_none() && r.files.objects.is_empty(), "a click opens no menu");
-        r.press("new.txt");
-        r.release();
-        assert!(!r.files.enlarged());
+        assert!(r.files.enlarged());
+        r.files.browser.unselect(r.now);
         r.hold("new.txt");
         let (id, _) = r.files.menu.as_ref().unwrap();
         let o = &r.files.objects[id];
@@ -2092,16 +2148,12 @@ mod tests {
         assert!(!r.files.has_page(1) && !r.files.press_page(1), "off the page a press is for others");
         r.files.show_preview(PreviewOwner::Gun, None);
 
-        // On a folder, held long and moved far: it opens nothing, and there is no menu and no drag.
+        // Nothing on the page can be pressed; a click beside the preview sends it back.
         let folder = r.files.browser.folder.clone();
         let music = r.item("Music");
         r.point(Some(music.clone()));
-        assert!(!r.files.open_page_menu(1, Some(&music), TIP, Quat::IDENTITY));
-        assert!(r.files.start_drag(1, r.now));
-        r.px += 90.0;
-        (0..60).for_each(|_| r.frame());
-        assert!(r.files.menu.is_none() && r.files.objects.is_empty() && r.files.enlarged());
-        r.release();
+        assert!(!r.files.open_page_menu(1, Some(&music), TIP, Quat::IDENTITY) && !r.files.start_drag(1, r.now));
+        r.files.leave_enlarged(1);
         assert_eq!((r.files.enlarged(), &r.files.browser.folder), (false, &folder));
         assert_eq!((shown(&r), marked(&r)), (("new.txt".into(), false), 0), "the same file on its way back");
         r.point(Some(r.item("old.txt")));
@@ -2110,6 +2162,42 @@ mod tests {
         r.press("Music");
         r.release();
         assert!(r.files.browser.folder.ends_with("Music"));
+    }
+
+    #[test]
+    fn the_second_press_of_a_double_click_does_not_send_it_back() {
+        let mut r = Rig::new("select-twice");
+        r.press("new.txt");
+        r.release();
+        r.files.leave_enlarged(1);
+        let back = r#"{"do":"back"}"#;
+        r.files.page_call("files.preview", back).unwrap();
+        assert!(r.files.enlarged());
+        (0..40).for_each(|_| r.frame());
+        r.files.page_call("files.preview", back).unwrap();
+        assert!(!r.files.enlarged());
+        assert!(r.files.page_call("files.preview", back).is_err(), "it is at the side");
+    }
+
+    #[test]
+    fn next_and_previous_go_through_the_files_by_age_and_past_no_end() {
+        let mut r = Rig::new("select-next");
+        write(&r.home("oldest.png"), 5000);
+        r.until(|f| f.browser.rows.iter().any(|r| r.entry.name == "oldest.png"));
+        r.press("new.txt");
+        r.release();
+        let mut go = |to: &str| {
+            let ok = r.files.page_call("files.preview", &json!({ "do": to }).to_string()).is_ok();
+            r.frame();
+            let j = r.files.browser.large_json();
+            (ok, j["name"].as_str().unwrap().to_string(), j["previous"] == json!(true), j["next"] == json!(true), j["center"] == json!(true))
+        };
+        assert_eq!(go("previous"), (false, "new.txt".into(), false, true, true), "the newest, after the folders");
+        assert_eq!(go("next"), (true, "old.txt".into(), true, true, true));
+        assert_eq!(go("next"), (true, "oldest.png".into(), true, false, true));
+        assert_eq!(go("next"), (false, "oldest.png".into(), true, false, true));
+        assert_eq!(go("previous"), (true, "old.txt".into(), true, true, true));
+        assert!(r.files.page_call("files.preview", r#"{"do":"delete"}"#).is_err());
     }
 
     #[test]

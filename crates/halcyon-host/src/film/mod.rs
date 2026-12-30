@@ -52,6 +52,9 @@ const RATE: f64 = 60.0;
 /// The decoder leaves the other cores to VR.
 const THREADS: &str = "4";
 
+/// The corners of films without a frame, for each px of the longer side.
+pub const CORNER: f32 = 0.022;
+
 /// Where frames are written to. Freed with the last reference.
 pub trait Store: Send + Sync {
     /// The start of this place. Only one thread writes to one that isn't shown.

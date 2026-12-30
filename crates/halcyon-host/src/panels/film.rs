@@ -8,13 +8,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ash::vk;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use halcyon_proto::{ModuleId, PanelId};
 
 use crate::film::Shown;
 use crate::gfx::device::VkContext;
 use crate::gfx::image::range;
 use crate::xr::layers::Layer;
+use crate::xr::surface;
 use crate::xr::swapchain::{Chain, Factory};
 
 /// As ffmpeg writes it, whatever the swapchains have.
@@ -41,6 +42,16 @@ pub struct Screen {
     /// Of the curve it lies on; 0 is flat.
     pub radius: f32,
     pub opacity: f32,
+}
+
+impl Screen {
+    fn cover(&self, behind: f32) -> (Mat4, Vec4) {
+        let half = self.size_m * 0.5;
+        (
+            Mat4::from_scale_rotation_translation(Vec3::new(half.x, half.y, half.x), self.rot, self.pos - self.rot * Vec3::Z * behind),
+            Vec4::new(half.x, half.y, self.size_m.max_element() * crate::film::CORNER, surface::half_angle(half.x, self.radius)),
+        )
+    }
 }
 
 struct Canvas {
@@ -157,6 +168,12 @@ impl Films {
 
     pub fn on(&self, sheet: Key) -> Option<(&Chain, &Screen)> {
         self.canvases.get(&sheet).map(|c| (&c.chain, &c.screen))
+    }
+
+    /// What hides the small panels behind the films that are layers of their own, as rounded rectangles
+    /// of the depth pass, moved back by `behind`.
+    pub fn covers(&self, behind: f32) -> impl Iterator<Item = (Mat4, Vec4)> {
+        self.canvases.values().filter(|c| !c.local && c.screen.opacity >= 1.0).map(move |c| c.screen.cover(behind))
     }
 
     /// As a layer of its own, which can't be see-through: while its object is, it is left out.

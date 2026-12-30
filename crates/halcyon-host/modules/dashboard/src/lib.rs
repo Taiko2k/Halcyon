@@ -1057,6 +1057,7 @@ impl Module for Dashboard {
                             self.gizmos.hidden();
                             self.media.hidden();
                             self.pages.close();
+                            self.preview.hidden();
                             self.status.hidden();
                             self.ui.pointer_leave();
                             self.rail.hidden();
@@ -1132,6 +1133,7 @@ impl Module for Dashboard {
                 Event::Pointer { panel: patchbay::PANEL, hand, x, y, kind } => {
                     self.extra.page.patchbay_pointer(*hand, *x, *y, *kind, &mut self.next_cmd, &mut out)
                 }
+                Event::Pointer { panel: files::PREVIEW, hand, x, y, kind } => self.preview.pointer(*hand, (*x, *y), *kind, &self.frame, u.poses.as_ref(), u.time_ns, &mut out),
                 Event::Pointer { panel: status::PANEL, kind, .. } => self.status.pointer(*kind),
                 Event::Pointer { panel: keyboard::KEYBOARD, hand, x, y, kind } => {
                     self.kb.pointer_keys(*hand, (*x, *y), *kind, u.poses.as_ref(), u.time_ns, &mut out)
@@ -1214,6 +1216,7 @@ impl Module for Dashboard {
         self.games.output(above, u.time_ns, &mut out);
         let beside_rail = rail::drawer_anchor(&frame, self.rail.ui.theme());
         self.gizmos.output(beside_rail, &mut out);
+        self.preview.follow(&frame, u.poses.as_ref(), u.time_ns);
         self.preview.output(&frame, &mut out);
         self.extra.page.output(&frame, &mut out);
         self.pages.output(&self.frame, &mut out);

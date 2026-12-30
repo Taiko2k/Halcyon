@@ -350,7 +350,7 @@ fn call(name: &str, args: serde_json::Value) -> Command {
     Command { id: CommandId(0), kind: CommandKind::Host { name: name.into(), args_json: args.to_string() } }
 }
 
-fn feedback(out: &mut Output, hand: Hand, click: bool) {
+pub(crate) fn feedback(out: &mut Output, hand: Hand, click: bool) {
     let (strength, duration_ms, cue) = if click { (0.3, 20, SoundCue::Click) } else { (0.15, 15, SoundCue::Hover) };
     if click || crate::settings::hover_haptics() {
         out.commands.push(Command { id: CommandId(0), kind: CommandKind::Haptic { hand, strength, duration_ms } });

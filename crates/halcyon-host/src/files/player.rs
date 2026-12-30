@@ -168,6 +168,10 @@ impl Show {
         self.sound.pause();
     }
 
+    pub fn play(&mut self) {
+        self.wanted = true;
+    }
+
     /// Play, or pause. At the end it starts again.
     pub fn toggle(&mut self, stores: &Stores) {
         if self.trouble.is_some() {
@@ -185,6 +189,16 @@ impl Show {
             }
         }
         self.touch.pressed();
+    }
+
+    /// To this second, playing or not. Also before the file has been looked at.
+    pub fn go(&mut self, seconds: f64) {
+        self.go_to(seconds);
+    }
+
+    /// Where it is, s, once its length is known.
+    pub fn place(&self) -> Option<f64> {
+        self.length.map(|l| self.clock.at().min(l))
     }
 
     fn go_to(&mut self, seconds: f64) {
