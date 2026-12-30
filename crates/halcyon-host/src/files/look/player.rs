@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3};
 use halcyon_proto::display::{Border, DisplayList, Fill, GlyphRun, Image, Primitive, Radii, Rect, Rgba, Shadow, Stop};
 
 use super::super::object::EM;
-use super::{AMBER, DARK, EXPANDED, Kind, Look, PALE, PX, View, WHITE, plate, vertical};
+use super::{DARK, EDGE as RIM, ERROR, EXPANDED, Kind, LIT, LIT_PALE, Look, PALE, PX, SHEET_END, SHEET_TOP, View, WHITE, plate, vertical};
 
 /// Of the strip below a film, em.
 const HEIGHT: f32 = 5.2;
@@ -28,9 +28,6 @@ const TUBE: f32 = 10.0;
 const BEAD: f32 = 6.5;
 /// The bar can be hit this far above and below, and past its ends, px.
 const REACH: Vec2 = Vec2::new(9.0, 20.0);
-/// Lighter than the red of the move node, to be read.
-const WRONG: Rgba = Rgba::new(255, 158, 148, 255);
-const RIM: Rgba = Rgba::new(230, 238, 250, 255);
 
 /// What of the strip a press would be on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,7 +216,7 @@ pub fn time(seconds: f64) -> String {
 impl Look {
     /// The sheet behind it, without the strip.
     pub(super) fn card(&mut self, v: &View, card: Card, sheet: Rect, tone: Rgba, out: &mut Vec<Primitive>) {
-        out.push(plate(sheet, vertical(&[(0.0, Rgba::new(22, 26, 35, 246)), (1.0, Rgba::new(10, 12, 18, 250))]), 0.8, tone.with_alpha(0.5)));
+        out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.96)), (1.0, SHEET_END.with_alpha(0.98))]), 0.8, tone.with_alpha(0.5)));
         match card {
             Card::Film(..) => {
                 let size = card.picture() * PX;
@@ -286,13 +283,13 @@ impl Look {
             let lines = self.two_lines(text, 13.0, 500, room);
             let top = cy - 8.5 * lines.len() as f32;
             for (i, line) in lines.iter().enumerate() {
-                self.text(line, 13.0, 500, WRONG, p.from, top + 17.0 * i as f32, room, out);
+                self.text(line, 13.0, 500, ERROR, p.from, top + 17.0 * i as f32, room, out);
             }
         } else {
             let part = s.length.filter(|l| *l > 0.0).map(|l| (s.at / l).clamp(0.0, 1.0) as f32);
             tube(s, &p, part, out);
             let y = cy + 7.8;
-            let at = self.digits(&time(s.at), if s.over { AMBER } else { WHITE }, p.from, y, out);
+            let at = self.digits(&time(s.at), if s.over { LIT } else { WHITE }, p.from, y, out);
             let end = s.length.map_or(0.0, |l| {
                 let text = time(l);
                 let used = self.lay_out(&text, TIMES, 500, 1e4, true).1;
@@ -300,7 +297,7 @@ impl Look {
             });
             // It plays, but something is missing.
             if let Some((text, _)) = &s.message {
-                self.centered(text, 11.0, 500, WRONG, p.from + at + 8.0, y + 0.5, room - at - end - 16.0, out);
+                self.centered(text, 11.0, 500, ERROR, p.from + at + 8.0, y + 0.5, room - at - end - 16.0, out);
             }
         }
         list.font_table_hash = Some(self.fonts.table_info().hash);
@@ -361,9 +358,9 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 fn play_button(s: &Strip, p: &Places, failed: bool, out: &mut Vec<Primitive>) {
     let (lit, press) = (f32::from(s.light.play) / Light::STEPS, f32::from(s.light.press) / Light::STEPS);
     let (c, r) = (p.play, p.radius);
-    let light = if failed { WRONG } else { AMBER };
+    let light = if failed { ERROR } else { LIT };
     let halo = Shadow { offset: [0.0, 0.0], blur: 9.0, spread: 0.0, color: light.with_alpha((0.4 * lit + 0.4 * press).min(0.7)) };
-    let edge = Border { width: 1.2, color: mix(if failed { WRONG.with_alpha(0.7) } else { RIM.with_alpha(0.5) }, light, lit.max(press)) };
+    let edge = Border { width: 1.2, color: mix(if failed { ERROR.with_alpha(0.7) } else { RIM.with_alpha(0.5) }, light, lit.max(press)) };
     let round = |fill, border, shadow| Primitive::Rect { rect: around(c, r), radii: Radii::all(r), fill, border, shadow };
     out.push(round(Fill::Solid(DARK.with_alpha(0.6)), None, (lit + press > 0.0).then_some(halo)));
     let glow = [(0.0, light.with_alpha(0.2 + 0.4 * lit + 0.3 * press)), (1.0, mix(RIM.with_alpha(0.035), light.with_alpha(0.75), 0.12 * lit + 0.88 * press))];
@@ -379,7 +376,7 @@ fn tube(s: &Strip, p: &Places, part: Option<f32>, out: &mut Vec<Primitive>) {
     let lit = f32::from(s.light.bar) / Light::STEPS;
     let (cy, half) = (p.play.y, TUBE * 0.5);
     let groove = Rect::new(p.from, cy - half, p.to - p.from, TUBE);
-    out.push(pane(groove, half, vertical(&[(0.0, Rgba::new(4, 6, 10, 235)), (1.0, Rgba::new(48, 56, 72, 150))]), RIM.with_alpha(0.3 + 0.25 * lit)));
+    out.push(pane(groove, half, vertical(&[(0.0, Rgba::new(6, 5, 8, 235)), (1.0, Rgba::new(56, 52, 64, 150))]), RIM.with_alpha(0.3 + 0.25 * lit)));
     // Standing still it is dimmer.
     let power = if s.plays || s.held { 1.0 } else if s.over { 0.8 } else { 0.55 };
     if let Some(part) = part {
@@ -388,10 +385,10 @@ fn tube(s: &Strip, p: &Places, part: Option<f32>, out: &mut Vec<Primitive>) {
         out.push(Primitive::PushClip { rect: inside, radii: Radii::all(inside.h * 0.5) });
         // It shines on a little past the head.
         let spill = 26.0 + 10.0 * lit;
-        let near = Fill::Radial { center: [0.5, 0.5], radius: [0.5, 1.6], stops: stops(&[(0.0, AMBER.with_alpha(0.55 * power)), (1.0, AMBER.with_alpha(0.0))]) };
+        let near = Fill::Radial { center: [0.5, 0.5], radius: [0.5, 1.6], stops: stops(&[(0.0, LIT.with_alpha(0.55 * power)), (1.0, LIT.with_alpha(0.0))]) };
         out.push(Primitive::Rect { rect: Rect::new(x - spill, inside.y, 2.0 * spill, inside.h), radii: Radii::default(), fill: near, border: None, shadow: None });
         if x > inside.x {
-            let glow = [(0.0, AMBER.with_alpha(0.3 * power)), (0.6, AMBER.with_alpha(0.62 * power)), (1.0, Rgba::new(255, 214, 160, 255).with_alpha(power))];
+            let glow = [(0.0, LIT.with_alpha(0.3 * power)), (0.6, LIT.with_alpha(0.62 * power)), (1.0, LIT_PALE.with_alpha(power))];
             let fill = Fill::Linear { from: [0.0, 0.0], to: [1.0, 0.0], stops: stops(&glow) };
             out.push(Primitive::Rect { rect: Rect::new(inside.x, inside.y, x - inside.x, inside.h), radii: Radii::default(), fill, border: None, shadow: None });
         }
@@ -403,10 +400,10 @@ fn tube(s: &Strip, p: &Places, part: Option<f32>, out: &mut Vec<Primitive>) {
     if let Some(part) = part {
         let c = Vec2::new(p.head(part), cy);
         let r = BEAD + 2.5 * lit;
-        let halo = Shadow { offset: [0.0, 0.0], blur: 7.0 + 5.0 * lit, spread: 1.0, color: AMBER.with_alpha((0.45 + 0.4 * lit) * power) };
-        let glass = [(0.0, WHITE), (0.3, Rgba::new(255, 226, 186, 255)), (0.72, mix(Rgba::new(226, 148, 74, 255), AMBER, lit)), (1.0, mix(Rgba::new(150, 86, 36, 255), AMBER, lit))];
+        let halo = Shadow { offset: [0.0, 0.0], blur: 7.0 + 5.0 * lit, spread: 1.0, color: LIT.with_alpha((0.45 + 0.4 * lit) * power) };
+        let glass = [(0.0, WHITE), (0.3, LIT_PALE), (0.72, mix(Rgba::new(217, 135, 178, 255), LIT, lit)), (1.0, mix(Rgba::new(122, 60, 96, 255), LIT, lit))];
         let fill = Fill::Radial { center: [0.38, 0.3], radius: [0.8, 0.8], stops: stops(&glass) };
-        out.push(Primitive::Rect { rect: around(c, r), radii: Radii::all(r), fill, border: Some(Border { width: 1.0, color: Rgba::new(255, 240, 220, 215) }), shadow: Some(halo) });
+        out.push(Primitive::Rect { rect: around(c, r), radii: Radii::all(r), fill, border: Some(Border { width: 1.0, color: Rgba::new(255, 240, 248, 215) }), shadow: Some(halo) });
     }
 }
 

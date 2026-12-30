@@ -15,7 +15,7 @@ use super::super::gizmo::{Gizmo, Value};
 use super::super::object::{DOTS_RADIUS_EM, EM};
 use super::board::rounded;
 use super::gizmo::Face;
-use super::{AMBER, CYAN, DARK, Dots, Look, MARGIN, PALE, PX, RADIUS, RED, View, WHITE, disc};
+use super::{COPY, DARK, Dots, EDGE, INK, LIT, LIVE, Look, MARGIN, MOVE, PALE, PX, RADIUS, View, WARN, WHITE, disc};
 
 /// Between the pane and what floats above and below it, px.
 const GAP: f32 = 20.0;
@@ -44,7 +44,7 @@ const NEAR: [f32; 2] = [26.0, 17.0];
 /// Length and thickness of what is drawn of a handle, px.
 const BAR: [f32; 2] = [26.0, 5.0];
 
-const BRIGHT: Rgba = Rgba::new(232, 246, 252, 255);
+const BRIGHT: Rgba = Rgba::new(241, 238, 247, 255);
 
 /// The strength that light needs here to look like `a` in a drawing program: colours blend in linear
 /// light. And that of a shade.
@@ -309,8 +309,8 @@ impl Look {
         let radius = RADIUS * PX;
 
         let under = Shadow { offset: [0.0, 14.0], blur: 18.0, spread: -4.0, color: DARK.with_alpha(0.5) };
-        back.prims.push(filled(sheet(a), radius, Fill::Solid(CYAN.with_alpha(light(0.13))), Some(under)));
-        back.prims.push(edge(sheet(a), radius, 1.1, CYAN.with_alpha(light(0.55))));
+        back.prims.push(filled(sheet(a), radius, Fill::Solid(LIVE.with_alpha(light(0.13))), Some(under)));
+        back.prims.push(edge(sheet(a), radius, 1.1, LIVE.with_alpha(light(0.55))));
 
         self.crop_pane(v, c, sheet(b), &mut middle.prims);
         self.ports(f, b, &mut middle.prims);
@@ -327,7 +327,7 @@ impl Look {
     /// The glass, and the picture on it.
     fn crop_pane(&mut self, v: &View, c: &CropFace, r: Rect, out: &mut Vec<Primitive>) {
         let radius = RADIUS * PX;
-        let glass = [(0.0, Rgba::new(207, 234, 245, 255).with_alpha(light(0.30))), (0.38, Rgba::new(159, 198, 216, 255).with_alpha(light(0.17))), (1.0, Rgba::new(22, 34, 46, 255).with_alpha(shade(0.42)))];
+        let glass = [(0.0, Rgba::new(226, 218, 245, 255).with_alpha(light(0.30))), (0.38, Rgba::new(186, 174, 216, 255).with_alpha(light(0.17))), (1.0, Rgba::new(28, 26, 36, 255).with_alpha(shade(0.42)))];
         out.push(filled(r, radius, gradient([0.0, 0.0], [0.55, 1.0], &glass), None));
         let sheen = [(0.0, light(0.34)), (0.22, light(0.10)), (0.23, 0.0)].map(|(at, a)| (at, WHITE.with_alpha(a)));
         out.push(filled(r, radius, gradient([0.0, 0.0], [1.0, 0.6], &sheen), None));
@@ -338,7 +338,7 @@ impl Look {
             out.push(rounded(grown(p, 1.2), 5.0, DARK.with_alpha(shade(0.55)), None));
             out.push(Primitive::PushClip { rect: p, radii: Radii::all(4.0) });
             // What is clear in the picture shows as this.
-            out.push(rounded(p, 0.0, Rgba::new(58, 62, 70, 255), None));
+            out.push(rounded(p, 0.0, Rgba::new(60, 59, 64, 255), None));
             out.push(fitted(&pic.image, p));
             // All of it: what is kept stands before it.
             if pic.on {
@@ -348,9 +348,9 @@ impl Look {
             out.push(edge(grown(p, 1.6), 5.5, 0.9, WHITE.with_alpha(light(0.34))));
         } else {
             out.push(rounded(p, 5.0, DARK.with_alpha(shade(0.62)), None));
-            out.push(edge(p, 5.0, 1.2, CYAN.with_alpha(light(0.45))));
+            out.push(edge(p, 5.0, 1.2, LIVE.with_alpha(light(0.45))));
             let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
-            out.push(icon("file:crop-large", x, y - 36.0, 58.0, CYAN.with_alpha(light(0.85))));
+            out.push(icon("file:crop-large", x, y - 36.0, 58.0, LIVE.with_alpha(light(0.85))));
             let busy = v.face.as_ref().and_then(|f| f.busy.as_ref()).map(|b| b.1.as_str());
             for (text, size, weight, color, line) in [(busy.unwrap_or("Give it a picture"), 15.5, 700, WHITE, 26.0), (if busy.is_some() { "" } else { "Drop one here, or draw a line to its node" }, 11.5, 500, PALE, 46.0)] {
                 let used = self.width(text, size, weight).min(p.w);
@@ -364,7 +364,7 @@ impl Look {
     fn crop_frame(&mut self, c: &CropFace, o: Vec2, k: Rect, out: &mut Vec<Primitive>) {
         let Some(pic) = &c.picture else { return };
         let p = c.picture_at();
-        out.push(filled(k, 0.0, Fill::Solid(Rgba::new(58, 62, 70, 255)), Some(Shadow { offset: [0.0, 5.0], blur: 14.0, spread: 0.0, color: Rgba::new(0, 0, 0, 230) })));
+        out.push(filled(k, 0.0, Fill::Solid(Rgba::new(60, 59, 64, 255)), Some(Shadow { offset: [0.0, 5.0], blur: 14.0, spread: 0.0, color: Rgba::new(0, 0, 0, 230) })));
         out.push(Primitive::PushClip { rect: k, radii: Radii::default() });
         out.push(fitted(&pic.image, Rect::new(o.x + p.x, o.y + p.y, p.w, p.h)));
         out.push(Primitive::PopClip);
@@ -378,7 +378,7 @@ impl Look {
         }
         let inside = c.lit.contains(&Handle::INSIDE);
         out.push(edge(grown(k, 0.8), 0.0, 1.0, DARK.with_alpha(shade(0.45))));
-        out.push(edge(k, 0.0, 1.4, if inside { AMBER } else { WHITE.with_alpha(0.9) }));
+        out.push(edge(k, 0.0, 1.4, if inside { LIT } else { WHITE.with_alpha(0.9) }));
         for h in Handle::ALL {
             let (lit, corner) = (c.lit.contains(&h), h.x != 0 && h.y != 0);
             let side = if h.x == 0 { k.w } else { k.h };
@@ -408,7 +408,7 @@ impl Look {
             let bars: Vec<Rect> = bars.into_iter().map(|(w, t)| Rect::new(place(k.x, k.w, h.x, w), place(k.y, k.h, h.y, t), w, t)).collect();
             // Dark around it, for bright pictures.
             out.extend(bars.iter().map(|r| rounded(grown(*r, 1.2), thick * 0.5 + 1.2, DARK.with_alpha(0.85), None)));
-            out.extend(bars.iter().map(|r| rounded(*r, thick * 0.5, if lit { AMBER } else { WHITE }, None)));
+            out.extend(bars.iter().map(|r| rounded(*r, thick * 0.5, if lit { LIT } else { WHITE }, None)));
             fade(&mut out[from..], ink);
         }
     }
@@ -420,7 +420,7 @@ impl Look {
             out.push(rounded(r, 11.0, DARK.with_alpha(shade(0.68)), None));
             let (x, room) = (r.x + 12.0, r.w - 18.0);
             self.on_line(&size, 15.0, 700, WHITE, x, r.y + 18.0, room, out);
-            self.on_line(&note.0, 11.5, 500, if note.1 { AMBER } else { PALE }, x, r.y + 33.5, room, out);
+            self.on_line(&note.0, 11.5, 500, if note.1 { WARN } else { PALE }, x, r.y + 33.5, room, out);
         }
         let from = out.len();
         // The three dots are always there.
@@ -451,9 +451,9 @@ impl Look {
     fn crop_strip(&mut self, f: &Face, c: &CropFace, o: Vec2, out: &mut Vec<Primitive>) {
         let put = |r: Rect| Rect::new(o.x + r.x, o.y + r.y, r.w, r.h);
         let s = put(c.strip());
-        let smoke = [(0.0, Rgba::new(46, 54, 69, 255).with_alpha(shade(0.8))), (1.0, Rgba::new(18, 22, 31, 255).with_alpha(shade(0.86)))];
+        let smoke = [(0.0, Rgba::new(35, 35, 39, 255).with_alpha(shade(0.8))), (1.0, Rgba::new(19, 19, 21, 255).with_alpha(shade(0.86)))];
         out.push(filled(s, 13.0, gradient([0.0, 0.0], [0.0, 1.0], &smoke), Some(Shadow { offset: [0.0, 5.0], blur: 10.0, spread: -2.0, color: DARK.with_alpha(0.5) })));
-        out.push(edge(s, 13.0, 1.0, Rgba::new(230, 238, 250, 255).with_alpha(light(0.38))));
+        out.push(edge(s, 13.0, 1.0, EDGE.with_alpha(light(0.38))));
         for (i, control) in CONTROLS.iter().enumerate() {
             let (Some(r), lit) = (c.button(i).map(put), f.lit == Some(i)) else { continue };
             if *control == Control::Run {
@@ -461,7 +461,7 @@ impl Look {
             }
             let cell = Rect::new(r.x + 1.0, r.y + 5.0, r.w - 2.0 - if *control == Control::Switch { STRIP_PAD } else { 0.0 }, r.h - 10.0);
             if lit {
-                out.push(rounded(cell, 9.0, AMBER.with_alpha(light(0.24)), Some((1.4, AMBER))));
+                out.push(rounded(cell, 9.0, LIT.with_alpha(light(0.09)), Some((1.4, LIT))));
             }
             let y = s.y + s.h * 0.5;
             let id = match control {
@@ -472,11 +472,11 @@ impl Look {
                 _ => "file:crop-tool",
             };
             if *control != Control::Switch {
-                out.push(icon(id, r.x + CELL * 0.5, y, 20.0, if lit { AMBER } else { WHITE }));
+                out.push(icon(id, r.x + CELL * 0.5, y, 20.0, if lit { LIT } else { WHITE }));
                 continue;
             }
             let on = c.picture.as_ref().is_some_and(|p| p.on);
-            let color = if lit { AMBER } else if on { CYAN } else { PALE };
+            let color = if lit { LIT } else if on { LIVE } else { PALE };
             out.push(Primitive::Line { from: [r.x - RULE * 0.5, s.y + 11.0], to: [r.x - RULE * 0.5, s.bottom() - 11.0], width: 1.0, color: WHITE.with_alpha(light(0.24)) });
             out.push(icon(id, r.x + 17.0, y, 19.0, color));
             let track = Rect::new(r.x + 36.0, y - 9.0, 34.0, 18.0);
@@ -490,25 +490,25 @@ impl Look {
         let lit = f.lit == Some(0);
         let under = Some(Shadow { offset: [0.0, 6.0], blur: 10.0, spread: -2.0, color: DARK.with_alpha(0.55) });
         if let Some((percent, text)) = &f.busy {
-            out.push(filled(r, 11.0, Fill::Solid(Rgba::new(18, 22, 30, 255)), under));
+            out.push(filled(r, 11.0, Fill::Solid(Rgba::new(18, 18, 20, 255)), under));
             if let Some(p) = percent {
                 out.push(Primitive::PushClip { rect: r, radii: Radii::all(11.0) });
                 let done = Rect::new(r.x, r.y, r.w * f32::from((*p).min(100)) / 100.0, r.h);
-                out.push(rounded(done, 0.0, CYAN.with_alpha(0.1), None));
-                out.push(rounded(Rect::new(done.x, done.bottom() - 3.0, done.w, 3.0), 0.0, CYAN, None));
+                out.push(rounded(done, 0.0, LIVE.with_alpha(0.1), None));
+                out.push(rounded(Rect::new(done.x, done.bottom() - 3.0, done.w, 3.0), 0.0, LIVE, None));
                 out.push(Primitive::PopClip);
             }
-            out.push(edge(r, 11.0, 1.2, CYAN.with_alpha(0.55)));
+            out.push(edge(r, 11.0, 1.2, LIVE.with_alpha(0.55)));
             let text = percent.map_or(text.clone(), |p| format!("{text}  ·  {p}%"));
             let used = self.width(&text, 12.5, 700).min(r.w - 16.0);
             self.on_line(&text, 12.5, 700, WHITE, r.x + (r.w - used) * 0.5, r.y + r.h * 0.5 + 0.364 * 12.5, r.w - 15.0, out);
             return;
         }
-        out.push(filled(r, 11.0, Fill::Solid(if lit { AMBER } else { CYAN }), under));
+        out.push(filled(r, 11.0, Fill::Solid(if lit { LIT } else { LIVE }), under));
         out.push(edge(Rect::new(r.x + 0.8, r.y + 0.8, r.w - 1.6, r.h - 1.6), 9.4, 1.0, WHITE.with_alpha(light(0.45))));
         let label = f.buttons.first().map_or("", |b| &b.0);
         let used = self.width(label, 15.5, 700);
-        self.on_line(label, 15.5, 700, DARK, r.x + (r.w - used) * 0.5, r.y + r.h * 0.5 + 0.364 * 15.5, r.w, out);
+        self.on_line(label, 15.5, 700, INK, r.x + (r.w - used) * 0.5, r.y + r.h * 0.5 + 0.364 * 15.5, r.w, out);
     }
 }
 
@@ -523,12 +523,12 @@ fn round(x: f32, y: f32, state: Dots, out: &mut Vec<Primitive>) -> Rgba {
 fn rim(v: &View, r: Rect, out: &mut Vec<Primitive>) {
     let radius = RADIUS * PX;
     if let Some((action, pulse)) = v.drop_glow {
-        let color = if action == super::Action::Copy { AMBER } else { RED };
+        let color = if action == super::Action::Copy { COPY } else { MOVE };
         out.push(edge(grown(r, 1.0), radius + 1.0, 2.4, color.with_alpha(0.35 + 0.65 * f32::from(pulse) / 8.0)));
     }
     // It holds the edge on white.
     out.push(edge(grown(r, 0.9), radius + 0.9, 1.0, DARK.with_alpha(shade(0.38))));
-    let marked = if v.joins { Some(CYAN) } else { v.lit.then_some(AMBER) };
+    let marked = if v.joins { Some(LIVE) } else { v.lit.then_some(LIT) };
     if let Some(color) = marked {
         return out.push(edge(r, radius, 1.8, color));
     }

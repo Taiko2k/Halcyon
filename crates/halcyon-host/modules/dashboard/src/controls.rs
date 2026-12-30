@@ -105,6 +105,12 @@ struct Sign {
     close: bool,
 }
 
+/// How long the signs take to come up and to go, ms.
+const SIGNS_IN_MS: f32 = 100.0;
+const SIGNS_OUT_MS: f32 = 220.0;
+/// Once they show, a laser may be this much farther away before they go, so they don't flicker.
+const SIGNS_STAY: f32 = 20.0;
+
 /// The shortest track of the size slider, in a narrow window.
 const TRACK_MIN: f32 = 110.0;
 
@@ -115,6 +121,10 @@ pub struct WindowControls {
     /// The docked window's own bar.
     window_bar: Option<(Id, Id)>,
     signs: Option<[Sign; 2]>,
+    /// How far the signs have come up, 0 to 1. They only show while a laser is near them.
+    signs_level: f32,
+    /// Where each hand's laser is on the panel.
+    lasers: [Option<(f32, f32)>; 2],
     /// A window is in the main slot (and no page covers it).
     docked: bool,
     /// The window's width in panel px (0 until known): the strip spans it.
@@ -139,6 +149,8 @@ impl WindowControls {
             bar: None,
             window_bar: None,
             signs: None,
+            signs_level: 0.0,
+            lasers: [None; 2],
             docked: false,
             width_px: 0.0,
             hand: None,
@@ -163,6 +175,24 @@ impl WindowControls {
     pub fn set_docked(&mut self, docked: bool) {
         self.rebuild |= docked != self.docked;
         self.docked = docked;
+    }
+
+    /// Each frame: the signs come up while a laser is near them, and go again.
+    pub fn advance(&mut self, dt_ms: f32) {
+        let near = self.near_signs();
+        let level = if near { self.signs_level + dt_ms / SIGNS_IN_MS } else { self.signs_level - dt_ms / SIGNS_OUT_MS }.clamp(0.0, 1.0);
+        if level != self.signs_level {
+            self.signs_level = level;
+            self.paint_bar();
+        }
+    }
+
+    fn near_signs(&mut self) -> bool {
+        let Some([first, last]) = self.signs.filter(|_| self.lasers.iter().any(|l| l.is_some())) else { return false };
+        self.ui.layout();
+        let reach = self.ui.dim("controls.sign_near") + if self.signs_level > 0.0 { SIGNS_STAY } else { 0.0 };
+        let (from, to) = (self.ui.rect(first.hit), self.ui.rect(last.hit));
+        self.lasers.iter().flatten().any(|(x, _)| (from.x - reach..=to.x + to.w + reach).contains(x))
     }
 
     pub fn grabbing(&self) -> Option<Hand> {
@@ -278,17 +308,19 @@ impl WindowControls {
         // They are gone while something is carried.
         let carries = self.grabbing.is_some() || self.pulling.is_some();
         for s in self.signs.into_iter().flatten() {
-            let lit = !carries && self.ui.hovered() == Some(s.hit);
+            let level = if carries { 0.0 } else { self.signs_level };
+            let lit = level > 0.0 && self.ui.hovered() == Some(s.hit);
             let disc = lit.then(|| self.ui.fill(if s.close { "danger" } else { "accent" }));
             self.ui.set_fill(s.disc, disc);
             let shadow = self.ui.theme().shadow("float").filter(|_| lit);
             self.ui.set_shadow(s.disc, shadow);
-            let tint = if carries { "secondary@0" } else if lit { "on_primary" } else { "secondary" };
-            self.ui.set_icon(s.icon, sign_icon(s.close), Some(tint));
+            let tint = format!("{}@{level:.2}", if lit { "on_primary" } else { "secondary" });
+            self.ui.set_icon(s.icon, sign_icon(s.close), Some(&tint));
         }
     }
 
     pub fn pointer(&mut self, hand: Hand, x: f32, y: f32, kind: PointerKind) -> Vec<CtlEvent> {
+        self.lasers[usize::from(hand == Hand::Right)] = (kind != PointerKind::Leave && x >= 0.0).then_some((x, y));
         if (self.ui.dragging_slider() || self.grabbing.is_some() || self.pulling.is_some()) && self.hand != Some(hand) {
             return Vec::new();
         }
@@ -317,7 +349,8 @@ impl WindowControls {
                 } else if self.hovers(self.window_bar) {
                     self.pulling = Some(hand);
                     out.push(CtlEvent::GrabWindow(hand));
-                } else {
+                } else if self.signs_level >= 0.5 || !self.signs.is_some_and(|s| s.iter().any(|s| self.ui.hovered() == Some(s.hit))) {
+                    // A sign that can't be seen yet does nothing.
                     events.extend(self.ui.pointer_down());
                 }
             }
@@ -486,6 +519,10 @@ mod tests {
         assert!(target.x + target.w < c.ui.rect(minimize.hit).x, "the bar's target ends before");
         let (m, x) = (middle(&c, minimize.hit), middle(&c, close.hit));
         c.pointer(Hand::Right, m.0, m.1, PointerKind::Enter);
+        // They can't be seen yet: a quick press does nothing.
+        c.pointer(Hand::Right, m.0, m.1, PointerKind::Down(Button::Primary));
+        assert!(!c.pointer(Hand::Right, m.0, m.1, PointerKind::Up(Button::Primary)).contains(&CtlEvent::Minimize));
+        c.advance(100.0);
         assert!(c.pointer(Hand::Right, m.0, m.1, PointerKind::Down(Button::Primary)).is_empty(), "not yet");
         assert_eq!(c.pointer(Hand::Right, m.0, m.1, PointerKind::Up(Button::Primary)), [CtlEvent::Minimize]);
         c.pointer(Hand::Right, x.0, x.1, PointerKind::Move);
@@ -496,6 +533,29 @@ mod tests {
         c.pointer(Hand::Right, x.0, x.1, PointerKind::Move);
         c.pointer(Hand::Right, x.0, x.1, PointerKind::Down(Button::Primary));
         assert!(c.pointer(Hand::Right, x.0, x.1, PointerKind::Up(Button::Primary)).contains(&CtlEvent::Close));
+    }
+
+    #[test]
+    fn the_signs_only_show_while_a_laser_is_near_them() {
+        let mut c = WindowControls::new();
+        c.set_docked(true);
+        c.output(&crate::model::MainFrame::default(), &Scale::default(), &mut Output::default());
+        c.ui.layout();
+        let [minimize, close] = c.signs.unwrap().map(|s| c.ui.rect(s.hit));
+        let y = minimize.y + minimize.h * 0.5;
+        let mut at = |hand, x: Option<f32>, ms| {
+            c.pointer(hand, x.unwrap_or(-1.0), y, if x.is_some() { PointerKind::Move } else { PointerKind::Leave });
+            c.advance(ms);
+            c.signs_level
+        };
+        assert_eq!(at(Hand::Left, Some(minimize.x - 75.0), 500.0), 0.0, "on the bar, but too far away");
+        assert_eq!(at(Hand::Right, Some(close.x + close.w + 65.0), 50.0), 0.5, "little by little, for either hand");
+        assert_eq!(at(Hand::Right, Some(close.x + close.w + 65.0), 100.0), 1.0);
+        assert_eq!(at(Hand::Right, Some(close.x + close.w + 85.0), 500.0), 1.0, "no flicker at the edge");
+        assert_eq!(at(Hand::Right, None, 500.0), 1.0, "the left one is still close enough to keep them");
+        assert_eq!(at(Hand::Left, None, 500.0), 0.0);
+        // 26 px to the end of the window's own bar, and half its length.
+        assert_eq!(at(Hand::Left, Some(minimize.x - 48.0), 500.0), 1.0, "on the window's own bar");
     }
 
     #[test]

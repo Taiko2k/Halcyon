@@ -8,7 +8,8 @@ use halcyon_proto::display::{Border, DisplayList, Image, Primitive, Radii, Rect,
 use super::super::object::EM;
 use super::super::printer::Flag;
 use super::board::rounded;
-use super::{AMBER, CYAN, DARK, Dots, Look, PALE, PX, RED, WHITE, disc, vertical};
+use super::machine::{AMBER, CYAN, DARK, PALE, RED, WHITE};
+use super::{Dots, Look, PX, disc, vertical};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Window {

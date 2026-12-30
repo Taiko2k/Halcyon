@@ -3,7 +3,7 @@
 //! buttons that help. Also the sheet of the text gizmo.
 
 
-use halcyon_proto::display::{Border, Fill, Image, Primitive, Radii, Rect, Rgba, Shadow};
+use halcyon_proto::display::{Border, Fill, Image, Primitive, Radii, Rect, Shadow};
 use glam::Vec2;
 
 use super::super::gizmo::{Board, Gizmo, Goal, Takes};
@@ -11,7 +11,7 @@ use super::super::name::TextBox;
 use super::super::object::{EM, NODE_DROP_EM, NODE_RADIUS_EM, Node};
 use super::crop::CropFace;
 use super::hex::HexFace;
-use super::{board, AMBER, CYAN, DARK, Glow, Look, PALE, PX, RED, WHITE, disc, plate, vertical};
+use super::{board, DARK, ERROR, Glow, LIT, LIVE, Look, PALE, PX, SHEET_END, SHEET_TOP, STEM, WHITE, disc, plate, vertical};
 
 const WIDTH: f32 = 250.0;
 const PAD: f32 = 14.0;
@@ -219,13 +219,13 @@ impl Look {
             return self.ports(f, origin, out);
         }
         let sheet = Rect::new(origin.x, origin.y, size.x, size.y);
-        out.push(plate(sheet, vertical(&[(0.0, Rgba::new(30, 36, 46, 245)), (1.0, Rgba::new(14, 17, 24, 250))]), 1.0, CYAN.with_alpha(0.45)));
+        out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.96)), (1.0, SHEET_END.with_alpha(0.98))]), 1.0, LIVE.with_alpha(0.34)));
         let (x, y) = (origin.x + PAD, origin.y);
         if f.question.is_some() {
-            out.push(disc(x + 11.0, y + 21.0, 12.0, DARK, Some(Border { width: 1.8, color: CYAN }), None));
-            self.centered("?", 16.0, 700, CYAN, x, y + 10.0, 22.0, out);
+            out.push(disc(x + 11.0, y + 21.0, 12.0, DARK, Some(Border { width: 1.8, color: LIVE }), None));
+            self.centered("?", 16.0, 700, LIVE, x, y + 10.0, 22.0, out);
         } else {
-            out.push(Primitive::Image(Image { id: f.icon.clone(), rect: Rect::new(x, y + 9.0, 24.0, 24.0), tint: Some(CYAN) }));
+            out.push(Primitive::Image(Image { id: f.icon.clone(), rect: Rect::new(x, y + 9.0, 24.0, 24.0), tint: Some(LIVE) }));
         }
         let room = WIDTH - 2.0 * PAD - 32.0;
         let busy = f.busy.as_ref();
@@ -241,7 +241,7 @@ impl Look {
         for (i, (label, lit)) in f.buttons.iter().enumerate() {
             let b = f.button(i);
             let b = Rect::new(origin.x + b.x, origin.y + b.y, b.w, b.h);
-            let (fill, edge) = if *lit { (AMBER.with_alpha(0.26), AMBER) } else { (WHITE.with_alpha(0.08), WHITE.with_alpha(0.38)) };
+            let (fill, edge) = if *lit { (LIT.with_alpha(0.11), LIT) } else { (WHITE.with_alpha(0.08), WHITE.with_alpha(0.38)) };
             out.push(Primitive::Rect { rect: b, radii: Radii::all(8.0), fill: Fill::Solid(fill), border: Some(Border { width: if *lit { 1.6 } else { 1.0 }, color: edge }), shadow: None });
             self.centered(label, 13.0, 700, WHITE, b.x, b.y + 5.5, b.w, out);
         }
@@ -255,7 +255,7 @@ impl Look {
         out.push(Primitive::Rect { rect: bar, radii: Radii::all(1.5), fill: Fill::Solid(WHITE.with_alpha(0.14)), border: None, shadow: None });
         // Not known: a short piece in the middle.
         let (from, long) = percent.map_or((0.4, 0.2), |p| (0.0, f32::from(p.min(100)) / 100.0));
-        out.push(Primitive::Rect { rect: Rect::new(bar.x + bar.w * from, bar.y, (bar.w * long).max(3.0), 3.0), radii: Radii::all(1.5), fill: Fill::Solid(CYAN), border: None, shadow: None });
+        out.push(Primitive::Rect { rect: Rect::new(bar.x + bar.w * from, bar.y, (bar.w * long).max(3.0), 3.0), radii: Radii::all(1.5), fill: Fill::Solid(LIVE), border: None, shadow: None });
     }
 
     /// The inputs, and the nodes.
@@ -266,10 +266,10 @@ impl Look {
             let dim = if r.glow == Glow::Dim { 0.4 } else { 1.0 };
             let tx = origin.x + 24.0;
             if r.set {
-                self.text(&r.label, 10.5, 600, CYAN.with_alpha(dim), tx, ry + 3.0, room, out);
+                self.text(&r.label, 10.5, 600, LIVE.with_alpha(dim), tx, ry + 3.0, room, out);
                 self.text(&r.value, 13.0, 600, WHITE.with_alpha(dim), tx, ry + 15.0, room, out);
             } else {
-                self.text(&r.label, 13.5, 600, if r.flash { RED } else { PALE.with_alpha(dim) }, tx, ry + 9.0, room, out);
+                self.text(&r.label, 13.5, 600, if r.flash { ERROR } else { PALE.with_alpha(dim) }, tx, ry + 9.0, room, out);
             }
             if r.chooses {
                 out.push(Primitive::Image(Image { id: "file:more".into(), rect: Rect::new(origin.x + at.w - PAD - 14.0, ry + 11.0, 14.0, 14.0), tint: Some(PALE.with_alpha(dim)) }));
@@ -291,7 +291,7 @@ impl Look {
         if let Some((glow, set)) = f.output {
             let (cx, bottom) = (origin.x + size.x * 0.5, origin.y + size.y);
             let cy = bottom + NODE_DROP_EM * PX;
-            out.push(Primitive::Line { from: [cx, bottom], to: [cx, cy - NODE_RADIUS_EM * PX], width: 1.4, color: Rgba::new(223, 230, 240, 170) });
+            out.push(Primitive::Line { from: [cx, bottom], to: [cx, cy - NODE_RADIUS_EM * PX], width: 1.4, color: STEM });
             port(cx, cy, glow, set, false, false, out);
         }
     }
@@ -365,9 +365,9 @@ impl Look {
     }
 }
 
-/// A cyan ring; filled while something is connected. Its arrow points in or out.
+/// A lilac ring; filled while something is connected. Its arrow points in or out.
 pub(super) fn port(x: f32, y: f32, glow: Glow, set: bool, flash: bool, input: bool, out: &mut Vec<Primitive>) {
-    let color = if flash { RED } else { CYAN };
+    let color = if flash { ERROR } else { LIVE };
     let color = if glow == Glow::Dim { color.with_alpha(0.3) } else { color };
     let (lit, r) = (glow == Glow::Lit || flash, NODE_RADIUS_EM * PX);
     let shadow = Shadow { offset: [0.0, 0.0], blur: if lit { 9.0 } else { 4.0 }, spread: 1.0, color: color.with_alpha(match glow { _ if lit => 0.85, Glow::Dim => 0.0, _ => 0.4 }) };

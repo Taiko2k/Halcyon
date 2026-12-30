@@ -36,6 +36,10 @@ const SIDE_DROP: f32 = SIDE_SLOT_GAP * 0.5;
 /// A bar comes up while a laser is this close to its window, and goes once it is farther away than that.
 const NEAR: f32 = 0.10;
 const FAR: f32 = 0.16;
+/// The signs beside the bar show only close to them: a laser may be this much farther away before they
+/// go, and this far above or below the row.
+const SIGNS_STAY: f32 = 0.020;
+const SIGNS_ABOVE: f32 = 0.012;
 const BAR_GAP: f32 = 0.012;
 /// The least half length of the bar, and what it needs for the slider to stay beside it.
 const BAR_MIN_HALF: f32 = 0.017;
@@ -69,6 +73,8 @@ struct BarStyle {
     /// The middles of minimize and close, from the bar's right end; half their targets.
     signs: [f32; 2],
     sign_half: f32,
+    /// They show while a laser is this close to them.
+    sign_near: f32,
     /// The bar's target past its right end.
     margin: f32,
     /// The icon's box and the disc under the laser, px.
@@ -98,6 +104,7 @@ impl BarStyle {
             shadow: theme.shadow("float"),
             signs: [mm("controls.minimize_x"), mm("controls.close_x")],
             sign_half: mm("controls.sign_hit") * 0.5,
+            sign_near: mm("controls.sign_near"),
             margin: mm("controls.bar_margin"),
             sign: theme.dim("controls.sign"),
             disc: theme.dim("controls.sign_lit"),
@@ -338,6 +345,8 @@ pub struct WindowControls {
     bar: BarStyle,
     /// How far the bar of each window has come up, 0 to 1; those of the others can't be seen.
     levels: HashMap<String, f32>,
+    /// The same for its signs.
+    sign_levels: HashMap<String, f32>,
     /// The window in the main slot: the module draws its bar.
     main: Option<String>,
     /// The sign each hand has pressed, until it lets go: its window, and whether it is close.
@@ -392,24 +401,49 @@ impl WindowControls {
         self.pinned.retain(|window| floating.iter().any(|w| w["id"].as_str() == Some(window) && w["mode"].as_str() == Some("detached")));
     }
 
+    /// How far below a window its bar is; None for those without one.
+    fn drop(&self, panel: &WinPanel) -> Option<f32> {
+        match panel.instance {
+            WindowInstance::Detached => Some(ROW_DROP),
+            WindowInstance::Tile if self.main.as_ref() != Some(&panel.window) => Some(SIDE_DROP),
+            _ => None,
+        }
+    }
+
+    /// Whether a laser that meets the window's plane at `at` is near its signs.
+    fn near_signs(&self, panel: &WinPanel, at: Vec2, shown: bool) -> bool {
+        let Some(drop) = self.drop(panel) else { return false };
+        let row = self.bar.row(panel.size.0 * 0.5, panel.instance == WindowInstance::Detached);
+        let more = if shown { SIGNS_STAY } else { 0.0 };
+        let (end, reach) = (row.middle + row.half, self.bar.sign_half + self.bar.sign_near + more);
+        let below = (at.y + panel.size.1 * 0.5 + drop).abs();
+        at.x >= end + self.bar.signs[0] - reach && at.x <= end + self.bar.signs[1] + reach && below <= self.bar.sign_half + SIGNS_ABOVE + more * 0.5
+    }
+
     /// Each frame: the bars of the windows a laser is on or close to come up, the others go.
     /// `carried`: the window each hand holds by its bar.
     pub fn fade(&mut self, panels: &[WinPanel], rays: [Option<(Vec3, Vec3)>; 2], carried: [Option<&str>; 2], dt: f32) {
-        let mut levels = HashMap::new();
+        let (mut levels, mut sign_levels) = (HashMap::new(), HashMap::new());
         for p in panels.iter().filter(|p| super::buttons::eligible(p)) {
             let was = self.levels.get(&p.window).copied().unwrap_or(0.0);
             let reach = Vec2::new(p.size.0, p.size.1) * 0.5 + if was > 0.0 { FAR } else { NEAR };
-            let near = |(origin, dir): (Vec3, Vec3)| {
-                let inverse = p.rot.inverse();
-                surface::ray_hit(inverse * (origin - p.pos), inverse * dir, p.curve_radius).is_some_and(|(_, x, y)| x.abs() <= reach.x && y.abs() <= reach.y)
-            };
-            let on = carried.contains(&Some(p.window.as_str())) || rays.into_iter().flatten().any(near);
+            let inverse = p.rot.inverse();
+            let hits = rays.map(|ray| {
+                let (origin, dir) = ray?;
+                surface::ray_hit(inverse * (origin - p.pos), inverse * dir, p.curve_radius).map(|(_, x, y)| Vec2::new(x, y))
+            });
+            let was_sign = self.sign_levels.get(&p.window).copied().unwrap_or(0.0);
+            let sign = fade_step(was_sign, hits.into_iter().flatten().any(|at| self.near_signs(p, at, was_sign > 0.0)), dt);
+            if sign > 0.0 {
+                sign_levels.insert(p.window.clone(), sign);
+            }
+            let on = carried.contains(&Some(p.window.as_str())) || hits.into_iter().flatten().any(|at| at.abs().cmple(reach).all());
             let level = fade_step(was, on, dt);
             if level > 0.0 {
                 levels.insert(p.window.clone(), level);
             }
         }
-        self.levels = levels;
+        (self.levels, self.sign_levels) = (levels, sign_levels);
     }
 
     /// Detached copies keep their physical size when the number of logical
@@ -487,8 +521,11 @@ impl WindowControls {
         self.drag = None;
     }
 
-    /// The trigger is down on a sign.
+    /// The trigger is down on a sign. One that can't be seen yet does nothing.
     pub fn press_sign(&mut self, hand: usize, window: &str, close: bool) {
+        if self.sign_levels.get(window).is_none_or(|level| *level < 0.5) {
+            return;
+        }
         self.pressed[hand] = Some((window.to_owned(), close));
     }
 
@@ -527,12 +564,7 @@ impl WindowControls {
                 });
             }
             let row = self.bar.row(half.x, panel.instance == WindowInstance::Detached);
-            let drop = match panel.instance {
-                WindowInstance::Detached => Some(ROW_DROP),
-                WindowInstance::Tile if self.main.as_ref() != Some(&panel.window) => Some(SIDE_DROP),
-                _ => None,
-            };
-            if let Some(drop) = drop {
+            if let Some(drop) = self.drop(panel) {
                 let (middle, bar_half) = self.bar.target(row);
                 let centre = Vec2::new(middle, -half.y - drop);
                 controls.push(Control {
@@ -651,7 +683,12 @@ impl WindowControls {
         controls.sort_by_key(|c| c.fades());
         for control in controls {
             let panel = &panels[control.index];
-            let level = if control.fades() { self.levels.get(&panel.window).copied().unwrap_or(0.0) } else { 1.0 };
+            let of = |levels: &HashMap<String, f32>| levels.get(&panel.window).copied().unwrap_or(0.0);
+            let level = match control.kind {
+                Kind::Sign { .. } => of(&self.levels).min(of(&self.sign_levels)),
+                _ if control.fades() => of(&self.levels),
+                _ => 1.0,
+            };
             // The signs are gone while the window is carried or gets another shape.
             let busy = matches!(control.kind, Kind::Sign { .. }) && (preview.is_some() || carried.contains(&Some(panel.window.as_str())));
             if level <= 0.0 || busy {
@@ -890,9 +927,16 @@ mod tests {
             controls.fade(&windows, at(0.5 + NEAR - 0.01), [None; 2], 0.05);
             assert!((0.1..0.9).contains(&controls.levels["a"]), "it comes up little by little");
             controls.fade(&windows, at(0.0), [None; 2], 1.0);
-            // Two signs beside it, and a floating window has a pin.
-            let shown = if instance == WindowInstance::Detached { 4 } else { 3 };
+            // A floating window has a pin beside it. The signs only show near them.
+            let (shown, drop) = if instance == WindowInstance::Detached { (2, ROW_DROP) } else { (1, SIDE_DROP) };
             assert_eq!((controls.levels["a"], bars(&mut controls)), (1.0, without + shown));
+            let row = controls.bar.row(0.5, instance == WindowInstance::Detached);
+            let first = row.middle + row.half + controls.bar.signs[0] - controls.bar.sign_half;
+            let below = |x: f32, y: f32| [Some((Vec3::new(x, -0.3 - y, 0.0), Vec3::NEG_Z)), None];
+            for (ray, signs) in [(below(first - 0.075, drop), 0), (below(first, -0.05), 0), (below(first - 0.065, drop), 2), (below(first - 0.085, drop), 2), (below(first - 0.095, drop), 0)] {
+                controls.fade(&windows, ray, [None; 2], 1.0);
+                assert_eq!(bars(&mut controls), without + shown + signs, "{ray:?}");
+            }
             // A little farther away it stays, so it doesn't flicker at the edge.
             controls.fade(&windows, at(0.5 + FAR - 0.01), [None; 2], 1.0);
             assert_eq!(controls.levels["a"], 1.0);
@@ -949,6 +993,11 @@ mod tests {
             assert!(matches!(minimize, Some(Target::Sign { index: 0, close: false })));
             assert!(matches!(close, Some(Target::Sign { index: 0, close: true })));
             assert!(controls.release_sign(1, close, &windows).is_none(), "none was pressed");
+            controls.sign_levels.clear();
+            controls.press_sign(1, "a", true);
+            assert!(controls.release_sign(1, close, &windows).is_none(), "it could not be seen yet");
+            let on_sign = Vec3::new(row.middle + row.half + controls.bar.signs[0], -0.3 - drop, 0.0);
+            controls.fade(&windows, [Some((on_sign, Vec3::NEG_Z)), None], [None; 2], 1.0);
             controls.press_sign(1, "a", false);
             assert!(controls.release_sign(0, minimize, &windows).is_none(), "the other hand");
             assert_eq!(controls.release_sign(1, minimize, &windows), Some(Some(("HideWindow", "a".into()))));
@@ -959,7 +1008,7 @@ mod tests {
             controls.press_sign(1, "a", true);
             assert_eq!(controls.release_sign(1, close, &[panel("b", instance)]), Some(None), "another window is there now");
             // Not while the window is carried.
-            controls.fade(&windows, [None; 2], [Some("a"), None], 1.0);
+            controls.fade(&windows, [Some((on_sign, Vec3::NEG_Z)), None], [Some("a"), None], 1.0);
             let count = |c: &mut WindowControls, carried| c.sync(&mut Retained::default(), &windows, &Value::Null, None, [None; 2], [carried, None], None).len();
             assert_eq!(count(&mut controls, None), count(&mut controls, Some("a")) + 2);
         }
