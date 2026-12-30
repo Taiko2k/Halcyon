@@ -69,6 +69,13 @@ You need GNOME 49–51 or KDE Plasma 6.8 or newer, [Monado](https://monado.freed
 
 In the launcher, press **Install** under **Halcyon Dashboard**. That installs the GNOME extension (then log out and back in) or the KDE bridge. Choose Monado or SteamVR in the launcher's menu, then press **Launch VR**. If VR runs already, turn on **Halcyon Dashboard** in the list instead. The first time, your desktop asks you to approve it. If it doesn't start, see [the log](BUILDING.md#if-it-doesnt-start).
 
+### Starting VR without the launcher
+
+If you start VR from Envision or SteamVR, use the launcher once to add Halcyon there. Install the GNOME extension or KDE bridge as above, then open **Setup** in the launcher's menu:
+
+ - **Envision:** turn on **Menu entry**. This installs Halcyon's desktop files, which add it to Envision's plugin list and the launcher to your app menu. Check that **Halcyon** is on in Envision's plugins, then start VR there as usual.
+ - **SteamVR:** quit SteamVR, then press **Install** beside **SteamVR**. Halcyon now starts with SteamVR.
+
 
 ## Controls
 
