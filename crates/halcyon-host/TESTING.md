@@ -353,7 +353,7 @@ the room. `halcyonctl aim button:N,0` aims at play, `button:N,40` at 40 percent 
 - [ ] Left and right on either thumbstick go through the files with a preview in the middle.
 - [ ] Beside a tall video, and just to the right of any preview, a click sends the preview back.
 - [ ] A video whose still picture has another shape takes its own shape and place when it starts.
-- [ ] Sitting low or standing, the preview in the middle faces the eyes squarely. Push it into the file manager: that fades out, and comes back when the preview is closed.
+- [ ] The preview in the middle is flush with the file manager, also when it is moved a little; moved to the edge or beyond, it turns towards the eyes. Push it into the file manager: that fades out, and comes back when the preview is closed.
 - [ ] Point at the lower right of the preview in the middle: a faint slider fades in, and changes its size for as long as Halcyon runs. Grip the preview, or hold the trigger on its picture, and move it; the thumbstick pushes it away and pulls it nearer. Opened again it is in the middle.
 - [ ] Rest the laser on a video whose preview is at the left: the rail doesn't show through it, as it doesn't through a picture.
 - [ ] Hold the laser on a video in the file manager: the large preview plays after about a third of a second. Sweep over

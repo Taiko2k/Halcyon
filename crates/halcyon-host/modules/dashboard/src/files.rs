@@ -111,8 +111,6 @@ const CENTER_SCALE: f32 = CENTER_SIZE * CENTER_FROM / LARGE_FROM;
 /// In the middle it looks so much larger than at the side, at first, and is so far from the eyes, m.
 const CENTER_SIZE: f32 = 1.3;
 const CENTER_FROM: f32 = 1.35;
-/// It faces eyes that are at least so far in front of it, m.
-const FACE_FROM: f32 = 0.3;
 /// The slider makes it this small and this large, for as long as Halcyon runs.
 const SIZES: [f32; 2] = [0.6, 1.9];
 /// The slider beside the lower end of the picture, px: its line from the picture's edge, how long that
@@ -886,8 +884,6 @@ pub struct Preview {
     held: Option<(Hand, Held)>,
     /// Moved by a hand, which holds this button.
     grab: Option<(Drag, Button)>,
-    /// Where the user's eyes were when it came to the middle, which it faces there. Until it goes back.
-    seen_from: Option<glam::Vec3>,
     /// Where the user has put it: the middle of what it shows. Until it goes back.
     moved: Option<(glam::Vec3, glam::Quat)>,
     /// It has been at the file manager or behind it, and the host knows.
@@ -899,7 +895,7 @@ impl Default for Preview {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
         Self {
             ui, file: None, text: None, moved_text: false, rush: (0.0, 0.0, 0.0), rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
-            size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, seen_from: None, moved: None, behind: false,
+            size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, moved: None, behind: false,
         }
     }
 }
@@ -978,7 +974,7 @@ impl Preview {
             self.offset = self.offset_to;
         }
         if self.way == 0.0 {
-            (self.moved, self.seen_from) = (None, None);
+            self.moved = None;
         }
         let light = dt_ms / SIZE_FADE_MS;
         self.size_light = (self.size_light + if self.near_size() { light } else { -light }).clamp(0.0, 1.0);
@@ -1289,7 +1285,9 @@ impl Preview {
         let Some(poses) = poses.filter(|_| self.held.is_none()) else { return };
         let on = glam::Vec2::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y) * self.px_m();
         let (pos, rot) = self.shown_at(frame);
-        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::ToHead, now_ns).map(|g| (g, button));
+        let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
+        let axis_z = (self.curve() > 0.0).then(|| halcyon_layout::spec::MAIN_AREA_OFFSET.z + self.curve());
+        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::Page { middle: page, axis_z }, now_ns).map(|g| (g, button));
         if self.grab.is_some() {
             self.pointer = None;
             self.ui.pointer_leave();
@@ -1298,9 +1296,6 @@ impl Preview {
 
     /// For each frame: what a hand holds goes with it.
     pub fn follow(&mut self, frame: &MainFrame, poses: Option<&Poses>, now_ns: u64, out: &mut Output) {
-        if self.way > 0.0 && self.seen_from.is_none() {
-            self.seen_from = poses.and_then(|p| in_anchor(p, p.head)).map(|h| h.0);
-        }
         if let (Some((g, _)), Some(poses)) = (&mut self.grab, poses) {
             self.moved = g.target(poses, now_ns).or(self.moved);
         }
@@ -1508,16 +1503,13 @@ impl Preview {
         (pos + rot * self.shift(), rot)
     }
 
-    /// In the middle: before that of the page, facing the user's eyes, or where the user has put it. It is
+    /// In the middle: before that of the page and flush with it, or where the user has put it. It is
     /// always the middle of what it shows that is there.
     fn center(&self, frame: &MainFrame) -> (glam::Vec3, glam::Quat) {
         let (at, rot) = self.moved.unwrap_or_else(|| {
             let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
             let eyes = eyes(page);
-            let at = eyes + (page - eyes).normalize() * CENTER_FROM;
-            // Square to the real eyes, which can be higher or lower. Not to someone beside or behind it.
-            let rot = self.seen_from.filter(|h| h.z - at.z > FACE_FROM).map_or(glam::Quat::IDENTITY, |h| crate::drag::facing(at, h, Tilt::ToHead));
-            (at, rot)
+            (eyes + (page - eyes).normalize() * CENTER_FROM, glam::Quat::IDENTITY)
         });
         unbent((at - rot * self.shift(), rot), self.curve())
     }
@@ -1891,29 +1883,6 @@ mod tests {
         p.set_file(&large(false, json!({}))).unwrap();
         settle(&mut p);
         assert_eq!((p.sent.unwrap(), p.width), (side, width));
-    }
-
-    #[test]
-    fn in_the_middle_it_is_square_to_the_eyes_it_was_opened_from() {
-        let frame = MainFrame::default();
-        for (head, faces) in [([0.0, EYES, 1.2], true), ([0.1, EYES - 0.35, 1.2], true), ([-0.2, EYES + 0.4, 1.0], true), ([0.0, EYES, -3.0], false)] {
-            let mut p = Preview::default();
-            p.set_file(&large(true, film())).unwrap();
-            let mut poses = Poses { head: Pose { pos: head, ..Pose::default() }, hands: [None; 2], anchor: Some(Pose::default()) };
-            for _ in 0..60 {
-                p.advance(11.0);
-                p.follow(&frame, Some(&poses), 0, &mut Output::default());
-                p.output(&frame, &mut Output::default());
-            }
-            let (at, rot) = p.shown_at(&frame);
-            let way = if faces { (glam::Vec3::from(head) - at).normalize() } else { glam::Vec3::Z };
-            assert!((rot * glam::Vec3::Z).distance(way) < 0.002, "{head:?}");
-            assert!((rot * glam::Vec3::X).y.abs() < 1e-3, "no roll");
-            // It stays as it is while the user looks around.
-            poses.head.pos[0] += 0.3;
-            p.follow(&frame, Some(&poses), 0, &mut Output::default());
-            assert!(p.shown_at(&frame).1.mul_vec3(glam::Vec3::Z).distance(rot * glam::Vec3::Z) < 1e-4);
-        }
     }
 
     #[test]
