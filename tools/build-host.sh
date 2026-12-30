@@ -3,6 +3,7 @@
 # Speech backend: ROCm/HIP when ROCm is installed, else Vulkan. Override with
 # HALCYON_VOICE_BACKEND=hip|vulkan|cpu. SteamVR (OpenVR) support is built in; --no-openvr leaves it
 # out (Monado only). Extra arguments go to the host `cargo build`.
+# It uses two cores fewer than there are; another number: CARGO_BUILD_JOBS=N.
 # Halcyon runs from target/host, so a CARGO_TARGET_DIR set for other projects is not used; for test
 # builds elsewhere there is HALCYON_TARGET_DIR.
 set -euo pipefail
@@ -121,6 +122,12 @@ fi
 
 echo "build-host: speech backend = $backend, OpenVR $([ "$openvr" = 1 ] && echo on || echo off)"
 export CARGO_TARGET_DIR="${HALCYON_TARGET_DIR:-target/host}"
+# The computer stays usable meanwhile: two cores are left free.
+if [ -z "${CARGO_BUILD_JOBS:-}" ] && ! grep -qsE '^[[:space:]]*(build\.)?jobs[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}"/config{.toml,}; then
+  cores="$(nproc)"
+  export CARGO_BUILD_JOBS=$((cores > 3 ? cores - 2 : 1))
+fi
+echo "build-host: ${CARGO_BUILD_JOBS:-your Cargo setting for} jobs at a time"
 cargo build --release -p halcyon-host "${flags[@]}" "${extra[@]}"
 cargo build --release -p halcyon-launcher
 cargo build --release -p halcyon-kde --bin halcyon-kde-bridge
