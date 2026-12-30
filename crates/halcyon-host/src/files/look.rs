@@ -199,6 +199,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "folder" | "folder-small" => "M3.500 6h6l2 2.500h9V19h-17z",
         "folder-new" => "M3.500 6h6l2 2.500h9V19h-17zM12 11v5.500M9.250 13.750h5.500",
         "manager" => "M3.500 5h6l2 2.500h9V19h-17zM3.500 11h17M8 15h5",
+        "disk" => "M3.500 13h17v6h-17zM3.500 13L6.500 5h11L20.500 13M16.800 16h.01",
         "download" => "M12 4v11M7 10.500l5 5 5-5M4.500 20h15",
         "up" => "M12 18V6M7 11l5-5 5 5",
         "open" => "M10 5H5v14h14v-5M13.500 4.500h6v6M19 5l-8.500 8.500",

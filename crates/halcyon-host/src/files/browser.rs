@@ -224,7 +224,7 @@ struct Place {
     path: PathBuf,
 }
 
-/// The usual folders in the home folder that are there. Not for a frame loop.
+/// The usual folders in the home folder that are there, and last the root of the file system. Not for a frame loop.
 fn places(env: &dyn Fn(&str) -> Option<String>) -> Vec<Place> {
     let Some(home) = env("HOME").map(PathBuf::from).filter(|h| h.is_absolute()) else { return Vec::new() };
     let mut out = vec![Place { name: "Home", icon: "icon:home", path: home.clone() }];
@@ -241,6 +241,7 @@ fn places(env: &dyn Fn(&str) -> Option<String>) -> Vec<Place> {
             out.push(Place { name, icon, path });
         }
     }
+    out.push(Place { name: "Root", icon: "file:disk", path: "/".into() });
     out
 }
 
@@ -1509,7 +1510,9 @@ mod tests {
             "XDG_CONFIG_HOME" => Some(config.clone()),
             _ => None,
         });
-        assert_eq!(found.iter().map(|p| p.name).collect::<Vec<_>>(), ["Home", "Music", "Pictures", "Videos"]);
+        assert_eq!(found.iter().map(|p| p.name).collect::<Vec<_>>(), ["Home", "Music", "Pictures", "Videos", "Root"]);
+        assert_eq!(found[4].path, Path::new("/"));
+        assert!(super::super::look::icon_svg(found[4].icon).is_some());
         assert_eq!(found[3].path, r.home("Pictures"));
     }
 

@@ -1005,7 +1005,7 @@ mod tests {
     fn nothing_that_is_clicked_lies_over_something_else() {
         let mut p = FilePage::new();
         let mut l: serde_json::Value = serde_json::from_str(&list(1, 500, 0, 48)).unwrap();
-        l["places"] = (0..7).map(|i| json!({ "name": format!("Place {i}"), "icon": "icon:home" })).collect();
+        l["places"] = (0..8).map(|i| json!({ "name": format!("Place {i}"), "icon": "icon:home" })).collect();
         p.set_list(&l.to_string()).unwrap();
         p.output(true, &MainFrame::default(), &mut Output::default());
         let all = rects(&p, "files:");
