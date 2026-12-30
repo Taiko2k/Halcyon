@@ -61,6 +61,7 @@ pub mod object;
 pub mod player;
 mod playing;
 mod printer;
+mod reader;
 pub(crate) mod scaffolds;
 pub mod preview;
 mod shown;
@@ -1834,7 +1835,8 @@ impl Files {
     /// is aimed at; else each flick forward or back moves it by a notch. Held back for longer, it starts a drag with this hand alone, and
     /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
     /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
-    /// shows scrolls it. True: the stick is ours.
+    /// shows scrolls it. With a preview in the middle, right and left of the right one go through the
+    /// files, and back and forward turn the pages of a document. True: the stick is ours.
     pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
         let axis = |v: f32, was: i8| match v {
             v if v.abs() >= FLICK[0] => v.signum() as i8,
@@ -1908,6 +1910,10 @@ impl Files {
             if was.0 != -1 {
                 self.toggle_play(hand, id);
             }
+            return true;
+        }
+        if held.is_none() && self.preview_stick(hand, was, if level { (now.0, 0) } else { (0, now.1) }) {
+            self.back[hand] = None;
             return true;
         }
         if held.is_none() && let Some(id) = self.before.1[hand]

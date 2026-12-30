@@ -73,6 +73,11 @@ libc = "0.2"
 unicode-segmentation = "1.13"
 # Audio files (sound/player); what it can't decode goes through the installed ffmpeg. MPL-2.0.
 symphonia = { version = "0.6.1", default-features = false, features = ["opt-simd", "wav", "aiff", "ogg", "isomp4", "pcm", "flac", "mp3", "vorbis", "aac", "alac", "id3v2"] }
+# PDF pages in the large preview (files/reader/pdf.rs). MIT or Apache-2.0.
+hayro = "0.10"
+# EPUB books there (files/reader/book.rs): the archive, as in halcyon-jobs, and the chapters. MIT.
+html5ever = "0.40"
+zip = { version = "9.10", default-features = false, features = ["bzip2", "deflate-flate2", "deflate64", "zstd"] }
 
 [dev-dependencies]
 wasm-encoder = "0.263"

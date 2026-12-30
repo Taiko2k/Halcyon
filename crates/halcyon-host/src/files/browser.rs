@@ -9,7 +9,8 @@
 //!
 //! A click on a file selects it: the large preview comes to the middle, over the page, and the next
 //! click beside it, wherever, does nothing but send it back ([`Files::leave_enlarged`]). There it has
-//! controls of its own, for a film and to go to the next file.
+//! controls of its own for a film, and the right thumbstick goes from file to file, in the order of
+//! the page, and turns those of a document ([`Files::preview_stick`]).
 //!
 //! Also the large preview in front of the system icons ([`PREVIEW_SIGNAL`]), which others may
 //! use while any page is open.
@@ -36,8 +37,9 @@ use super::gizmos::CLOSE;
 use super::look::{FULL_FOLDER, Kind};
 use super::object::Node;
 use super::preview::{self, Entry, Found, Loader, What};
+use super::reader::{self, Reader};
 use super::wire::{Fit, Over};
-use super::{Feel, Files, State, Stuff, follow};
+use super::{Feel, Files, REPEAT, State, Stuff, follow};
 use crate::gfx::icons::Icons;
 
 /// The page, a panel of the dashboard.
@@ -332,6 +334,8 @@ struct Large {
     /// The small picture has been looked for, or it takes too long.
     looked: bool,
     film: Option<Playing>,
+    /// In the middle, a document: its pages.
+    reader: Option<Reader>,
     /// It can't be played.
     failed: bool,
 }
@@ -425,6 +429,10 @@ pub(super) struct Browser {
     /// Nobody has wanted a preview since then.
     unwanted: f64,
     large: Option<Large>,
+    /// The pages where the user was in documents, for as long as Halcyon runs.
+    marks: HashMap<PathBuf, usize>,
+    /// Two pages at a time, in every document.
+    two_pages: bool,
     film: Hover,
     /// The dashboard can be seen. Without it there is no preview, whoever wants one.
     seen: bool,
@@ -488,6 +496,8 @@ impl Browser {
             made: None,
             unwanted: 0.0,
             large: None,
+            marks: HashMap::new(),
+            two_pages: false,
             film: Hover::default(),
             seen: true,
             quiet: false,
@@ -637,6 +647,11 @@ impl Browser {
             return;
         }
         // Pictures of files that have not changed stay.
+        let on = |rows: &[Row]| self.selected.as_ref().and_then(|s| rows.iter().find(|r| r.entry.path == *s)).map(|r| (r.bytes, r.changed));
+        if on(&self.rows) != on(&new) {
+            // Another file under its name: it is opened anew, at the same page.
+            self.close_reader(now);
+        }
         let mut had: HashMap<PathBuf, Row> = std::mem::take(&mut self.rows).into_iter().map(|r| (r.entry.path.clone(), r)).collect();
         for r in &mut new {
             if let Some(old) = had.get_mut(&r.entry.path).filter(|o| o.changed == r.changed) {
@@ -733,8 +748,8 @@ impl Browser {
         // Nobody's preview is in front of a drawer that is being used.
         let free = self.seen && (!self.on_drawer || self.dragged.is_some());
         self.returning.take_if(|r| now >= r.1);
-        let held = self.selected.as_ref().or(self.returning.as_ref().map(|r| &r.0)).filter(|_| self.seen);
-        let want = held.or(self.wanted.iter().flatten().next().filter(|_| free)).cloned();
+        let held = self.selected.as_ref().or(self.returning.as_ref().map(|r| &r.0)).filter(|_| self.seen).cloned();
+        let want = held.as_ref().or(self.wanted.iter().flatten().next().filter(|_| free)).cloned();
         self.film.step(want.as_deref().filter(|f| matches!(preview::kind(f), Kind::Video | Kind::Audio)), now, self.quiet, stores);
         self.film.hold(self.selected.is_some() && self.selected == want);
         let files = want.is_some();
@@ -770,6 +785,21 @@ impl Browser {
             l.asked = true;
             self.large_loader.ask(PAGE, &l.file, What::Full);
         }
+        let shown = self.large.as_ref().filter(|l| held.as_ref() == Some(&l.file)).map(|l| (l.file.clone(), now - l.since.max(self.selected_at) >= LARGE_S));
+        match shown {
+            Some((file, rests)) if rests && self.selected.is_some() && reader::reads(&file) => {
+                let at = self.marks.get(&file).copied().unwrap_or(0);
+                self.large.as_mut().unwrap().reader.get_or_insert_with(|| Reader::open(&file, at, self.two_pages));
+            }
+            Some(_) => {}
+            // It is at the side again.
+            None => self.close_reader(now),
+        }
+        if let Some(r) = self.large.as_mut().and_then(|l| l.reader.as_mut()) {
+            let mut old = Vec::new();
+            self.news[1] |= r.frame(icons, &mut old);
+            self.old.extend(old.into_iter().map(|id| (now, id)));
+        }
         if let Some(l) = &mut self.large {
             let playing = self.film.plays().then(|| {
                 let seconds = self.film.length();
@@ -799,11 +829,20 @@ impl Browser {
         if about.kind.has_picture() {
             self.large_loader.ask(PAGE, &file, What::Small);
         }
-        self.large = Some(Large { file, since: now, about, date: day, small: None, full: None, asked: false, looked: false, film: None, failed: false });
+        self.large = Some(Large { file, since: now, about, date: day, small: None, full: None, asked: false, looked: false, film: None, reader: None, failed: false });
         self.news[1] = true;
     }
 
+    fn close_reader(&mut self, now: f64) {
+        if let Some((file, r)) = self.large.as_mut().and_then(|l| Some((l.file.clone(), l.reader.take()?))) {
+            self.old.extend(r.images().map(|id| (now, id)));
+            self.marks.insert(file, r.at());
+            self.news[1] = true;
+        }
+    }
+
     fn end_large(&mut self, now: f64) {
+        self.close_reader(now);
         if let Some(l) = self.large.take() {
             self.large_loader.forget(PAGE);
             self.old.extend(l.small.into_iter().chain(l.full).map(|p| (now, p.0)));
@@ -863,7 +902,7 @@ impl Browser {
     fn still(&self) -> Option<Shot> {
         let l = self.large.as_ref()?;
         let own = || self.rows.iter().find(|r| r.entry.path == l.file).and_then(|r| if let Picture::Ready { id, size, .. } = &r.picture { Some((id.clone(), *size)) } else { None });
-        l.full.clone().or_else(|| l.small.clone()).or_else(own)
+        l.reader.as_ref().and_then(|r| r.shown().into_iter().next()).or_else(|| l.full.clone()).or_else(|| l.small.clone()).or_else(own)
     }
 
     /// What marks the place of the picture on the panel. A film without a still one takes the
@@ -886,17 +925,21 @@ impl Browser {
             let shape = |s: (u32, u32)| s.0 as f32 / s.1.max(1) as f32;
             (shape(s) / shape(size) - 1.0).abs() > 0.02
         }));
+        let center = self.selected.as_ref() == Some(&l.file);
+        let opens = center && reader::reads(&l.file) && l.reader.as_ref().is_none_or(|r| !r.ready());
         json!({
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
             "icon": l.about.kind.icon(), "tint": hex(l.about.kind.color()),
             "image": self.mark().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
-            "center": self.selected.as_ref() == Some(&l.file), "curve": self.curve,
+            "center": center, "curve": self.curve,
+            "reads": l.reader.as_ref().map(Reader::says), "two": l.reader.as_ref().and_then(Reader::two),
+            "pages": l.reader.as_ref().map(Reader::shown).unwrap_or_default().into_iter().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h })).collect::<Vec<_>>(),
             "previous": self.beside(true).is_some(), "next": self.beside(false).is_some(),
             "seconds": l.film.as_ref().and_then(|f| f.seconds), "runs": l.film.as_ref().is_none_or(|f| f.runs),
-            "film": matches!(l.about.kind, Kind::Video | Kind::Audio), "part": l.film.as_ref().map_or(0.0, |f| f.part),
+            "film": matches!(l.about.kind, Kind::Video | Kind::Audio), "part": l.film.as_ref().map_or_else(|| l.reader.as_ref().map_or(0.0, |r| f64::from(r.part())), |f| f.part),
             // Empty: it will never be known.
             "length": l.film.as_ref().map(|f| f.seconds.map(super::look::player::time).unwrap_or_default()).or_else(|| l.failed.then(String::new)),
-            "pending": !l.looked && l.about.kind.has_picture() && self.mark().is_none(),
+            "pending": (opens || !l.looked && l.about.kind.has_picture()) && self.mark().is_none(),
         })
     }
 
@@ -988,6 +1031,35 @@ impl Files {
             self.browser.unselect(self.now);
             self.feel.push(Feel::Click(hand));
         }
+    }
+
+    /// The right thumbstick to the side with the preview in the middle: the file before (left) or
+    /// after it; held there it goes on. Back and forward turn the pages of a document in the same way.
+    /// True: the stick is ours.
+    pub(super) fn preview_stick(&mut self, hand: usize, was: (i8, i8), now: (i8, i8)) -> bool {
+        if hand != 1 || !self.enlarged() {
+            return false;
+        }
+        let reader = self.browser.large.as_mut().and_then(|l| l.reader.as_mut());
+        let (was, now, reader) = match now {
+            (0, 0) => return false,
+            (0, y) if reader.is_some() => (was.1, y, reader),
+            (0, _) => return false,
+            (x, _) => (was.0, x, None),
+        };
+        if now != was || self.now >= self.repeat[hand] {
+            self.repeat[hand] = self.now + REPEAT[usize::from(now == was)];
+            if let Some(r) = reader {
+                if r.turn(now < 0) {
+                    self.browser.news[1] = true;
+                    self.feel.push(Feel::Hover(hand));
+                }
+            } else if let Some(to) = self.browser.beside(now < 0).map(Path::to_path_buf) {
+                self.browser.select(to, self.now);
+                self.feel.push(Feel::Hover(hand));
+            }
+        }
+        true
     }
 
     /// The radius that the dashboard is bent on, m.
@@ -1114,6 +1186,8 @@ impl Files {
                     Restart,
                     Previous,
                     Next,
+                    /// One page of a document, or two side by side.
+                    Pages,
                     /// Without a part the bar is let go.
                     Scrub,
                     /// To the side again.
@@ -1134,6 +1208,13 @@ impl Files {
                     Do::Scrub => b.film.scrub(c.part),
                     Do::Back if now - b.selected_at >= SECOND_CLICK => b.unselect(now),
                     Do::Back => {}
+                    Do::Pages => {
+                        b.two_pages = !b.two_pages;
+                        if let Some(r) = b.large.as_mut().and_then(|l| l.reader.as_mut()) {
+                            r.set_two(b.two_pages);
+                        }
+                        b.news[1] = true;
+                    }
                     Do::Previous | Do::Next => {
                         let to = b.beside(matches!(c.r#do, Do::Previous)).ok_or("there is no other file")?.to_path_buf();
                         b.select(to, now);
@@ -2250,6 +2331,81 @@ mod tests {
         assert_eq!(go("next"), (false, "oldest.png".into(), true, false, true));
         assert_eq!(go("previous"), (true, "old.txt".into(), true, true, true));
         assert!(r.files.page_call("files.preview", r#"{"do":"delete"}"#).is_err());
+    }
+
+    #[test]
+    fn the_right_thumbstick_goes_from_file_to_file_of_any_kind() {
+        let mut r = Rig::new("select-stick");
+        write(&r.home("oldest.png"), 5000);
+        r.until(|f| f.browser.rows.iter().any(|r| r.entry.name == "oldest.png"));
+        const REST: (f32, f32) = (0.0, 0.0);
+        const RIGHT: (f32, f32) = (1.0, 0.1);
+        const LEFT: (f32, f32) = (-1.0, 0.1);
+        assert!(!r.files.stick(1, RIGHT) && !r.files.enlarged(), "nothing is selected");
+        r.files.stick(1, REST);
+        r.press("new.txt");
+        r.release();
+        let on = |r: &Rig| r.files.browser.selected.as_ref().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(!r.files.stick(0, RIGHT), "the left one does nothing");
+        assert!(!r.files.stick(1, (0.1, 1.0)), "forward and back are for a held preview");
+        r.files.stick(1, REST);
+        assert_eq!(on(&r), "new.txt");
+        let mut flick = |to| {
+            let ours = r.files.stick(1, to);
+            // Still there in the next frame: one flick, one file.
+            r.frame();
+            r.files.stick(1, to);
+            r.files.stick(1, REST);
+            assert!(ours);
+            on(&r)
+        };
+        assert_eq!([flick(LEFT), flick(RIGHT), flick(RIGHT), flick(RIGHT), flick(LEFT)], ["new.txt", "old.txt", "oldest.png", "oldest.png", "old.txt"]);
+        flick(LEFT);
+        // Held to the side it goes on, to the end.
+        for _ in 0..200 {
+            r.files.stick(1, RIGHT);
+            r.frame();
+        }
+        assert_eq!(on(&r), "oldest.png");
+    }
+
+    #[test]
+    fn the_thumbstick_turns_the_pages_of_a_document_in_the_middle() {
+        let mut r = Rig::new("select-pages");
+        std::fs::write(r.home("paper.pdf"), crate::files::reader::tests::pdf(&[(200, 300); 5])).unwrap();
+        r.until(|f| f.browser.rows.iter().any(|r| r.entry.name == "paper.pdf"));
+        r.point(Some(r.item("paper.pdf")));
+        (0..40).for_each(|_| r.frame());
+        assert!(r.files.browser.large.as_ref().is_some_and(|l| l.reader.is_none()), "at the side it is not opened");
+        let shows = |f: &Files, says: &str| {
+            let j = f.browser.large_json();
+            j["reads"] == json!(says) && j["pages"].as_array().unwrap().len() == if says.starts_with("Pages") { 2 } else { 1 } && f.browser.large.as_ref().unwrap().reader.as_ref().unwrap().ready()
+        };
+        r.press("paper.pdf");
+        r.release();
+        r.until(|f| shows(f, "Page 1 of 5"));
+        assert_eq!(r.files.browser.large_json()["two"], json!(false));
+        let mut flick = |r: &mut Rig, y: f32| {
+            assert!(r.files.stick(1, (0.1, y)));
+            r.frame();
+            r.files.stick(1, (0.0, 0.0));
+        };
+        flick(&mut r, -1.0);
+        r.until(|f| shows(f, "Page 2 of 5"));
+        r.files.page_call("files.preview", r#"{"do":"pages"}"#).unwrap();
+        r.until(|f| shows(f, "Pages 2–3 of 5"));
+        flick(&mut r, -1.0);
+        r.until(|f| shows(f, "Pages 4–5 of 5"));
+        flick(&mut r, 1.0);
+        r.until(|f| shows(f, "Pages 2–3 of 5"));
+        // Put away and taken up again, it is open at the same page.
+        (0..40).for_each(|_| r.frame());
+        r.files.leave_enlarged(1);
+        r.on = None;
+        r.until(|f| f.browser.large.is_none());
+        r.press("paper.pdf");
+        r.release();
+        r.until(|f| f.browser.large.as_ref().is_some_and(|l| l.reader.is_some()) && shows(f, "Pages 2–3 of 5"));
     }
 
     #[test]
