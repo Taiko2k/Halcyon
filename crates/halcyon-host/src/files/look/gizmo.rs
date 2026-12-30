@@ -41,7 +41,7 @@ pub struct Face {
     pub label: String,
     pub icon: String,
     pub rows: Vec<Row>,
-    /// Its node, and whether it leads somewhere.
+    /// The node below it, and whether it leads somewhere: for its results, or for records.
     pub output: Option<(Glow, bool)>,
     pub buttons: Vec<(String, bool)>,
     /// Something is missing, and what.
@@ -78,7 +78,7 @@ impl Face {
             icon: g.design.icon.clone(),
             // That gizmo has a button for its list.
             rows: if g.player.is_some() { Vec::new() } else { g.shown().into_iter().map(row).collect() },
-            output: (g.design.output && (g.needs.is_none() || crop.is_some())).then(|| (glow(Node::Output), g.goal != Goal::Middle)),
+            output: if let Some(p) = &g.player { Some((glow(Node::Spot), p.spot)) } else { (g.design.output && (g.needs.is_none() || crop.is_some())).then(|| (glow(Node::Output), g.goal != Goal::Middle)) },
             buttons: buttons.into_iter().enumerate().map(|(i, b)| (b, lit == Some(i))).collect(),
             question: g.needs.as_ref().map(|n| n.text.clone()),
             busy: g.busy.clone(),
@@ -138,7 +138,7 @@ impl Face {
     /// Its nodes, from the centre, m.
     pub fn ports(&self) -> Vec<(Node, Vec2)> {
         let rows = self.rows.iter().enumerate().map(|(k, r)| (Node::Input(r.input), self.at(0.0, self.port(k))));
-        let out = self.output.map(|_| (Node::Output, self.at(self.size().x * 0.5, self.size().y + NODE_DROP_EM * PX)));
+        let out = self.output.map(|_| (if self.player.is_some() { Node::Spot } else { Node::Output }, self.at(self.size().x * 0.5, self.size().y + NODE_DROP_EM * PX)));
         rows.chain(out).collect()
     }
 
@@ -231,7 +231,8 @@ impl Look {
             return self.ports(f, origin, out);
         }
         if let Some(p) = &f.player {
-            return self.records(p, f.lit, origin, out);
+            self.records(p, f.lit, origin, out);
+            return self.ports(f, origin, out);
         }
         let sheet = Rect::new(origin.x, origin.y, size.x, size.y);
         out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.96)), (1.0, SHEET_END.with_alpha(0.98))]), 1.0, LIVE.with_alpha(0.34)));

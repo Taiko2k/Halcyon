@@ -662,6 +662,8 @@ pub struct Files {
     /// How far each laser is from the menu, see [`Self::off_menu`].
     menu_off: [Option<f32>; 2],
     springs: [Option<wire::Spring>; 2],
+    /// Where the Tauon gizmo's wire was let go on the floor, and when: it shows for a moment.
+    landing: Option<(u32, Vec3, f64)>,
     /// Where the lasers end.
     ends: [Option<Vec3>; 2],
     keyboard_rays: [Option<(Pose, f32)>; 2],
@@ -794,6 +796,7 @@ impl Files {
             caught_before: [None, None],
             menu_off: [None, None],
             springs: [None, None],
+            landing: None,
             ends: [None; 2],
             keyboard_rays: [None; 2],
             meets: [None, None],

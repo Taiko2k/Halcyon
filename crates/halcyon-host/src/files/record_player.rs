@@ -1,5 +1,7 @@
 //! The Tauon gizmo: it shows what Tauon Music Box plays and summons records ([`crate::records`]).
 
+use glam::Vec3;
+
 use super::gizmo::{self, Design, InputDesign, Takes};
 use super::menu::Choice;
 use super::object::Node;
@@ -19,6 +21,8 @@ pub struct Player {
     pub cover: Option<String>,
     /// The name of the one that records come from; none: all.
     pub playlist: Option<String>,
+    /// The user has chosen where records land.
+    pub spot: bool,
 }
 
 pub struct Maker;
@@ -53,7 +57,7 @@ impl Files {
         if count == 0 {
             return;
         }
-        let base = Player { shown: self.records.shown(), cover: self.record_cover.clone(), playlist: None };
+        let base = Player { shown: self.records.shown(), cover: self.record_cover.clone(), playlist: None, spot: self.records.spot().is_some() };
         let lists = self.records.playlists();
         for o in self.objects.values_mut() {
             let Stuff::Gizmo(g) = &mut o.stuff else { continue };
@@ -79,6 +83,29 @@ impl Files {
                 }
             }
         }
+    }
+
+    /// Where the laser of a hand meets the floor, if records can land there.
+    pub(super) fn floor_under(&self, hand: usize) -> Option<Vec3> {
+        let (from, rot) = self.hands[hand]?;
+        self.records.floor_at(from, rot * Vec3::NEG_Z)
+    }
+
+    /// The wire of its node was let go. On the node itself: records land beside the dashboard again.
+    pub(super) fn drop_spot(&mut self, hand: usize, id: u32, home: bool) {
+        if home {
+            self.records.set_spot(None);
+            self.landing = None;
+            return self.feel.push(Feel::Click(hand));
+        }
+        let Some(at) = self.floor_under(hand) else {
+            self.springs[hand] = self.ends[hand].map(|end| super::wire::Spring::new(id, Node::Spot, end, self.now));
+            self.tell(id, "Let go over the floor");
+            return self.feel.push(Feel::Refuse(hand));
+        };
+        self.records.set_spot(Some(at));
+        self.landing = Some((id, at, self.now));
+        self.feel.push(Feel::Click(hand));
     }
 
     /// One of its buttons. False: it is no such gizmo.
@@ -113,9 +140,12 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use super::super::drag::NodeDrag;
     use super::super::tests::Rig;
+    use super::super::wire::{FADES, SHOWS};
+    use super::super::Pose;
     use super::*;
-    use glam::{Quat, Vec3};
+    use glam::Quat;
     use serde_json::json;
 
     fn rig() -> Rig {
@@ -131,6 +161,49 @@ mod tests {
         assert!(!r.files.drawer().contains(ID));
         (r.files.experimental, r.files.tauon) = (false, true);
         assert!(r.files.drawer().contains(ID));
+    }
+
+    #[test]
+    fn its_node_sets_where_records_land() {
+        let mut r = rig();
+        r.files.tauon = true;
+        let id = r.taken(ID, Vec3::new(0.0, 1.2, -1.0));
+        r.run(&[], 2);
+        let node = r.files.objects[&id].body.node(Node::Spot, r.files.eye);
+        let from = Vec3::new(0.3, 1.3, 0.0);
+        let towards = |to: Vec3| (from, Quat::from_rotation_arc(Vec3::NEG_Z, (to - from).normalize()));
+        // One frame with the laser there; what is drawn then.
+        let drag = |r: &mut Rig, at: Pose| {
+            r.files.node = Some(NodeDrag::new(1, id, Node::Spot, r.now - 9.0));
+            r.run(&[], 1);
+            r.files.hands[1] = Some(at);
+            r.files.catch_wire(1, at, 9.0);
+            r.files.wire(1, Some(at.0 + at.1 * Vec3::NEG_Z * 3.0)).unwrap()
+        };
+        let there = Vec3::new(-1.0, 0.0, -2.5);
+        let w = drag(&mut r, towards(there));
+        assert!(w.to.distance(there) < 0.001 && !w.refused && w.ring.is_some(), "{w:?}");
+        r.files.take_feel();
+        // A window in the way doesn't matter.
+        r.files.released(r.now, true, None);
+        assert_eq!(r.files.take_feel(), [Feel::Click(1)]);
+        assert!(r.files.records.spot().unwrap().distance(there) < 0.001);
+        // It shows for a moment, fades, and is gone.
+        let shown = |r: &Rig| r.files.faint_wires().first().map_or(0.0, |w| w.strength);
+        assert_eq!(shown(&r), 1.0);
+        r.files.now += SHOWS + FADES * 0.5;
+        assert!((0.3..0.7).contains(&shown(&r)));
+        r.files.now += FADES;
+        assert_eq!(shown(&r), 0.0);
+        // Not in the sky; it stays where it was.
+        let w = drag(&mut r, (from, Quat::from_rotation_x(0.8)));
+        assert!(w.refused && w.ring.is_none());
+        r.files.released(r.now, false, None);
+        assert!(r.files.take_feel().contains(&Feel::Refuse(1)) && r.files.records.spot().is_some());
+        // Back on its node it is forgotten.
+        drag(&mut r, towards(node));
+        r.files.released(r.now, false, None);
+        assert_eq!(r.files.records.spot(), None);
     }
 
     #[test]
@@ -161,7 +234,7 @@ mod tests {
         assert!(r.files.menu.is_none());
         r.files.agent_call("set", &json!({ "id": id, "what": "playlist", "value": "22" }), head).unwrap();
         until(&mut r, &|f| f.objects[&id].player().unwrap().playlist.as_deref() == Some("Two"));
-        assert!(r.files.objects[&id].body.ports().is_empty(), "it has no nodes");
+        assert_eq!(r.files.objects[&id].body.ports().iter().map(|p| p.0).collect::<Vec<_>>(), [Node::Spot]);
         assert!(r.files.press_player_gizmo(1, id, Press::Summon(5).button()));
         until(&mut r, &|f| f.objects[&id].player().unwrap().shown.there == 5);
         // The agent asks for one by its name, with the tools it has for all gizmos.

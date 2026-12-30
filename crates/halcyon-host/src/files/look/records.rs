@@ -34,7 +34,7 @@ pub enum Press {
 }
 
 pub const SEEK: usize = 100;
-const ALL: [Press; 9] = [Press::Back, Press::Toggle, Press::Next, Press::Summon(1), Press::Summon(5), Press::Summon(100), Press::Clear, Press::Open, Press::Playlist];
+const ALL: [Press; 10] = [Press::Back, Press::Toggle, Press::Next, Press::Summon(1), Press::Summon(5), Press::Summon(100), Press::Clear, Press::Open, Press::Playlist, Press::Summon(1000)];
 
 impl Press {
     pub fn from_button(i: usize) -> Option<Self> {
@@ -51,9 +51,10 @@ impl Press {
             Self::Back => round(153.0, 19.0),
             Self::Toggle => round(201.0, 23.0),
             Self::Next => round(249.0, 19.0),
-            Self::Summon(1) => Rect::new(18.0, 250.0, 91.0, 40.0),
-            Self::Summon(5) => Rect::new(117.0, 250.0, 91.0, 40.0),
-            Self::Summon(_) => Rect::new(216.0, 250.0, 106.0, 40.0),
+            Self::Summon(1) => Rect::new(18.0, 252.0, 62.0, 32.0),
+            Self::Summon(5) => Rect::new(88.0, 252.0, 62.0, 32.0),
+            Self::Summon(100) => Rect::new(158.0, 252.0, 74.0, 32.0),
+            Self::Summon(_) => Rect::new(240.0, 252.0, 82.0, 32.0),
             Self::Clear => Rect::new(256.0, 218.0, 66.0, 26.0),
             Self::Open => Rect::new(PAD, 100.0, 304.0, 34.0),
             Self::Playlist => Rect::new(PAD, 183.0, 304.0, 30.0),
@@ -74,7 +75,7 @@ fn records(n: usize) -> String {
 impl Player {
     pub fn size(&self) -> Vec2 {
         Vec2::new(WIDTH, match &self.shown.link {
-            Link::Here(_) => 308.0,
+            Link::Here(_) => 302.0,
             Link::Looking => 74.0,
             Link::Silent(Some(_)) => 152.0,
             Link::Silent(None) | Link::Missing => 104.0,
@@ -202,8 +203,8 @@ impl Look {
         if p.clears() {
             self.record_button(Press::Clear, if p.stops() { "Stop" } else { "Clear all" }, 12.5, 600, false, lit, origin, out);
         }
-        for n in [1, 5, 100] {
-            self.record_button(Press::Summon(n), &format!("Summon {n}"), 13.5, 700, false, lit, origin, out);
+        for n in [1, 5, 100, 1000] {
+            self.record_button(Press::Summon(n), &format!("Summon {n}"), 10.5, 700, false, lit, origin, out);
         }
     }
 
@@ -249,7 +250,7 @@ mod tests {
     use crate::records::{Shown, tauon::Now};
 
     fn player(link: Link) -> Player {
-        Player { shown: Shown { link, ..Default::default() }, cover: None, playlist: None }
+        Player { shown: Shown { link, ..Default::default() }, cover: None, playlist: None, spot: false }
     }
 
     #[test]
@@ -267,6 +268,18 @@ mod tests {
         assert!((0..300).all(|i| player(Link::Missing).button_center(i).is_none()));
         let open = player(Link::Silent(Some("x.desktop".into())));
         assert_eq!(open.button_at(open.button_center(Press::Open.button()).unwrap()), Some(Press::Open.button()));
+    }
+
+    #[test]
+    fn the_summon_buttons_have_room_for_their_words() {
+        let mut look = Look::new();
+        let mut end = 0.0;
+        for n in [1, 5, 100, 1000] {
+            let r = Press::Summon(n).place();
+            let wide = look.width(&format!("Summon {n}"), 10.5, 700);
+            assert!(wide + 6.0 < r.w && r.x > end, "{n}: {wide} of {}", r.w);
+            end = r.right();
+        }
     }
 
     #[test]

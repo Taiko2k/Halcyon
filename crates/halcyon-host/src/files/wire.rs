@@ -11,6 +11,13 @@ use super::{Feel, Files, Glow, Kind, Object, Pose, State, Stuff, object};
 
 /// The time a refused wire takes back to its node, s.
 const SPRING_S: f64 = 0.22;
+/// How long the way to a new place on the floor still shows, and how long it takes to fade, s.
+pub(super) const SHOWS: f64 = 0.8;
+pub(super) const FADES: f64 = 0.6;
+/// The ring that shows where records land, m.
+const LANDING: f32 = 0.35;
+/// What is connected.
+const FAINT: f32 = 0.25;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fit {
@@ -54,8 +61,10 @@ pub struct Wire {
     pub node: Node,
     /// What it is over does not take it.
     pub refused: bool,
-    /// Not in a hand: it only shows what is connected.
-    pub faint: bool,
+    /// Less than 1: it is in no hand, and only shows what is connected.
+    pub strength: f32,
+    /// A ring on the floor around its end, and its radius, m.
+    pub ring: Option<f32>,
 }
 
 impl Files {
@@ -77,6 +86,13 @@ impl Files {
     /// distance. From there on the wire is no window's.
     pub fn catch_wire(&mut self, hand: usize, at: Pose, limit: f32) -> Option<f32> {
         let (from, wire) = self.wire_source(hand)?;
+        if wire == Node::Spot {
+            // Only its own node catches it.
+            let own = Self::bodies(&self.objects).filter(|b| b.0 == from);
+            let (_, distance) = object::node_on_laser(own, at, limit, self.eye)?;
+            self.caught[hand] = Some(Over { object: from, node: Some(wire), fit: Fit::Home, at: at.0 + at.1 * Vec3::NEG_Z * distance });
+            return Some(distance);
+        }
         if let Some(distance) = self.bring_close(hand, at, limit) {
             return Some(distance);
         }
@@ -210,24 +226,37 @@ impl Files {
         let at = |object: u32, node| Some(self.objects.get(&object)?.body.node(node, self.eye));
         // What comes out of a folder is in the hand itself.
         if let Some((object, node)) = self.wire_source(hand).filter(|_| self.node.as_ref().is_none_or(|n| n.hand != hand || n.out.is_none())) {
+            if node == Node::Spot {
+                let home = self.caught[hand].is_some();
+                let floor = if home { None } else { self.floor_under(hand) };
+                return Some(Wire { from: at(object, node)?, to: floor.or(end)?, node, refused: floor.is_none() && !home, strength: 1.0, ring: floor.map(|_| LANDING) });
+            }
             let refused = matches!(self.caught[hand], Some(Over { fit: Fit::No(_), .. })) || matches!(self.page_input(hand), Some((.., Err(_))));
-            return Some(Wire { from: at(object, node)?, to: end?, node, refused, faint: false });
+            return Some(Wire { from: at(object, node)?, to: end?, node, refused, strength: 1.0, ring: None });
         }
         let s = self.springs[hand].as_ref()?;
         let left = 1.0 - ((self.now - s.since) / SPRING_S) as f32;
         let from = at(s.object, s.node)?;
-        (left > 0.0).then(|| Wire { from, to: from.lerp(s.end, left * left), node: s.node, refused: true, faint: false })
+        (left > 0.0).then(|| Wire { from, to: from.lerp(s.end, left * left), node: s.node, refused: true, strength: 1.0, ring: None })
     }
 
-    /// What is connected to a gizmo that is held or pointed at.
+    /// What is connected to a gizmo that is held or pointed at, and where records were just sent to.
     pub fn faint_wires(&self) -> Vec<Wire> {
         let mut out = Vec::new();
+        if let Some((id, to, since)) = self.landing
+            && let Some(o) = self.objects.get(&id)
+        {
+            let strength = (1.0 - (self.now - since - SHOWS) / FADES).clamp(0.0, 1.0) as f32;
+            if strength > 0.0 {
+                out.push(Wire { from: o.body.node(Node::Spot, self.eye), to, node: Node::Spot, refused: false, strength, ring: Some(LANDING) });
+            }
+        }
         let seen = |id: &u32, o: &Object| o.body.holder().is_some() || self.over.contains(&Some(*id));
         for (id, o) in self.objects.iter().filter(|(id, o)| seen(id, o)) {
             let Stuff::Gizmo(g) = &o.stuff else { continue };
             let mut wire = |node, to: Option<Vec3>| {
                 if let Some(to) = to.filter(|_| self.wired() != Some((*id, node))) {
-                    out.push(Wire { from: o.body.node(node, self.eye), to, node, refused: false, faint: true });
+                    out.push(Wire { from: o.body.node(node, self.eye), to, node, refused: false, strength: FAINT, ring: None });
                 }
             };
             wire(Node::Output, match &g.goal {

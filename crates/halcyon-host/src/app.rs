@@ -1734,7 +1734,19 @@ fn run_inner(
                 let (a, b) = (at(i as f32 / WIRE_PIECES as f32), at((i + 1) as f32 / WIRE_PIECES as f32));
                 let rot = Quat::from_rotation_arc(Vec3::NEG_Z, (b - a).normalize_or(d));
                 let color = if w.refused && i * 2 >= WIRE_PIECES { WIRE_GREY } else { wire_color(w.node) };
-                scene.beams.push((Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, a.distance(b) * 0.5 + 0.004), rot, (a + b) * 0.5), color.extend(if w.faint { 0.25 } else { 1.0 })));
+                scene.beams.push((Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, a.distance(b) * 0.5 + 0.004), rot, (a + b) * 0.5), color.extend(w.strength)));
+            }
+            if let Some(radius) = w.ring {
+                let at = |i: usize| {
+                    let (sin, cos) = (i as f32 / WIRE_PIECES as f32 * std::f32::consts::TAU).sin_cos();
+                    // A little above the floor, or that hides it.
+                    w.to + Vec3::new(cos * radius, 0.01, sin * radius)
+                };
+                for i in 0..WIRE_PIECES {
+                    let (a, b) = (at(i), at(i + 1));
+                    let rot = Quat::from_rotation_arc(Vec3::NEG_Z, (b - a).normalize_or(Vec3::X));
+                    scene.beams.push((Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, a.distance(b) * 0.5 + 0.002), rot, (a + b) * 0.5), wire_color(w.node).extend(w.strength)));
+                }
             }
         }
         if visible {
@@ -4575,7 +4587,7 @@ fn wire_color(node: crate::files::Node) -> Vec3 {
     match node {
         crate::files::Node::Copy => WIRE_COPY,
         crate::files::Node::Move | crate::files::Node::Contents => WIRE_MOVE,
-        crate::files::Node::Input(_) | crate::files::Node::Output | crate::files::Node::Shot => WIRE_LIVE,
+        crate::files::Node::Input(_) | crate::files::Node::Output | crate::files::Node::Shot | crate::files::Node::Spot => WIRE_LIVE,
     }
 }
 
@@ -4611,7 +4623,7 @@ enum Aim {
 }
 
 fn parse_aim(t: &str) -> Result<Aim, String> {
-    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | grab:N | pin:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | record:N | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
+    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | grab:N | pin:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | spot:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | record:N | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
     let (kind, rest) = t.split_once(':').ok_or_else(bad)?;
     let n: Vec<f64> = rest.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| bad())?;
     match (kind, n.as_slice()) {
@@ -4625,6 +4637,7 @@ fn parse_aim(t: &str) -> Result<Aim, String> {
         ("contents", [n]) if *n >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Contents)),
         ("in", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Input(*i as usize))),
         ("out", [n]) if *n >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Output)),
+        ("spot", [n]) if *n >= 0.0 => Ok(Aim::Node(*n as usize, crate::files::Node::Spot)),
         ("byte", [n, k]) if *n >= 0.0 && *k >= 0.0 => Ok(Aim::Byte(*n as usize, *k as usize)),
         ("button", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Button(*n as usize, *i as usize)),
         ("crop", [n, x, y]) if *n >= 0.0 => Ok(Aim::Crop(*n as usize, *x as f32, *y as f32)),

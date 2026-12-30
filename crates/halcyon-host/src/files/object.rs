@@ -34,6 +34,8 @@ pub enum Node {
     Output,
     /// Nowhere: the drag that finds out where a shot of the sort gun goes.
     Shot,
+    /// Of the Tauon gizmo: the place on the floor where its records land.
+    Spot,
 }
 
 /// The buttons on the right edge.

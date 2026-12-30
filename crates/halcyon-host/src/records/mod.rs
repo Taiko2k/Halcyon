@@ -45,6 +45,8 @@ const NEARER: f32 = 0.5;
 const AHEAD: f32 = 1.25;
 const LEFT: f32 = 1.35;
 const CLEAR: f32 = 0.75;
+/// The user's own place for them is no further away than this, m: beyond `LOST` they vanish.
+const FARTHEST: f32 = 7.0;
 /// How far from its middle they fall: at least this, m, and more by the root of how many there are.
 const SPREAD: f32 = 0.22;
 const SPREAD_MORE: f32 = 0.055;
@@ -120,6 +122,8 @@ pub struct Records {
     due: f64,
     /// The middle of the pile on the floor.
     pile: Option<Vec3>,
+    /// The middle of it, as the user has chosen it.
+    spot: Option<Vec3>,
     /// Where it is to be beside the dashboard, if that is there.
     beside: Option<Vec3>,
     floor: f32,
@@ -160,6 +164,7 @@ impl Records {
             dropped: 0,
             due: 0.0,
             pile: None,
+            spot: None,
             beside: None,
             floor: 0.0,
             eye: Vec3::new(0.0, 1.6, 0.0),
@@ -295,7 +300,35 @@ impl Records {
         self.beside = anchor.map(|(pos, rot)| pos + rot * spot);
     }
 
+    pub fn spot(&self) -> Option<Vec3> {
+        self.spot
+    }
+
+    /// From now on they land around this place on the floor; without one beside the dashboard.
+    pub fn set_spot(&mut self, at: Option<Vec3>) {
+        self.spot = at;
+        match at {
+            // Also those that wait already.
+            Some(_) => self.pile = at,
+            None => {
+                self.pile = None;
+                self.place_pile();
+            }
+        }
+    }
+
+    /// Where a laser meets the floor, if that is near enough for records to land.
+    pub fn floor_at(&self, from: Vec3, way: Vec3) -> Option<Vec3> {
+        let t = (self.floor - from.y) / way.y;
+        let at = from + way * t;
+        (way.y < 0.0 && t > 0.0 && (at - self.eye).with_y(0.0).length() < FARTHEST).then(|| at.with_y(self.floor))
+    }
+
     fn place_pile(&mut self) {
+        if self.spot.is_some() {
+            self.pile = self.spot.map(|s| s.with_y(self.floor));
+            return;
+        }
         // While some lie there or are on their way, it stays where it is.
         if self.pile.is_some() && !(self.all.is_empty() && self.waiting.is_empty() && self.drawing <= 1) {
             return;
@@ -456,7 +489,9 @@ impl Records {
     /// One comes from the sky.
     fn fall(&mut self, album: Album) {
         let Some(pile) = self.pile else { return };
-        let (at, rot, turn) = start(self.next, self.all.len() + self.waiting.len(), pile, self.eye);
+        // The user's own place is the middle, even close to them.
+        let clear = if self.spot.is_some() { pile } else { self.eye };
+        let (at, rot, turn) = start(self.next, self.all.len() + self.waiting.len(), pile, clear);
         let at = at - glide(at, rot, turn, self.floor);
         let id = self.add(album, at, rot);
         self.simulate(id, at, rot, Vec3::NEG_Y * FALLS, turn);
@@ -640,6 +675,7 @@ fn pause(waiting: usize) -> f64 {
 }
 
 /// Where the `n`th begins to fall, how it is turned, and how it turns. `there`: so many will lie there.
+/// `user`: they keep clear of there, unless it is the pile itself.
 fn start(n: u32, there: usize, pile: Vec3, user: Vec3) -> (Vec3, Quat, Vec3) {
     // Evenly over the circle, and never two after each other at the same place.
     let part = |k: f32| (n as f32 * k).fract();
@@ -648,7 +684,7 @@ fn start(n: u32, there: usize, pile: Vec3, user: Vec3) -> (Vec3, Quat, Vec3) {
     let off = spread * part(0.754_877_7).sqrt();
     // A large pile moves away from the user, not over them.
     let way = (pile - user).with_y(0.0);
-    let middle = pile + way.normalize_or(Vec3::X) * (spread + CLEAR - way.length()).max(0.0);
+    let middle = if way == Vec3::ZERO { pile } else { pile + way.normalize() * (spread + CLEAR - way.length()).max(0.0) };
     let at = middle + Vec3::new(angle.cos() * off, SKY + part(0.43) * 0.3, angle.sin() * off);
     // Nearly flat, more or less tilted, with either side up.
     let tilt = std::f32::consts::FRAC_PI_2 * if part(0.379) < 0.7 { -1.0 } else { 1.0 } + (part(0.569_840_3) - 0.5) * 1.1;

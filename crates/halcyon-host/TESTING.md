@@ -468,12 +468,13 @@ with the Khronos validation layer installed.
 
 ## Tauon records
 
-With Tauon Music Box running and its remote control on. `halcyonctl aim record:N` aims at the Nth record, `button:N,3` to `5` at the summon buttons.
+With Tauon Music Box running and its remote control on. `halcyonctl aim record:N` aims at the Nth record, `button:N,3` to `5` and `9` at the summon buttons.
 
 - [ ] Settings > Experiments > Tauon records: the gizmo is in the drawer only while it is on.
 - [ ] The gizmo says what is missing without Tauon and with its remote control off, and connects by itself once it is on.
 - [ ] Play, pause, back, next and the bar work, and the cover and times follow.
 - [ ] Summon 1, 5 and 100: records land to the left of the dashboard, a little out from its edge and nearer to the user, and none on the user. Press Summon 100 several times: they come faster, and the frame rate holds.
+- [ ] Drag from the node below the gizmo to the floor (`spot:N`): the wire follows the laser to the floor, with a ring there, also past windows. Let go, records land around it, also those still waiting; the wire and the ring stay for a moment, fade and don't come back. In the sky it is refused. Dropped on its own node, or clicked, records land beside the dashboard again.
 - [ ] The cover is on both sides of a record. No album is there twice: once all are, summoning says that no more come, and after Clear all they can come again.
 - [ ] At home, hide the dashboard with records in the room and one in the hand: they stay, more keep falling, and they are still taken, played, thrown and dismissed (B). Over a game they hide with the dashboard and come back with it. The controller buzzes as for other objects.
 - [ ] The From button lists all playlists; after choosing one only its albums come, and All playlists brings back the rest.

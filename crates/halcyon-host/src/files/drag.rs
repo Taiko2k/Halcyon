@@ -280,6 +280,12 @@ impl Files {
             self.finish_folder_press(drag);
             return;
         }
+        // Whatever its laser is on: it only looks at the floor.
+        if let Some(n) = self.node.take_if(|n| n.node == Node::Spot) {
+            let home = self.caught[n.hand].take().is_some();
+            self.taken_back = false;
+            return self.drop_spot(n.hand, n.object, home);
+        }
         if self.click_page() || self.drop_on_desktop(on_window) {
             return;
         }
