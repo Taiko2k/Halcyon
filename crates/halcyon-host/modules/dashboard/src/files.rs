@@ -1180,14 +1180,12 @@ impl Preview {
         }
         let style = TextStyle { color: ui.text_style("row_title").color.with_alpha(0.92), weight: 500, size: LARGE_FACTS, ..ui.text_style("help") };
         parts.facts = Some(ui.label_styled(text, &facts_of(f, f.part), style, 0.0, false));
-        if f.center {
-            // Always in the same place under the middle of the picture, so that one can go on clicking.
+        if f.center && f.film {
+            // Other files have only the thumbstick for the next one. Always in the same place under the
+            // middle of the picture, so that one can go on clicking.
             let middle = LARGE[0] - pad - w * 0.5;
             let step = KEY + KEY_GAP;
-            for (i, key, icon, on) in [(-1.0, Key::Previous, "icon:previous", f.previous), (0.0, Key::Toggle, "icon:play", f.film), (1.0, Key::Next, "icon:next", f.next), (2.0, Key::Restart, "file:again", f.film)] {
-                if !on && matches!(key, Key::Toggle | Key::Restart) {
-                    continue;
-                }
+            for (i, key, icon, on) in [(-1.0, Key::Previous, "icon:previous", f.previous), (0.0, Key::Toggle, "icon:play", true), (1.0, Key::Next, "icon:next", f.next), (2.0, Key::Restart, "file:again", true)] {
                 let place = Div::new().abs(Some(middle + i * step - KEY * 0.5), Some(KEYS_TOP), None, None).size(KEY, KEY).radius(KEY * 0.5).center().fill(ui.fill("tile_bg"));
                 let b = if on { ui.button(panel, place) } else { ui.add(panel, place) };
                 let icon = ui.icon(b, icon, 24.0, Some(if on { "icon" } else { "dot_off" }));
@@ -1198,6 +1196,8 @@ impl Preview {
                     parts.keys.push((b, key));
                 }
             }
+        }
+        if f.center {
             let line = Div::new().abs(Some(LARGE[0] - pad + SIZE_X - 2.0), Some(top + LARGE_PICTURE[1] - SIZE_H), None, None).size(4.0, SIZE_H).radius(2.0);
             let line = ui.add(panel, line);
             let knob = ui.add(line, Div::new().abs(Some(-6.0), Some(0.0), None, None).size(16.0, 16.0).radius(8.0));
@@ -1650,20 +1650,18 @@ mod tests {
             let mut p = centered(more);
             let at = middle(p.parts.picture.unwrap());
             assert_eq!(click(&mut p, at), [does]);
-            for (k, does) in [(Key::Previous, "previous"), (Key::Next, "next")] {
-                let at = key(&p, k);
-                assert_eq!(click(&mut p, at), [does]);
-            }
             let r = p.size_rect().unwrap();
             assert!(click(&mut p, middle(r)).is_empty());
         }
         let mut p = centered(film());
-        for (k, does) in [(Key::Toggle, "toggle"), (Key::Restart, "restart")] {
+        for (k, does) in [(Key::Previous, "previous"), (Key::Toggle, "toggle"), (Key::Next, "next"), (Key::Restart, "restart")] {
             let at = key(&p, k);
             assert_eq!(click(&mut p, at), [does]);
         }
-        let p = centered(json!({ "previous": false }));
-        assert_eq!(p.parts.keys.iter().map(|k| k.1).collect::<Vec<_>>(), [Key::Next], "at the first file, which is no film");
+        assert!(centered(json!({})).parts.keys.is_empty(), "the thumbstick goes on from a picture");
+        let mut first = film();
+        first["previous"] = json!(false);
+        assert_eq!(centered(first).parts.keys.iter().map(|k| k.1).collect::<Vec<_>>(), [Key::Toggle, Key::Next, Key::Restart], "at the first file");
     }
 
     #[test]
@@ -1672,9 +1670,11 @@ mod tests {
             let (x, y) = key(p, k);
             p.shown_at(&MainFrame::default()).0 - p.shift() + glam::Vec3::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y, 0.0) * p.px_m()
         };
-        let mut p = centered(json!({}));
+        let mut p = centered(film());
         let was = at(&p, Key::Next);
-        for more in [json!({ "name": "b.png", "image": { "id": "cover:2", "w": 300, "h": 900 } }), film(), json!({ "name": "a name that is so long that it takes two lines and is cut after that, as there is no room.png" }), json!({ "name": "c.txt", "image": null })] {
+        for more in [json!({ "name": "b.png", "image": { "id": "cover:2", "w": 300, "h": 900 } }), json!({ "name": "a name that is so long that it takes two lines and is cut after that, as there is no room.png" }), json!({ "name": "c.txt", "image": null })] {
+            // A film of that shape or name; other files have no controls.
+            let more = { let mut m = film(); m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); m };
             p.set_file(&large(true, more.clone())).unwrap();
             p.advance(11.0);
             p.output(&MainFrame::default(), &mut Output::default());

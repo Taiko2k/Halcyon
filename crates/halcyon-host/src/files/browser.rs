@@ -9,7 +9,8 @@
 //!
 //! A click on a file selects it: the large preview comes to the middle, over the page, and the next
 //! click beside it, wherever, does nothing but send it back ([`Files::leave_enlarged`]). There it has
-//! controls of its own, for a film and to go to the next file.
+//! controls of its own for a film, and the right thumbstick goes from file to file, in the order of
+//! the page ([`Files::preview_stick`]).
 //!
 //! Also the large preview in front of the system icons ([`PREVIEW_SIGNAL`]), which others may
 //! use while any page is open.
@@ -37,7 +38,7 @@ use super::look::{FULL_FOLDER, Kind};
 use super::object::Node;
 use super::preview::{self, Entry, Found, Loader, What};
 use super::wire::{Fit, Over};
-use super::{Feel, Files, State, Stuff, follow};
+use super::{Feel, Files, REPEAT, State, Stuff, follow};
 use crate::gfx::icons::Icons;
 
 /// The page, a panel of the dashboard.
@@ -988,6 +989,22 @@ impl Files {
             self.browser.unselect(self.now);
             self.feel.push(Feel::Click(hand));
         }
+    }
+
+    /// The right thumbstick to the side with the preview in the middle: the file before (left) or
+    /// after it; held there it goes on. True: the stick is ours.
+    pub(super) fn preview_stick(&mut self, hand: usize, was: i8, now: i8) -> bool {
+        if hand != 1 || now == 0 || !self.enlarged() {
+            return false;
+        }
+        if now != was || self.now >= self.repeat[hand] {
+            self.repeat[hand] = self.now + REPEAT[usize::from(now == was)];
+            if let Some(to) = self.browser.beside(now < 0).map(Path::to_path_buf) {
+                self.browser.select(to, self.now);
+                self.feel.push(Feel::Hover(hand));
+            }
+        }
+        true
     }
 
     /// The radius that the dashboard is bent on, m.
@@ -2250,6 +2267,42 @@ mod tests {
         assert_eq!(go("next"), (false, "oldest.png".into(), true, false, true));
         assert_eq!(go("previous"), (true, "old.txt".into(), true, true, true));
         assert!(r.files.page_call("files.preview", r#"{"do":"delete"}"#).is_err());
+    }
+
+    #[test]
+    fn the_right_thumbstick_goes_from_file_to_file_of_any_kind() {
+        let mut r = Rig::new("select-stick");
+        write(&r.home("oldest.png"), 5000);
+        r.until(|f| f.browser.rows.iter().any(|r| r.entry.name == "oldest.png"));
+        const REST: (f32, f32) = (0.0, 0.0);
+        const RIGHT: (f32, f32) = (1.0, 0.1);
+        const LEFT: (f32, f32) = (-1.0, 0.1);
+        assert!(!r.files.stick(1, RIGHT) && !r.files.enlarged(), "nothing is selected");
+        r.files.stick(1, REST);
+        r.press("new.txt");
+        r.release();
+        let on = |r: &Rig| r.files.browser.selected.as_ref().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(!r.files.stick(0, RIGHT), "the left one does nothing");
+        assert!(!r.files.stick(1, (0.1, 1.0)), "forward and back are for a held preview");
+        r.files.stick(1, REST);
+        assert_eq!(on(&r), "new.txt");
+        let mut flick = |to| {
+            let ours = r.files.stick(1, to);
+            // Still there in the next frame: one flick, one file.
+            r.frame();
+            r.files.stick(1, to);
+            r.files.stick(1, REST);
+            assert!(ours);
+            on(&r)
+        };
+        assert_eq!([flick(LEFT), flick(RIGHT), flick(RIGHT), flick(RIGHT), flick(LEFT)], ["new.txt", "old.txt", "oldest.png", "oldest.png", "old.txt"]);
+        flick(LEFT);
+        // Held to the side it goes on, to the end.
+        for _ in 0..200 {
+            r.files.stick(1, RIGHT);
+            r.frame();
+        }
+        assert_eq!(on(&r), "oldest.png");
     }
 
     #[test]
