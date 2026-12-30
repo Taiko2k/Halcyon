@@ -1260,13 +1260,14 @@ fn run_inner(
             window_controls.apply_scales(&mut win_panels);
             window_controls.set_main(stage.main_window());
         }
-        // A built-in page covers the row without changing the extension's tiled windows.
+        // A built-in page covers the main slot without changing the extension's tiled windows. Those in
+        // the side slots stay in use beside it, to drag files into them for example.
         let page_open = dashboard_module.is_some_and(|module| [6, 20, 21, crate::files::browser::PANEL.0].into_iter().any(|id| {
             retained.panels.contains_key(&(module, halcyon_proto::PanelId(id)))
         }));
         let main_slot_size = stage.main_slot_size(last_mpp);
         if !idle {
-            win_grab.arrange_side_slots(&mut win_panels, anchor.filter(|_| visible && !page_open), stage.main_window(), main_slot_size, window_curve, |w| stage.origin(w));
+            win_grab.arrange_side_slots(&mut win_panels, anchor.filter(|_| visible), stage.main_window(), main_slot_size, window_curve, |w| stage.origin(w));
         }
         // Only draw windows there is a picture of.
         let stage_out = if idle { Default::default() } else {
@@ -1278,7 +1279,7 @@ fn run_inner(
             out
         };
         if page_open {
-            win_panels.retain(|p| p.instance != halcyon_proto::windows::WindowInstance::Tile);
+            hide_main(&mut win_panels, stage.main_window());
         }
         if !visible {
             win_panels.retain(|p| window_controls.stays(p));
@@ -1350,7 +1351,8 @@ fn run_inner(
             // With the dashboard hidden there is no slot to drop a pinned window on, and no wrist to
             // dock it to: it would be gone.
             aims: if visible { frames.hands } else { [None; 2] },
-            anchor: anchor.filter(|_| visible && !page_open),
+            anchor: anchor.filter(|_| visible),
+            main_covered: page_open,
             main_slot_size,
             main: stage.main_window(),
             origin: &|w| stage.origin(w),
@@ -4226,6 +4228,11 @@ fn window_title(items: &[serde_json::Value], window: &str) -> String {
     items.iter().find(|i| i["id"] == window).and_then(|i| i["title"].as_str()).unwrap_or_default().into()
 }
 
+/// Takes out the main window and its popups, which a page covers.
+fn hide_main(panels: &mut Vec<WinPanel>, main: Option<&str>) {
+    panels.retain(|p| p.instance != halcyon_proto::windows::WindowInstance::Tile || Some(p.popup_of.as_deref().unwrap_or(&p.window)) != main);
+}
+
 /// Begins to read the web page in the window at `px`, if `hand` points at no file object.
 fn page_at(files: &crate::files::Files, hand: usize, px: Option<(f64, f64)>, layout: &serde_json::Value, text: bool) -> Option<page::Reading> {
     let title = context::window_at(layout, px?)?.1?;
@@ -4739,6 +4746,17 @@ mod tests {
         assert_eq!(parse_aim("win:1,500.5,300"), Ok(Aim::Win(1, 500.5, 300.0)));
         assert_eq!((parse_aim("dots:0"), parse_aim("answer:0,1")), (Ok(Aim::Menu(0, false, None)), Ok(Aim::Menu(0, true, Some(1)))));
         assert!(parse_aim("win:1,2").is_err() && parse_aim("x").is_err());
+    }
+
+    #[test]
+    fn a_page_only_hides_the_main_window() {
+        use crate::panels::window_grab::tests::panel;
+        use halcyon_proto::windows::WindowInstance::{Detached, Tile};
+        let popup = |of: &str| WinPanel { popup_of: Some(of.into()), ..panel("menu", Tile, Vec3::ZERO) };
+        let mut panels = vec![panel("main", Tile, Vec3::ZERO), popup("main"), panel("side", Tile, Vec3::X), popup("side"), panel("free", Detached, Vec3::Y)];
+        hide_main(&mut panels, Some("main"));
+        let left: Vec<_> = panels.iter().map(|p| (p.window.as_str(), p.popup_of.as_deref())).collect();
+        assert_eq!(left, [("side", None), ("menu", Some("side")), ("free", None)]);
     }
 
     #[test]

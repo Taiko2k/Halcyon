@@ -124,6 +124,8 @@ pub struct FrameIn<'a> {
     pub main_slot_size: Vec2,
     pub curve_radius: f32,
     pub main: Option<&'a str>,
+    /// A page is in the main slot: nothing can be dropped there.
+    pub main_covered: bool,
     /// The slot a window is in or was carried out of (`Stage::origin`).
     pub origin: &'a dyn Fn(&str) -> Option<i32>,
     pub panels: &'a mut [WinPanel],
@@ -140,6 +142,7 @@ pub struct WindowGrab {
     /// are independent of that order, so an empty position can stay empty.
     side_places: HashMap<String, usize>,
     stack: Option<Vec<DropRect>>,
+    main_covered: bool,
     side_yaw: f32,
     side_pitch: f32,
 }
@@ -324,6 +327,9 @@ impl WindowGrab {
 
     /// The main slot's hint rect while a window is carried.
     pub fn main_slot(&self) -> Option<DropRect> {
+        if self.main_covered {
+            return None;
+        }
         self.grabs.iter().flatten().find(|g| g.phase == Phase::Moving).and_then(|g| g.main)
     }
 
@@ -434,6 +440,7 @@ impl WindowGrab {
     /// Per frame, right after the panels are resolved: moves the gripped windows, applies the
     /// remembered detached poses, and reports detaches and target changes.
     pub fn update(&mut self, f: FrameIn<'_>) -> Vec<Action> {
+        self.main_covered = f.main_covered;
         let mut out = Vec::new();
         let wrist_points: [Option<Vec3>; 2] =
             [0, 1].map(|h| f.aims[h].map(|(p, r)| Pose::new(p, r).transform_point(grab::wrist_in_aim(wrist_of(h)).position)));
@@ -527,7 +534,7 @@ impl WindowGrab {
                 .chain(g.own.map(|r| (DropTarget::Home, r)))
                 .chain(g.side.map(|r| (DropTarget::Side, r)))
                 .chain(g.open_stack.iter().enumerate().filter_map(|(i, r)| r.map(|r| (DropTarget::SideAt(i), r))))
-                .chain(g.main.map(|r| (DropTarget::Main, r)))
+                .chain(g.main.filter(|_| !f.main_covered).map(|r| (DropTarget::Main, r)))
                 .collect();
             // The margins of neighbours overlap: the slot itself comes first.
             let hit = [0.0, grab::ROW_DROP_MARGIN].into_iter().find_map(|margin| {
@@ -683,6 +690,7 @@ pub(crate) mod tests {
             rays,
             aims,
             main: Some("b"),
+            main_covered: false,
             origin: &|_| None,
             curve_radius: 0.0,
             anchor: Some((Vec3::new(0.0, 1.6, -1.2), Quat::IDENTITY)),
@@ -789,6 +797,28 @@ pub(crate) mod tests {
         assert_eq!(acts, vec![Action::Hover(0)]);
         assert_eq!(g.drop_preview(), Some(("a", DropTarget::Main)));
         assert_eq!(g.release(0)[0], Action::Lock { window: "a".into(), slot: 0 });
+    }
+
+    #[test]
+    fn a_page_in_the_main_slot_takes_no_window_but_the_side_slots_do() {
+        let start = Vec3::new(1.2, 1.6, -0.8);
+        let mut panels = vec![panel("a", WindowInstance::Detached, start)];
+        let mut g = WindowGrab::default();
+        let anchor = (Vec3::new(0.0, 1.6, -1.2), Quat::IDENTITY);
+        g.arrange_side_slots(&mut panels, Some(anchor), None, Stage::default().main_slot_size(None), 0.0, |_| None);
+        g.begin(0, &panels[0], (500.0, 281.25), start, HEAD);
+        let aim = |g: &mut WindowGrab, panels: &mut [WinPanel], at: Vec3| {
+            let mut input = frame(panels, 0, HEAD, at - HEAD, [None, None]);
+            input.main_covered = true;
+            g.update(input);
+        };
+        aim(&mut g, &mut panels, Vec3::new(0.0, 6.0, -1.0));
+        aim(&mut g, &mut panels, Vec3::new(0.0, 1.68, -1.55));
+        assert!(g.target().is_none() && g.main_slot().is_none());
+        let side = g.open_stack_slots()[0].unwrap().pose.position;
+        aim(&mut g, &mut panels, side);
+        assert_eq!(g.target(), Some(DropTarget::SideAt(0)));
+        assert_eq!(g.release(0)[0], Action::Lock { window: "a".into(), slot: -1 });
     }
 
     #[test]
@@ -949,7 +979,7 @@ pub(crate) mod tests {
                 g.update(FrameIn {
                     head: Some(HEAD), rays: [Some((HEAD, Vec3::Y)), None], aims: [None, None], anchor: Some(anchor),
                     main_slot_size: stage.main_slot_size(Some(mpp)), curve_radius: radius,
-                    main: stage.main_window(), origin: &|w| stage.origin(w), panels: &mut before,
+                    main: stage.main_window(), main_covered: false, origin: &|w| stage.origin(w), panels: &mut before,
                 });
                 let slot = g.side_slot().unwrap();
                 stage.set_preview(Some(("a", DropTarget::Side)));
