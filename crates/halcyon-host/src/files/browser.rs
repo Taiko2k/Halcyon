@@ -335,7 +335,7 @@ struct Large {
     /// The small picture has been looked for, or it takes too long.
     looked: bool,
     /// What is written in it, for the module, with a number of its own.
-    text: Option<(u64, String)>,
+    text: Option<(u64, preview::TextPage)>,
     film: Option<Playing>,
     /// In the middle, a document: its pages.
     reader: Option<Reader>,
@@ -402,7 +402,7 @@ pub(super) struct Browser {
     large_loader: Loader,
     /// So many texts were in the large preview, and the module has yet to get the one that is.
     pages: u64,
-    news_text: bool,
+    told_parts: usize,
     revealed: f64,
     spots: [Option<Spot>; 2],
     /// A laser is on the drawer of gizmos.
@@ -483,7 +483,7 @@ impl Browser {
             loader: Loader::spawn(),
             large_loader: Loader::spawn(),
             pages: 0,
-            news_text: false,
+            told_parts: 0,
             revealed: 0.0,
             spots: [None; 2],
             on_drawer: false,
@@ -781,9 +781,8 @@ impl Browser {
             if what == What::Page {
                 if let Found::Text(page) = found {
                     self.pages += 1;
-                    let text = json!({ "id": self.pages, "blocks": page.blocks, "more": page.more }).to_string();
-                    (l.text, l.looked) = (Some((self.pages, text)), true);
-                    (self.news[1], self.news_text) = (true, true);
+                    (l.text, l.looked) = (Some((self.pages, page)), true);
+                    (self.news[1], self.told_parts) = (true, 0);
                 } else if !l.about.kind.has_picture() {
                     (l.looked, self.news[1]) = (true, true);
                 }
@@ -845,9 +844,7 @@ impl Browser {
                 News::About { about: preview::about(std::slice::from_ref(&file)), date: day, file }
             });
         }
-        // Those have pages of their own, and no text to read.
-        let pages = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("epub"));
-        if matches!(about.kind, Kind::Document | Kind::Code) && !pages {
+        if matches!(about.kind, Kind::Document | Kind::Code) && !reader::reads(&file) {
             self.large_loader.ask(PAGE, &file, What::Page);
         }
         if about.kind.has_picture() {
@@ -1156,10 +1153,13 @@ impl Files {
         if page && b.open {
             out.push((SIGNAL, b.page_json(self.now).to_string()));
         }
-        if std::mem::take(&mut b.news_text)
-            && let Some((_, text)) = b.large.as_ref().and_then(|l| l.text.as_ref())
+        // One part in each frame. At the side only the first one can be seen.
+        if let Some((id, text)) = b.large.as_ref().and_then(|l| l.text.as_ref())
+            && let Some(part) = text.parts.get(b.told_parts).filter(|_| b.told_parts == 0 || b.selected.is_some())
         {
-            out.push((TEXT_SIGNAL, text.clone()));
+            let more = if b.told_parts + 1 == text.parts.len() { json!(text.more) } else { Json::Null };
+            out.push((TEXT_SIGNAL, format!(r#"{{"id":{id},"part":{},"blocks":{part},"more":{more}}}"#, b.told_parts)));
+            b.told_parts += 1;
         }
         if large {
             out.push((PREVIEW_SIGNAL, b.large_json().to_string()));
@@ -1170,7 +1170,7 @@ impl Files {
     /// The module is new and knows nothing yet.
     pub fn retell_page(&mut self) {
         self.browser.news = [true, true];
-        self.browser.news_text = true;
+        self.browser.told_parts = 0;
     }
 
     /// A call from the module. It only says places in lists: the paths are ours.
@@ -2344,34 +2344,47 @@ mod tests {
     }
 
     #[test]
-    fn a_text_is_told_once_and_read_only_as_far_as_it_is_shown() {
+    fn a_text_is_told_once_and_all_of_it_in_the_middle() {
         let mut r = Rig::new("text-preview");
         let long = "a line of some length\n".repeat(5000);
         for (name, bytes) in [("read.md", b"# Tea\n\nHot **water**".as_slice()), ("long.log", long.as_bytes()), ("noname", b"key = 1\n"), ("raw", b"a\0b"), ("none.txt", b"")] {
             std::fs::write(r.home(name), bytes).unwrap();
         }
         r.until(|f| f.browser.rows.iter().filter(|r| ["read.md", "long.log", "noname", "raw", "none.txt"].contains(&&r.entry.name[..])).count() == 5);
+        let mut rest = Vec::new();
         let mut show = |name: &str| {
             r.press(name);
             r.release();
-            r.until(|f| f.browser.large.as_ref().is_some_and(|l| l.looked));
+            r.until(|f| f.browser.large.as_ref().is_some_and(|l| l.text.is_some() || name == "raw" && l.looked));
             let news = r.files.page_signals();
             let of = |s: &str| news.iter().find(|n| n.0 == s).map(|n| serde_json::from_str::<Json>(&n.1).unwrap());
             let (text, told) = (of(TEXT_SIGNAL), r.files.browser.large_json());
             assert_eq!(told["text"], text.as_ref().map_or(Json::Null, |t| t["id"].clone()), "{name}");
-            assert!(r.files.page_signals().iter().all(|s| s.0 != TEXT_SIGNAL), "only once");
+            // What there is more of it comes in other parts, each once.
+            rest.clear();
+            while let Some(t) = r.files.page_signals().into_iter().find(|s| s.0 == TEXT_SIGNAL) {
+                rest.push(serde_json::from_str::<Json>(&t.1).unwrap());
+            }
+            assert!(rest.iter().enumerate().all(|(i, t)| t["part"] == json!(i + 1) && t["id"] == told["text"]));
             r.on = None;
             (0..60).for_each(|_| r.frame());
             r.files.leave_enlarged(1);
             assert!(!r.files.enlarged());
             r.until(|f| f.browser.large.is_none());
-            text
+            text.map(|mut t| {
+                for more in &rest {
+                    t["blocks"].as_array_mut().unwrap().extend(more["blocks"].as_array().unwrap().iter().cloned());
+                    t["more"] = more["more"].clone();
+                }
+                t["parts"] = json!(rest.len() + 1);
+                t
+            })
         };
         let t = show("read.md").unwrap();
         assert!(t["blocks"][0]["kind"]["Heading"].is_array() && t["more"].is_null());
         let t = show("long.log").unwrap();
         let lines = t["blocks"].as_array().unwrap();
-        assert!((2900..2985).contains(&lines.len()) && t["more"].as_str().unwrap().contains("64 kB"), "{}", lines.len());
+        assert!(lines.len() == 5000 && t["more"].is_null() && t["parts"].as_u64() > Some(1), "{}", lines.len());
         assert_eq!(show("noname").unwrap()["blocks"][0]["kind"]["Line"], json!("key = 1"));
         assert_eq!(show("raw"), None);
         assert_eq!(show("none.txt").unwrap()["blocks"], json!([]));

@@ -2391,7 +2391,9 @@ fn run_inner(
                 last_sent = Some(pos);
             }
             for h in 0..2 {
-                let Some((k, xy, _, _)) = mhit[h] else { continue };
+                // The right one scrolls the preview in the middle wherever it points.
+                let preview = preview_panel.filter(|_| h == 1 && files.enlarged() && grip_panel[h].is_none() && files.held_ahead(h).is_none());
+                let Some((k, xy)) = mhit[h].map(|m| (m.0, m.1)).or(preview.map(|k| (k, (-1.0, -1.0)))) else { continue };
                 if win_grab.holding(h) || swing.is_some_and(|s| s.hand == h) {
                     continue;
                 }

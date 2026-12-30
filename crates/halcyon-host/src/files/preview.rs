@@ -100,8 +100,10 @@ pub fn is_small_text(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LOOK_INTO) && std::fs::read(path).is_ok_and(|b| super::sheet::is_text(&b))
 }
 
-/// So much of a text is in the large preview, bytes.
-const PAGE: usize = 64 << 10;
+/// So much of a text is in the large preview at most, bytes, and the module gets it in parts of
+/// about this size, as reading one must not hold up a frame.
+const PAGE: usize = 4 << 20;
+const PART: usize = 64 << 10;
 
 /// The beginning of a text file; none if it is something else.
 fn text_page(path: &Path) -> Option<TextPage> {
@@ -128,8 +130,25 @@ fn text_page(path: &Path) -> Option<TextPage> {
     let text = if whole { text } else { text.rfind('\n').map_or(text, |end| &text[..end]) };
     let markdown = matches!(&extension(path)[..], "md" | "markdown");
     let blocks = if markdown { super::markdown::read(text) } else { halcyon_ui::doc::plain(&text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")) };
-    let more = (!whole).then(|| format!("The first 64 kB of {}. Take the file out to see more", human(meta.len())));
-    Some(TextPage { blocks, more })
+    let more = (!whole).then(|| format!("The first {} of {}", human(PAGE as u64), human(meta.len())));
+    Some(TextPage { parts: parts(&blocks), more })
+}
+
+/// As JSON lists. There is at least one, if only an empty one.
+fn parts(blocks: &[Block]) -> Vec<String> {
+    let mut out = vec!["[".to_string()];
+    for b in blocks {
+        let Ok(b) = serde_json::to_string(b) else { continue };
+        let part = out.last_mut().unwrap();
+        if part.len() > 1 && part.len() + b.len() > PART {
+            out.push("[".into());
+        } else if part.len() > 1 {
+            part.push(',');
+        }
+        out.last_mut().unwrap().push_str(&b);
+    }
+    out.iter_mut().for_each(|p| p.push(']'));
+    out
 }
 
 /// What to read for an object.
@@ -155,7 +174,8 @@ pub enum Found {
 
 /// The beginning of a text, ready to be laid out.
 pub struct TextPage {
-    pub blocks: Vec<Block>,
+    /// Its blocks, as lists in JSON.
+    pub parts: Vec<String>,
     /// What stands below it, if that isn't all.
     pub more: Option<String>,
 }

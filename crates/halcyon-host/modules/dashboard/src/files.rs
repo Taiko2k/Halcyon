@@ -716,11 +716,18 @@ struct Image {
 /// On the card that a text is shown on, px: beside and above it, and where it fades out.
 const TEXT_PAD: [f32; 2] = [32.0, 26.0];
 const TEXT_FADE: f32 = 48.0;
+/// Scrolled for so long, ms, a text goes faster and faster, up to this factor. A pause so long ends it.
+const RUSH_AFTER_MS: f32 = 1000.0;
+const RUSH: f32 = 30.0;
+const RUSH_PAUSE_MS: f32 = 60.0;
 
 /// The host's `PreviewText` signal.
 #[derive(Deserialize)]
 struct Text {
     id: u64,
+    /// The first one begins it, and the others go on.
+    #[serde(default)]
+    part: usize,
     blocks: Vec<Block>,
     more: Option<String>,
 }
@@ -835,6 +842,8 @@ pub struct Preview {
     text: Option<Written>,
     /// The text is to be drawn again.
     moved_text: bool,
+    /// Its scrolling: which way, for how long, and since when not, ms.
+    rush: (f32, f32, f32),
     rebuild: bool,
     sent: Option<Pose>,
     /// How far it is on its way from the side to the middle, 0 to 1.
@@ -863,7 +872,7 @@ impl Default for Preview {
     fn default() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
         Self {
-            ui, file: None, text: None, moved_text: false, rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
+            ui, file: None, text: None, moved_text: false, rush: (0.0, 0.0, 0.0), rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
             size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, moved: None,
         }
     }
@@ -921,6 +930,8 @@ impl Preview {
 
     pub fn advance(&mut self, dt_ms: f32) {
         self.ui.advance_motion(dt_ms);
+        // How long it has been scrolled without a pause.
+        (self.rush.1, self.rush.2) = if self.rush.2 > RUSH_PAUSE_MS { (0.0, self.rush.2) } else { (self.rush.1 + dt_ms, self.rush.2 + dt_ms) };
         let Some(f) = &self.file else {
             (self.way, self.size_light) = (0.0, 0.0);
             return;
@@ -964,6 +975,13 @@ impl Preview {
             blocks.push(of(doc::Kind::Rule));
             blocks.push(of(doc::Kind::Text(vec![doc::Span { text: more, struck: false, ..Default::default() }])));
         }
+        if t.part > 0 {
+            if let Some(w) = self.text.as_mut().filter(|w| w.id == t.id) {
+                w.doc.extend(blocks);
+                self.moved_text = true;
+            }
+            return Ok(());
+        }
         let mut doc = Doc::new(blocks, doc_style(), LARGE_PICTURE[0] - 2.0 * TEXT_PAD[0]);
         doc.reach(&mut self.ui.fonts, LARGE_PICTURE[1] * 1.5);
         self.text = Some(Written { id: t.id, doc, empty, scroll: 0.0 });
@@ -980,6 +998,13 @@ impl Preview {
         if self.written().is_none() {
             return;
         }
+        // Held for longer it goes faster, as a long text would never end.
+        let way = dy.signum();
+        if way != self.rush.0 {
+            self.rush = (way, 0.0, 0.0);
+        }
+        self.rush.2 = 0.0;
+        let dy = dy * (1.0 + ((self.rush.1 - RUSH_AFTER_MS).max(0.0) / 1000.0 * 2.0).powi(2)).min(RUSH);
         let t = self.text.as_mut().unwrap();
         let view = LARGE_PICTURE[1] - 2.0 * TEXT_PAD[1];
         t.doc.reach(&mut self.ui.fonts, t.scroll + dy + 2.0 * view);
@@ -1116,6 +1141,11 @@ impl Preview {
         if self.rebuild {
             self.build();
         }
+        // Wherever the laser is.
+        if let PointerKind::Scroll { dy, .. } = kind {
+            self.scroll_text(dy);
+            return;
+        }
         if kind == PointerKind::Down(Button::Grip) {
             self.begin_grab(hand, (x, y), frame, poses, now_ns);
             return;
@@ -1183,7 +1213,6 @@ impl Preview {
                 }
                 _ => {}
             },
-            PointerKind::Scroll { dy, .. } => self.scroll_text(dy),
             _ => {}
         }
         for e in events {
@@ -1966,6 +1995,28 @@ mod tests {
         point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: 1e6 }, None);
         assert!(p.text.as_ref().unwrap().doc.whole());
         assert_eq!(click(&mut p, middle(card)), ["back"]);
+        // Held for long, it goes faster; after a pause it doesn't.
+        point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: -1e6 }, None);
+        let mut steps = |p: &mut Preview, n: usize| {
+            let was = p.text.as_ref().unwrap().scroll;
+            for _ in 0..n {
+                p.advance(11.0);
+                point(p, (-1.0, -1.0), PointerKind::Scroll { dx: 0.0, dy: 1.0 }, None);
+            }
+            p.text.as_ref().unwrap().scroll - was
+        };
+        assert_eq!(steps(&mut p, 50), 50.0);
+        assert!(steps(&mut p, 200) > 600.0);
+        (0..10).for_each(|_| p.advance(11.0));
+        point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: -1e6 }, None);
+        assert_eq!(steps(&mut p, 50), 50.0);
+        // More of it comes later, and what belongs to another text doesn't.
+        let more = |id: u64| json!({ "id": id, "part": 1, "blocks": [line(300), line(301)], "more": null }).to_string();
+        let (whole, at) = (p.text.as_ref().unwrap().doc.about(), p.text.as_ref().unwrap().scroll);
+        p.set_text(&more(9)).unwrap();
+        assert_eq!(p.text.as_ref().unwrap().doc.about(), whole);
+        p.set_text(&more(1)).unwrap();
+        assert!(p.text.as_ref().unwrap().doc.about() > whole && p.text.as_ref().unwrap().scroll == at);
         // Another file has none, or its own.
         p.set_file(&large(true, json!({ "text": 2 }))).unwrap();
         settle(&mut p);

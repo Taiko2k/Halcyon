@@ -134,6 +134,11 @@ impl Doc {
         Self { blocks, style, width, laid: Vec::new() }
     }
 
+    /// What comes after what is there already.
+    pub fn extend(&mut self, blocks: impl IntoIterator<Item = Block>) {
+        self.blocks.extend(blocks);
+    }
+
     /// As far as it is laid out.
     pub fn height(&self) -> f32 {
         self.laid.last().map_or(0.0, |l| l.bottom)
