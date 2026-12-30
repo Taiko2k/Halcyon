@@ -476,7 +476,8 @@ impl Worker {
                 }
                 Err(e) if unreadable(&e) => {
                     self.past.truncate(start);
-                    log::warn!("[agent] local: {e}");
+                    // The error can quote the call, and so what was asked.
+                    log::warn!("[agent] local: no tool call could be read; given up");
                     return Err("I couldn't put that into a valid request. Try it with fewer files, or in other words.".into());
                 }
                 Err(e) => {

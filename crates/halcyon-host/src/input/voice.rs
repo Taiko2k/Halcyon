@@ -339,7 +339,8 @@ impl VoiceCtl {
         if self.cur.is_some() {
             return;
         }
-        log::info!("[voice] start {:?} -> {:?} (snapshot {})", job.mode, job.label, job.snapshot);
+        // The label can be a window's title.
+        log::info!("[voice] start {:?} (snapshot {})", job.mode, job.snapshot);
         self.label = job.label.clone();
         self.text.clear();
         self.note = std::mem::take(&mut self.notice);
@@ -484,12 +485,8 @@ impl VoiceCtl {
                 VoiceEvent::Transcribing | VoiceEvent::Stats { .. } => {}
                 VoiceEvent::Text(t) => {
                     let job = self.queue.pop_front();
-                    // Keep dictated file names and contents out of the log.
-                    match &job {
-                        Some(Job { target: Target::Name(_) | Target::Sheet { .. }, .. }) => log::info!("[voice] text for a file object"),
-                        Some(Job { agent: Some(crate::agent::Backend::Local), .. }) => log::info!("[voice] text for the local agent"),
-                        _ => log::info!("[voice] text: {t:?}"),
-                    }
+                    // What was said is never logged, whoever it is for.
+                    log::info!("[voice] {} characters heard", t.chars().count());
                     if let Some(job) = job {
                         self.text = t.clone();
                         self.label = job.label.clone();
