@@ -98,6 +98,12 @@ const LARGE_NEAR: f32 = 0.025;
 /// From the head to the dashboard's curve, about: what is nearer is made smaller, to look the same.
 const LARGE_FROM: f32 = 1.5;
 const LARGE_SMALLER: f32 = 1.0 - LARGE_NEAR / LARGE_FROM;
+/// In the middle it looks so much larger than at the side: it is nearer by that.
+const CENTER_SIZE: f32 = 1.3;
+/// So long is the way there (`BACK_S` in the host's files/browser.rs).
+const SWING_MS: f32 = 350.0;
+/// When a picture of another shape comes in, it moves to the middle by this part each ms.
+const SETTLE: f32 = 0.012;
 /// The dashboard's height that is level with the eyes, m.
 const EYES: f32 = 0.28;
 
@@ -112,6 +118,9 @@ struct Item {
     image: Option<String>,
     /// It is in a hand.
     out: bool,
+    /// Its preview is in the middle.
+    #[serde(default)]
+    selected: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -486,6 +495,9 @@ impl FilePage {
                 if self.list.target.as_deref() == Some(&format!("i{i}")[..]) {
                     cell = cell.border(3.0, glow).fill(ui.fill("hover_fill"));
                 }
+                if item.selected {
+                    cell = cell.border(2.0, ui.color("rail_icon_active")).fill(ui.fill("hover_fill_strong"));
+                }
                 let cell = ui.add(sheet, cell);
                 let top = ui.add(cell, Div::new().size(PICTURE, PICTURE).no_shrink().center());
                 let left = if item.out { OUT } else { 1.0 };
@@ -692,6 +704,8 @@ struct File {
     film: bool,
     part: f32,
     length: Option<String>,
+    /// It is selected: the preview is in the middle, or on its way there.
+    center: bool,
 }
 
 /// The large preview: the picture of a file, or its icon, and what is known about it.
@@ -700,13 +714,23 @@ pub struct Preview {
     file: Option<File>,
     rebuild: bool,
     sent: Option<Pose>,
+    /// How far it is on its way from the side to the middle, 0 to 1.
+    way: f32,
+    /// The middle of the picture and its text from that of the panel, px: where it is, and where it is to go.
+    offset: glam::Vec2,
+    offset_to: glam::Vec2,
 }
 
 impl Default for Preview {
     fn default() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
-        Self { ui, file: None, rebuild: true, sent: None }
+        Self { ui, file: None, rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO }
     }
+}
+
+/// About where the user looks from, for the middle of the page.
+fn eyes(page: glam::Vec3) -> glam::Vec3 {
+    glam::Vec3::new(page.x, EYES, page.z + LARGE_FROM)
 }
 
 impl Preview {
@@ -717,6 +741,20 @@ impl Preview {
 
     pub fn resend(&mut self) {
         (self.sent, self.rebuild) = (None, true);
+    }
+
+    pub fn advance(&mut self, dt_ms: f32) {
+        let Some(f) = &self.file else {
+            self.way = 0.0;
+            return;
+        };
+        let step = dt_ms / SWING_MS;
+        self.way = (self.way + if f.center { step } else { -step }).clamp(0.0, 1.0);
+        let part = if self.way > 0.0 { (dt_ms * SETTLE).min(1.0) } else { 1.0 };
+        self.offset += (self.offset_to - self.offset) * part;
+        if self.offset.distance(self.offset_to) < 0.5 {
+            self.offset = self.offset_to;
+        }
     }
 
     pub fn set_file(&mut self, json: &str) -> Result<(), String> {
@@ -744,16 +782,17 @@ impl Preview {
             let k = (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h);
             (i, i.w * k, i.h * k)
         });
-        if let Some((image, w, h)) = picture {
+        let shown = if let Some((image, w, h)) = picture {
             // Images are fitted into the middle of a square.
             let long = w.max(h);
             let frame = ui.add(area, Div::new().size(w, h).no_shrink().clip().radius(long * LARGE_CORNER));
             let middle = ui.add(frame, Div::new().abs(Some((w - long) * 0.5), Some((h - long) * 0.5), None, None).size(long, long));
             ui.icon(middle, &image.id, long, image.hidden.then_some("#00000000"));
+            frame
         } else {
             // One that is still being read shows nothing, instead of an icon for a moment.
-            ui.icon(area, &f.icon, LARGE_ICON, Some(if f.pending { "#00000000" } else { &f.tint }));
-        }
+            ui.icon(area, &f.icon, LARGE_ICON, Some(if f.pending { "#00000000" } else { &f.tint }))
+        };
         // Always there, so that nothing moves when a film starts.
         let w = picture.map_or(LARGE_ICON, |p| p.1);
         let line = ui.add(column, Div::new().size(w, 3.0).no_shrink().margin_xy(0.0, LARGE_STEP));
@@ -778,9 +817,36 @@ impl Preview {
         let facts: Vec<&str> = [&f.label, length, &f.size, day].into_iter().filter(|s| !s.is_empty()).collect();
         let style = TextStyle { color: ui.text_style("row_title").color.with_alpha(0.92), weight: 500, size: LARGE_FACTS, ..ui.text_style("help") };
         ui.label_styled(text, &facts.join("  ·  "), style, 0.0, false);
+        ui.layout();
+        if let Some(r) = crate::model::hull([shown, text].map(|id| ui.rect(id)).into_iter()) {
+            self.offset_to = glam::Vec2::new(r.x + r.w * 0.5 - LARGE[0] * 0.5, r.y + r.h * 0.5 - LARGE[1] * 0.5);
+        }
+        if self.way == 0.0 {
+            self.offset = self.offset_to;
+        }
     }
 
-    fn pose(frame: &MainFrame) -> Pose {
+    /// From the middle of the panel to that of what it shows, m.
+    fn shift(&self) -> glam::Vec3 {
+        glam::Vec3::new(self.offset.x, -self.offset.y, 0.0) * MM * LARGE_SMALLER
+    }
+
+    /// Before the middle of the page, facing the user, with what it shows in its middle.
+    fn center(&self, frame: &MainFrame) -> glam::Vec3 {
+        let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
+        let eyes = eyes(page);
+        eyes + (page - eyes).normalize() * LARGE_FROM / CENTER_SIZE - self.shift()
+    }
+
+    fn pose(&self, frame: &MainFrame) -> Pose {
+        let side = Self::side(frame);
+        // It starts and stops gently.
+        let way = self.way * self.way * (3.0 - 2.0 * self.way);
+        let pos = glam::Vec3::from_array(side.pos).lerp(self.center(frame), way);
+        Pose { pos: pos.to_array(), rot: glam::Quat::from_rotation_y(LARGE_YAW * (1.0 - way)).to_array() }
+    }
+
+    fn side(frame: &MainFrame) -> Pose {
         let anchor = frame.attach(frame.left() + FILE_SHORTCUTS_RIGHT_PX * MM, frame.top() - EDGE * MM, glam::Vec2::ZERO, 0.0, 0.0);
         let half = (LARGE[0] * 0.5 - LARGE_PAD[0]) * MM * LARGE_SMALLER;
         let (sin, cos) = LARGE_YAW.sin_cos();
@@ -800,7 +866,7 @@ impl Preview {
         if self.rebuild {
             self.build();
         }
-        let pose = Self::pose(frame);
+        let pose = self.pose(frame);
         let placement = Placement::Anchor(pose);
         let display = self.ui.update().cloned().or_else(|| self.sent.is_none().then(|| self.ui.current().cloned()).flatten());
         match display {
@@ -951,7 +1017,7 @@ mod tests {
         p.set_file(r##"{"name":"a.png","label":"PNG","icon":"file:image","tint":"#80D6B0","image":{"id":"cover:1","w":960,"h":640}}"##).unwrap();
         p.output(&frame, &mut out);
         assert!(matches!(&out.panels[..], [PanelUpdate::Set { id: PREVIEW, desc }] if !desc.interactive));
-        let pose = Preview::pose(&frame);
+        let pose = Preview::side(&frame);
         let edge = glam::Vec3::from(pose.pos)
             + glam::Quat::from_array(pose.rot) * glam::Vec3::X * (LARGE[0] * 0.5 - LARGE_PAD[0]) * MM * LARGE_SMALLER;
         let shortcut = frame.point(frame.left() + FILE_SHORTCUTS_RIGHT_PX * MM, frame.top());
@@ -1023,6 +1089,56 @@ mod tests {
         p.ui.layout();
         let t = p.ui.rect(tag);
         assert_ne!(p.ui.hit_test(t.x + t.w * 0.5, t.y + t.h * 0.5), Some(tag));
+    }
+
+    #[test]
+    fn a_selected_file_swings_to_the_middle_and_back() {
+        let frame = MainFrame::default();
+        let file = |center: bool, w: u32, h: u32| format!(r##"{{"name":"a.png","label":"PNG","icon":"file:image","tint":"#80D6B0","center":{center},"image":{{"id":"cover:1","w":{w},"h":{h}}}}}"##);
+        let mut p = Preview::default();
+        p.set_file(&file(false, 640, 360)).unwrap();
+        p.advance(11.0);
+        p.output(&frame, &mut Output::default());
+        let side = p.sent.unwrap();
+        p.set_file(&file(true, 640, 360)).unwrap();
+        let mut before = side.pos;
+        for _ in 0..40 {
+            p.advance(11.0);
+            let mut out = Output::default();
+            p.output(&frame, &mut out);
+            let now = p.sent.unwrap().pos;
+            assert!(now[0] >= before[0] && now[2] >= before[2] - 1e-6, "always further");
+            assert!(now[0] - before[0] < 0.1, "and never by a jump");
+            assert!(out.panels.iter().all(|u| !matches!(u, PanelUpdate::Set { .. })), "it is the same panel");
+            before = now;
+        }
+        // What is in it is before the middle of the page as the eyes see it, whatever its shape.
+        for (w, h) in [(640, 360), (300, 900)] {
+            p.set_file(&file(true, w, h)).unwrap();
+            for _ in 0..200 {
+                p.output(&frame, &mut Output::default());
+                p.advance(11.0);
+            }
+            let pose = p.sent.unwrap();
+            let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
+            let eyes = eyes(page);
+            let at = glam::Vec3::from_array(pose.pos) + p.shift() - eyes;
+            assert!(at.normalize().distance((page - eyes).normalize()) < 0.002, "{at}");
+            // The host bends the dashboard on a radius of 3 m, and with that the preview at the side.
+            let was = glam::Vec3::from_array(side.pos) + glam::Quat::from_array(side.rot) * p.shift();
+            let (sin, cos) = ((was.x - page.x) / 3.0).sin_cos();
+            let was = glam::Vec3::new(page.x + (3.0 - was.z + page.z) * sin, was.y, page.z + 3.0 - (3.0 - was.z + page.z) * cos) - eyes;
+            let larger = was.length() / at.length();
+            assert!((1.15..1.45).contains(&larger), "a little larger than at the side: {larger}");
+            assert!(glam::Quat::from_array(pose.rot).angle_between(glam::Quat::IDENTITY) < 1e-3);
+        }
+        p.set_file(&file(false, 640, 360)).unwrap();
+        for _ in 0..40 {
+            p.output(&frame, &mut Output::default());
+            p.advance(11.0);
+        }
+        p.output(&frame, &mut Output::default());
+        assert_eq!(p.sent.unwrap(), side);
     }
 
     #[test]

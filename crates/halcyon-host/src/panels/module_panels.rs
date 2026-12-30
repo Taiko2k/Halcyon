@@ -56,6 +56,9 @@ const PREVIEW: PanelId = crate::files::browser::PREVIEW;
 pub const DRAWER: PanelId = PanelId(32);
 /// Opacity of the system icons and Files shortcuts behind a fully open preview.
 const COVERED: f32 = 0.15;
+/// What is left of the file manager behind a preview in the middle, and how long it takes to dim.
+const DIMMED: f32 = 0.25;
+const DIM: Duration = Duration::from_millis(250);
 /// The dashboard's media bars: they come and go with their players.
 pub(super) const MEDIA: [PanelId; 3] = [PanelId(8), PanelId(9), PanelId(10)];
 /// The dashboard's keyboard button and the slider below the main window.
@@ -289,6 +292,10 @@ pub struct ModulePanels {
     pub small_in_scene: bool,
     /// How far the icons have faded behind the preview (0 to 1), and when that was so.
     covered: (f32, Option<Instant>),
+    /// The large preview is in the middle, over the file manager and no longer over the icons; and how
+    /// far that is dimmed for it.
+    pub enlarged: bool,
+    dimmed: f32,
     /// The moving pictures on them.
     pub films: super::film::Films,
     format: vk::Format,
@@ -361,6 +368,8 @@ impl ModulePanels {
             map: BTreeMap::new(),
             small_in_scene: false,
             covered: (0.0, None),
+            enlarged: false,
+            dimmed: 0.0,
             films: Default::default(),
             format,
             drawing: Vec::new(),
@@ -401,10 +410,12 @@ impl ModulePanels {
 
     /// Fade the icons while the preview is present, even if the Files page is currently closed.
     fn cover_icons(&mut self, retained: &Retained, now: Instant) {
-        let covers = self.dashboard_curve.is_some_and(|(module, _)| retained.panels.contains_key(&(module, PREVIEW)));
+        let covers = !self.enlarged && self.dashboard_curve.is_some_and(|(module, _)| retained.panels.contains_key(&(module, PREVIEW)));
         let dt = self.covered.1.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let step = if covers { dt / FADE_IN.as_secs_f32() } else { -dt / FADE_OUT.as_secs_f32() };
         self.covered = ((self.covered.0 + step).clamp(0.0, 1.0), Some(now));
+        let step = dt / DIM.as_secs_f32();
+        self.dimmed = (self.dimmed + if self.enlarged { step } else { -step }).clamp(0.0, 1.0);
     }
 
     /// Redraws the panels that were removed a moment ago, fainter each time, and drops them after.
@@ -477,8 +488,11 @@ impl ModulePanels {
             let fades = self.fades(*k);
             let born = self.map.get(k).filter(|s| s.dying.is_none()).map_or(now, |s| s.born);
             // At least a trace on the first frame: it is submitted as soon as it exists.
-            let opacity = if fades {
-                fade_in(now.duration_since(born) + Duration::from_millis(8))
+            let there = if fades { fade_in(now.duration_since(born) + Duration::from_millis(8)) } else { 1.0 };
+            let opacity = if k.1 == FILES_PAGE && dashboard.is_some() {
+                there * (1.0 - (1.0 - DIMMED) * self.dimmed)
+            } else if fades {
+                there
             } else if k.1 == DASHBOARD_RAIL && dashboard.is_some() {
                 covered_opacity
             } else if k.0 == crate::files::MODULE {
@@ -487,7 +501,7 @@ impl ModulePanels {
                 1.0
             };
             let shortcut_opacity = if k.1 == FILES_PAGE && dashboard.is_some() { covered_opacity } else { 1.0 };
-            let grow = if fades && k.1 != PREVIEW { GROW_FROM + (1.0 - GROW_FROM) * opacity } else { 1.0 };
+            let grow = if fades && k.1 != PREVIEW { GROW_FROM + (1.0 - GROW_FROM) * there } else { 1.0 };
             let size = (p.desc.width_m, p.height_m());
             let has_size = size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0;
             if let Some(s) = self.map.get_mut(k) {

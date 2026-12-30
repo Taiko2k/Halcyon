@@ -7,6 +7,9 @@
 //! file hangs at its end, and past the border it is an object in the hand. Let go over the page it
 //! goes into the folder under the laser, let go in the air it is an object of its own.
 //!
+//! A click on a file selects it: the large preview comes to the middle, over the page, and the next
+//! click on the page, wherever, does nothing but send it back.
+//!
 //! Also the large preview in front of the system icons ([`PREVIEW_SIGNAL`]), which others may
 //! use while any page is open.
 
@@ -72,6 +75,9 @@ const AGAIN_S: f64 = 0.5;
 const SLOW_S: f64 = 0.4;
 /// The preview stays while the laser goes from one file to the next, s.
 const BETWEEN_S: f64 = 0.15;
+/// It swings back to the side in this time, and shows the same file until it is there, s (`SWING_MS` in
+/// the dashboard's files.rs).
+const BACK_S: f64 = 0.35;
 /// The large picture is read once the laser stays on a file, s.
 const LARGE_S: f64 = 0.12;
 /// Pictures are dropped once the page no longer shows them, s.
@@ -367,6 +373,11 @@ pub(super) struct Browser {
     /// A laser is on the drawer of gizmos.
     on_drawer: bool,
     press: Option<Press>,
+    /// The file whose preview is in the middle, and one whose preview is on its way back until then.
+    selected: Option<PathBuf>,
+    returning: Option<(PathBuf, f64)>,
+    /// The trigger is held on the page behind it.
+    closing: bool,
     /// What a drop would go to, and files that have an object in the room, as the page shows them.
     aimed: Option<(On, Action)>,
     out: Vec<PathBuf>,
@@ -434,6 +445,9 @@ impl Browser {
             spots: [None; 2],
             on_drawer: false,
             press: None,
+            selected: None,
+            returning: None,
+            closing: false,
             aimed: None,
             out: Vec::new(),
             dragged: None,
@@ -483,8 +497,20 @@ impl Browser {
         self.loader.want(PAGE, Vec::new());
     }
 
+    fn select(&mut self, file: PathBuf) {
+        (self.selected, self.returning, self.news) = (Some(file), None, [true; 2]);
+    }
+
+    fn unselect(&mut self, now: f64) {
+        self.closing = false;
+        if let Some(file) = self.selected.take() {
+            (self.returning, self.news) = (Some((file, now + BACK_S)), [true; 2]);
+        }
+    }
+
     /// Goes to a folder; where it was before is for the caller to note.
     fn show(&mut self, folder: PathBuf, start: usize, now: f64) {
+        self.unselect(now);
         self.forget_pictures(now);
         self.crumbs = crumbs(&folder, self.home.as_deref());
         (self.folder, self.start, self.window) = (folder, start, start..start + FIRST);
@@ -554,6 +580,8 @@ impl Browser {
         self.open = open;
         if !open {
             self.forget_pictures(now);
+            self.unselect(now);
+            self.returning = None;
             (self.watcher, self.press, self.spots) = (None, None, [None; 2]);
             self.rows.clear();
             return;
@@ -582,6 +610,10 @@ impl Browser {
         }
         self.old.extend(had.into_values().filter_map(|r| if let Picture::Ready { id, .. } = r.picture { Some((now, id)) } else { None }));
         (self.rows, self.problem) = (new, problem);
+        if self.selected.as_ref().is_some_and(|s| !self.rows.iter().any(|r| r.entry.path == *s)) {
+            self.unselect(now);
+            self.returning = None;
+        }
         self.generation += 1;
         self.news[0] = true;
         self.want();
@@ -665,7 +697,9 @@ impl Browser {
         self.wanted[PreviewOwner::Browser as usize] = hovered;
         // Nobody's preview is in front of a drawer that is being used.
         let free = self.seen && (!self.on_drawer || self.dragged.is_some());
-        let want = self.wanted.iter().flatten().next().filter(|_| free).cloned();
+        self.returning.take_if(|r| now >= r.1);
+        let held = self.selected.as_ref().or(self.returning.as_ref().map(|r| &r.0)).filter(|_| self.seen);
+        let want = held.or(self.wanted.iter().flatten().next().filter(|_| free)).cloned();
         self.film.step(want.as_deref().filter(|f| matches!(preview::kind(f), Kind::Video | Kind::Audio)), now, self.quiet, stores);
         let files = want.is_some();
         match want {
@@ -772,7 +806,7 @@ impl Browser {
             let sub = r.bytes.map(preview::human).or_else(|| r.changed.map(|t| date(t, false))).unwrap_or_default();
             json!({
                 "name": r.entry.name, "sub": sub, "folder": r.entry.kind == Kind::Folder, "icon": r.entry.kind.icon(), "tint": hex(r.entry.kind),
-                "image": image, "out": self.out.contains(&r.entry.path),
+                "image": image, "out": self.out.contains(&r.entry.path), "selected": self.selected.as_ref() == Some(&r.entry.path),
             })
         }).collect();
         json!({
@@ -818,6 +852,7 @@ impl Browser {
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
             "icon": l.about.kind.icon(), "tint": hex(l.about.kind),
             "image": self.mark().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
+            "center": self.selected.as_ref() == Some(&l.file),
             "film": matches!(l.about.kind, Kind::Video | Kind::Audio), "part": l.film.as_ref().map_or(0.0, |f| f.part),
             // Empty: it will never be known.
             "length": l.film.as_ref().map(|f| f.seconds.map(super::look::player::time).unwrap_or_default()).or_else(|| l.failed.then(String::new)),
@@ -857,7 +892,7 @@ impl Browser {
     }
 
     pub(super) fn drop_press(&mut self) {
-        (self.press, self.spots) = (None, [None; 2]);
+        (self.press, self.closing, self.spots) = (None, false, [None; 2]);
     }
 }
 
@@ -888,14 +923,22 @@ impl Files {
     /// A hand's laser is on the page here; `object`: the id of what it is on there.
     pub fn on_page(&mut self, hand: usize, object: Option<&str>, px: (f32, f32), at: Vec3, rot: Quat) {
         let b = &mut self.browser;
+        // What is behind the preview in the middle can't be meant.
+        let object = object.filter(|_| b.selected.is_none());
         b.spots[hand] = b.open.then(|| Spot { on: On::parse(object, b.generation, b.visit), px, at, rot });
     }
 
     /// Whether what this hand's laser is on lights up there. With both on the page only one does:
     /// the one that was clicked with last.
+    /// Nothing does while a preview is in the middle.
     pub fn has_page(&self, hand: usize) -> bool {
         let other = 1 - hand;
-        self.clicked != other || self.browser.spots[other].is_none() || self.carries(other)
+        !self.enlarged() && (self.clicked != other || self.browser.spots[other].is_none() || self.carries(other))
+    }
+
+    /// The large preview is in the middle, and the page behind it is to be dim.
+    pub fn enlarged(&self) -> bool {
+        self.browser.selected.is_some()
     }
 
     /// Once per frame, after the lasers: what is dragged follows, and the page learns what a drop
@@ -1099,6 +1142,10 @@ impl Files {
         }
         let since = self.now;
         let b = &mut self.browser;
+        if b.selected.is_some() && b.spots[hand].is_some() {
+            b.closing = true;
+            return true;
+        }
         let Some(Spot { on: On::Item(i), px, at, rot }) = b.spots[hand] else { return false };
         if since - b.entered < SECOND_CLICK {
             return false;
@@ -1139,7 +1186,7 @@ impl Files {
 
     pub fn open_page_menu(&mut self, hand: usize, object: Option<&str>, at: Vec3, rot: Quat) -> bool {
         let b = &self.browser;
-        if !b.open || self.holding(hand) {
+        if !b.open || b.selected.is_some() || self.holding(hand) {
             return false;
         }
         let On::Item(i) = On::parse(object, b.generation, b.visit) else { return false };
@@ -1189,11 +1236,20 @@ impl Files {
         log::info!("[files] object {out} comes out of the file manager");
     }
 
-    /// The trigger came up without a drag: a folder opens. A file has its menu only when it is held.
+    /// The trigger came up without a drag: a folder opens, and the preview of a file comes to the middle
+    /// or goes back. A file has its menu only when it is held.
     /// False: it was not pressed on the page.
     pub(super) fn click_page(&mut self) -> bool {
+        if self.browser.closing {
+            self.browser.unselect(self.now);
+            self.feel.push(Feel::Click(self.clicked));
+            return true;
+        }
         let Some(p) = self.browser.press.take() else { return false };
-        if p.entry.kind == Kind::Folder {
+        if p.entry.kind != Kind::Folder {
+            self.browser.select(p.entry.path);
+            self.feel.push(Feel::Click(p.hand));
+        } else {
             self.browser.go(p.entry.path, self.now);
             self.browser.entered = self.now;
             self.feel.push(Feel::Click(p.hand));
@@ -1536,6 +1592,7 @@ mod tests {
         assert!(r.page()["items"].as_array().unwrap().is_empty());
         r.press("new.txt");
         r.files.released(r.now, false, None);
+        r.files.browser.unselect(r.now);
         r.on = Some(format!("files:i:{}:4000", r.files.browser.generation));
         r.frame();
         assert!(!r.files.start_drag(1, r.now), "there is no such file");
@@ -1576,7 +1633,10 @@ mod tests {
         let mut r = Rig::new("menu");
         r.press("new.txt");
         r.release();
-        assert!(r.files.menu.is_none() && r.files.objects.is_empty(), "a click does nothing");
+        assert!(r.files.menu.is_none() && r.files.objects.is_empty(), "a click opens no menu");
+        r.press("new.txt");
+        r.release();
+        assert!(!r.files.enlarged());
         r.hold("new.txt");
         let (id, _) = r.files.menu.as_ref().unwrap();
         let o = &r.files.objects[id];
@@ -2013,6 +2073,62 @@ mod tests {
             r.files.browser.frame_large(&icons, &stores, now);
             assert_eq!(name(&r), wanted);
         }
+    }
+
+    #[test]
+    fn a_click_brings_the_preview_to_the_middle_and_another_one_sends_it_back() {
+        let mut r = Rig::new("select");
+        let shown = |r: &Rig| (r.files.browser.large_json()["name"].as_str().unwrap_or("").to_string(), r.files.browser.large_json()["center"] == json!(true));
+        let marked = |r: &Rig| r.page()["items"].as_array().unwrap().iter().filter(|i| i["selected"] == json!(true)).count();
+        r.press("new.txt");
+        r.release();
+        assert_eq!((shown(&r), marked(&r)), (("new.txt".into(), true), 1));
+        // Whatever the laser is on, and a loaded gun, change nothing.
+        r.point(Some(r.item("old.txt")));
+        r.files.show_preview(PreviewOwner::Gun, Some(r.home("old.txt")));
+        r.point(None);
+        (0..40).for_each(|_| r.frame());
+        assert_eq!(shown(&r), ("new.txt".into(), true));
+        assert!(!r.files.has_page(1) && !r.files.press_page(1), "off the page a press is for others");
+        r.files.show_preview(PreviewOwner::Gun, None);
+
+        // On a folder, held long and moved far: it opens nothing, and there is no menu and no drag.
+        let folder = r.files.browser.folder.clone();
+        let music = r.item("Music");
+        r.point(Some(music.clone()));
+        assert!(!r.files.open_page_menu(1, Some(&music), TIP, Quat::IDENTITY));
+        assert!(r.files.start_drag(1, r.now));
+        r.px += 90.0;
+        (0..60).for_each(|_| r.frame());
+        assert!(r.files.menu.is_none() && r.files.objects.is_empty() && r.files.enlarged());
+        r.release();
+        assert_eq!((r.files.enlarged(), &r.files.browser.folder), (false, &folder));
+        assert_eq!((shown(&r), marked(&r)), (("new.txt".into(), false), 0), "the same file on its way back");
+        r.point(Some(r.item("old.txt")));
+        (0..40).for_each(|_| r.frame());
+        assert_eq!(shown(&r), ("old.txt".into(), false), "as before");
+        r.press("Music");
+        r.release();
+        assert!(r.files.browser.folder.ends_with("Music"));
+    }
+
+    #[test]
+    fn a_selected_file_that_goes_takes_its_preview_with_it() {
+        let mut r = Rig::new("select-gone");
+        r.press("new.txt");
+        r.release();
+        r.on = None;
+        std::fs::remove_file(r.home("new.txt")).unwrap();
+        r.until(|f| !f.enlarged() && f.browser.large.is_none());
+        r.press("old.txt");
+        r.release();
+        assert!(r.files.enlarged());
+        let visit = r.files.browser.visit;
+        r.files.page_call("files.go", &json!({ "visit": visit, "to": "p0" }).to_string()).unwrap();
+        assert!(!r.files.enlarged(), "another folder");
+        r.until(|f| !f.browser.unread);
+        r.files.show_page(false);
+        assert!(!r.files.enlarged());
     }
 
     #[test]

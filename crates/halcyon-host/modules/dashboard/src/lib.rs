@@ -971,6 +971,7 @@ impl Module for Dashboard {
         self.games.advance_motion(u.dt_ms);
         self.gizmos.advance_motion(u.dt_ms);
         self.pages.advance_motion(u.dt_ms);
+        self.preview.advance(u.dt_ms);
         self.extra.page.advance_motion(u.dt_ms);
         let mut out = Output::default();
         for ev in &u.events {

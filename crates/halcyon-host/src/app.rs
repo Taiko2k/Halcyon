@@ -3425,6 +3425,7 @@ fn run_inner(
             }
         }
         mpanels.only_window_controls = !visible;
+        mpanels.enlarged = files.enlarged();
         mpanels.set_views(eye_extent, views.map(|v| v.fov));
         mpanels.dashboard_curve = dashboard_module.map(|id| (id, curve_radius));
         mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && windows_on, now_i)?;

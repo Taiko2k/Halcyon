@@ -348,6 +348,7 @@ the room. `halcyonctl aim button:N,0` aims at play, `button:N,40` at 40 percent 
 - [ ] Open a second one: the first pauses. Close the dashboard: silence.
 - [ ] In a folder of music in the file manager, songs with a cover in them show it, in the list and in the large preview; the others keep the note icon. A song held in the hand shows it too.
 - [ ] The launcher's window in the dashboard has its normal size, sharp and not stretched, also while going through its pages and as devices come and go.
+- [ ] Click a file in the file manager: it is marked, its preview swings to the middle and gets a little larger, and the file manager behind it goes dim. The next click on the page, wherever, only sends it back to the left. Try a video, a tall picture and a text. Dragging a file, holding it for its menu and clicking a folder work as before.
 - [ ] Hold the laser on a video in the file manager: the large preview plays after about a third of a second. Sweep over
       many: nothing starts. Go from one to the next, resting on each: nothing stutters, also with large pictures. With
       `RUST_LOG=halcyon_host=debug` the log has a line for each panel that took over 3 ms to prepare.
