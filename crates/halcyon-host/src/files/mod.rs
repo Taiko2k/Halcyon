@@ -1815,8 +1815,8 @@ impl Files {
     /// is aimed at; else each flick forward or back moves it by a notch. Held back for longer, it starts a drag with this hand alone, and
     /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
     /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
-    /// shows scrolls it. With a preview in the middle, right and left of the right one go through the
-    /// files, and back and forward turn the pages of a document. True: the stick is ours.
+    /// shows scrolls it. With a preview in the middle, right and left go through the files, and
+    /// back and forward of the right one turn the pages of a document. True: the stick is ours.
     pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
         let axis = |v: f32, was: i8| match v {
             v if v.abs() >= FLICK[0] => v.signum() as i8,

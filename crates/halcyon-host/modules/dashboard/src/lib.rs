@@ -1221,7 +1221,7 @@ impl Module for Dashboard {
         self.games.output(above, u.time_ns, &mut out);
         let beside_rail = rail::drawer_anchor(&frame, self.rail.ui.theme());
         self.gizmos.output(beside_rail, &mut out);
-        self.preview.follow(&frame, u.poses.as_ref(), u.time_ns);
+        self.preview.follow(&frame, u.poses.as_ref(), u.time_ns, &mut out);
         self.preview.output(&frame, &mut out);
         self.extra.page.output(&frame, &mut out);
         self.pages.output(&self.frame, &mut out);

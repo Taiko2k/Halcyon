@@ -413,6 +413,10 @@ pub(super) struct Browser {
     returning: Option<(PathBuf, f64)>,
     /// Since then.
     selected_at: f64,
+    /// When a click did that: a second one soon after belongs to it.
+    clicked_at: f64,
+    /// It has been pushed into the page or behind it, which is gone until it goes back.
+    behind: bool,
     /// Radius that the dashboard is bent on, m; 0: it is flat.
     curve: f32,
     /// What a drop would go to, and files that have an object in the room, as the page shows them.
@@ -491,6 +495,8 @@ impl Browser {
             selected: None,
             returning: None,
             selected_at: f64::NEG_INFINITY,
+            clicked_at: f64::NEG_INFINITY,
+            behind: false,
             curve: 0.0,
             aimed: None,
             out: Vec::new(),
@@ -556,6 +562,7 @@ impl Browser {
     }
 
     fn unselect(&mut self, now: f64) {
+        self.behind = false;
         if let Some(file) = self.selected.take() {
             (self.returning, self.news) = (Some((file, now + BACK_S)), [true; 2]);
         }
@@ -941,18 +948,20 @@ impl Browser {
             });
         }
         let Some(l) = &self.large else { return json!({}) };
-        // Nothing may look out from behind the film.
-        let hidden = l.film.as_ref().and_then(|f| f.size).is_some_and(|size| self.still().is_none_or(|(_, s)| {
+        // Nothing may look out from behind the film, and the place is that of the film: a still picture can
+        // have another shape.
+        let other = l.film.as_ref().and_then(|f| f.size).filter(|size| self.still().is_none_or(|(_, s)| {
             let shape = |s: (u32, u32)| s.0 as f32 / s.1.max(1) as f32;
-            (shape(s) / shape(size) - 1.0).abs() > 0.02
+            (shape(s) / shape(*size) - 1.0).abs() > 0.02
         }));
+        let hidden = other.is_some();
         let center = self.selected.as_ref() == Some(&l.file);
         let opens = center && reader::reads(&l.file) && l.reader.as_ref().is_none_or(|r| !r.ready());
         json!({
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
             "icon": l.about.kind.icon(), "tint": hex(l.about.kind.color()),
             "text": l.text.as_ref().map(|t| t.0),
-            "image": self.mark().filter(|_| l.text.is_none()).map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
+            "image": self.mark().filter(|_| l.text.is_none()).map(|(id, still)| (id, other.unwrap_or(still))).map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
             "center": center, "curve": self.curve,
             "reads": l.reader.as_ref().map(Reader::says), "two": l.reader.as_ref().and_then(Reader::two),
             "pages": l.reader.as_ref().map(Reader::shown).unwrap_or_default().into_iter().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h })).collect::<Vec<_>>(),
@@ -1046,26 +1055,32 @@ impl Files {
         self.browser.selected.is_some()
     }
 
+    /// It is where the page is, or behind that: the page is not to be seen.
+    pub fn page_gives_way(&self) -> bool {
+        self.enlarged() && self.browser.behind
+    }
+
     /// A click beside the preview in the middle: it goes back. The second one of a double click doesn't
     /// mean that.
     pub fn leave_enlarged(&mut self, hand: usize) {
-        if self.now - self.browser.selected_at >= SECOND_CLICK {
+        if self.now - self.browser.clicked_at >= SECOND_CLICK {
             self.browser.unselect(self.now);
             self.feel.push(Feel::Click(hand));
         }
     }
 
-    /// The right thumbstick to the side with the preview in the middle: the file before (left) or
-    /// after it; held there it goes on. Back and forward turn the pages of a document in the same way.
+    /// A thumbstick to the side with the preview in the middle: the file before (left) or after it;
+    /// held there it goes on. Back and forward of the right one turn the pages of a document in the
+    /// same way.
     /// True: the stick is ours.
     pub(super) fn preview_stick(&mut self, hand: usize, was: (i8, i8), now: (i8, i8)) -> bool {
-        if hand != 1 || !self.enlarged() {
+        if !self.enlarged() {
             return false;
         }
         let reader = self.browser.large.as_mut().and_then(|l| l.reader.as_mut());
         let (was, now, reader) = match now {
             (0, 0) => return false,
-            (0, y) if reader.is_some() => (was.1, y, reader),
+            (0, y) if reader.is_some() && hand == 1 => (was.1, y, reader),
             (0, _) => return false,
             (x, _) => (was.0, x, None),
         };
@@ -1223,6 +1238,7 @@ impl Files {
                     Scrub,
                     /// To the side again.
                     Back,
+                    Behind,
                 }
                 #[derive(serde::Deserialize)]
                 struct Control {
@@ -1237,8 +1253,9 @@ impl Files {
                     Do::Toggle => b.film.toggle(&self.stage.stores),
                     Do::Restart => b.film.restart(),
                     Do::Scrub => b.film.scrub(c.part),
-                    Do::Back if now - b.selected_at >= SECOND_CLICK => b.unselect(now),
+                    Do::Back if now - b.clicked_at >= SECOND_CLICK => b.unselect(now),
                     Do::Back => {}
+                    Do::Behind => b.behind = true,
                     Do::Pages => {
                         b.two_pages = !b.two_pages;
                         if let Some(r) = b.large.as_mut().and_then(|l| l.reader.as_mut()) {
@@ -1441,6 +1458,7 @@ impl Files {
         let Some(p) = self.browser.press.take() else { return false };
         if p.entry.kind != Kind::Folder {
             self.browser.select(p.entry.path, self.now);
+            self.browser.clicked_at = self.now;
             self.feel.push(Feel::Click(p.hand));
         } else {
             self.browser.go(p.entry.path, self.now);
@@ -2412,7 +2430,7 @@ mod tests {
     }
 
     #[test]
-    fn the_right_thumbstick_goes_from_file_to_file_of_any_kind() {
+    fn a_thumbstick_goes_from_file_to_file_of_any_kind() {
         let mut r = Rig::new("select-stick");
         write(&r.home("oldest.png"), 5000);
         r.until(|f| f.browser.rows.iter().any(|r| r.entry.name == "oldest.png"));
@@ -2424,7 +2442,6 @@ mod tests {
         r.press("new.txt");
         r.release();
         let on = |r: &Rig| r.files.browser.selected.as_ref().unwrap().file_name().unwrap().to_string_lossy().into_owned();
-        assert!(!r.files.stick(0, RIGHT), "the left one does nothing");
         assert!(!r.files.stick(1, (0.1, 1.0)), "forward and back are for a held preview");
         r.files.stick(1, REST);
         assert_eq!(on(&r), "new.txt");
@@ -2439,6 +2456,26 @@ mod tests {
         };
         assert_eq!([flick(LEFT), flick(RIGHT), flick(RIGHT), flick(RIGHT), flick(LEFT)], ["new.txt", "old.txt", "oldest.png", "oldest.png", "old.txt"]);
         flick(LEFT);
+        // Pushed behind the page, that is gone for all files until the preview goes back.
+        assert!(!r.files.page_gives_way());
+        r.files.page_call("files.preview", r#"{"do":"behind"}"#).unwrap();
+        // The left one does the same.
+        for (to, name) in [(RIGHT, "old.txt"), (LEFT, "new.txt")] {
+            assert!(r.files.stick(0, to));
+            r.files.stick(0, REST);
+            assert_eq!(on(&r), name);
+        }
+        // A click beside it counts at once after that: only a click has a second one.
+        (0..40).for_each(|_| r.frame());
+        r.files.stick(0, RIGHT);
+        r.files.stick(0, REST);
+        assert!(r.files.page_gives_way());
+        r.files.leave_enlarged(1);
+        assert!(!r.files.enlarged() && !r.files.page_gives_way());
+        (0..60).for_each(|_| r.frame());
+        r.press("new.txt");
+        r.release();
+        assert!(!r.files.page_gives_way());
         // Held to the side it goes on, to the end.
         for _ in 0..200 {
             r.files.stick(1, RIGHT);
@@ -2587,6 +2624,13 @@ mod tests {
             let j = r.files.browser.large_json();
             assert_eq!((j["length"].as_str(), j["image"]["id"].as_str(), j["image"]["hidden"].as_bool()), (Some("0:02"), Some("file:video"), Some(true)));
             assert_eq!(r.files.preview_film().unwrap().1.size, (768, 432));
+            // A still picture of another shape keeps no place of its own, and one of this shape does.
+            for (still, place, hidden) in [((500, 500), (768, 432), true), ((1920, 1080), (1920, 1080), false)] {
+                r.files.browser.large.as_mut().unwrap().small = Some(("cover:77".into(), still));
+                let j = r.files.browser.large_json();
+                assert_eq!((&j["image"]["w"], &j["image"]["h"], &j["image"]["hidden"]), (&json!(place.0), &json!(place.1), &json!(hidden)));
+            }
+            r.files.browser.large.as_mut().unwrap().small = None;
             (0..600).for_each(|_| frame(&mut r, &bad));
             assert!(r.files.preview_film().is_none());
             assert!(r.files.browser.large_json()["image"].is_null(), "the icon, and not a word");

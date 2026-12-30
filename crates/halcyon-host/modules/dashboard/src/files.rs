@@ -96,6 +96,9 @@ const LARGE_TEXT: f32 = 380.0;
 /// Sizes of the name and the facts, px.
 const LARGE_NAME: f32 = 20.5;
 const LARGE_FACTS: f32 = 15.5;
+/// The same below a video in the middle, and how much of their light is left.
+const FILM_TEXT: [f32; 2] = [13.0, 11.5];
+const FILM_LIGHT: [f32; 2] = [0.55, 0.45];
 /// It is turned to the user about its right edge, rad.
 const LARGE_YAW: f32 = 0.35;
 /// How far the preview's content edge stands in front of the shortcuts, m.
@@ -108,6 +111,8 @@ const CENTER_SCALE: f32 = CENTER_SIZE * CENTER_FROM / LARGE_FROM;
 /// In the middle it looks so much larger than at the side, at first, and is so far from the eyes, m.
 const CENTER_SIZE: f32 = 1.3;
 const CENTER_FROM: f32 = 1.35;
+/// It faces eyes that are at least so far in front of it, m.
+const FACE_FROM: f32 = 0.3;
 /// The slider makes it this small and this large, for as long as Halcyon runs.
 const SIZES: [f32; 2] = [0.6, 1.9];
 /// The slider beside the lower end of the picture, px: its line from the picture's edge, how long that
@@ -115,15 +120,25 @@ const SIZES: [f32; 2] = [0.6, 1.9];
 const SIZE_X: f32 = 36.0;
 const SIZE_H: f32 = 180.0;
 const SIZE_HOLD: f32 = 24.0;
+/// A click that moves nothing is meant for the slider only this close to its line, px. Elsewhere there
+/// it is one beside the preview.
+const SIZE_CLICK: f32 = 14.0;
 /// It shows while the laser is so close to it, over the picture, and comes and goes in this time, ms.
 const SIZE_NEAR: f32 = 110.0;
 const SIZE_FADE_MS: f32 = 180.0;
-/// The controls in the middle: their top, from that of the panel, below the longest text; and sizes.
-const KEYS_TOP: f32 = 692.0;
-const KEY: f32 = 46.0;
-const KEY_GAP: f32 = 8.0;
+/// The controls in the middle: small, between the line and the name. Their size, what is between them,
+/// and between them and the line.
+const KEY: f32 = 28.0;
+const KEY_ICON: f32 = 15.0;
+const KEY_GAP: f32 = 6.0;
+const KEYS_STEP: f32 = 10.0;
+/// What counts of all that is below a picture in the middle: the line, the name and the facts of a photo.
+const LARGE_BELOW: f32 = 76.0;
+const KEYS_TOP: f32 = LARGE_PAD[1] + LARGE_PICTURE[1] + LARGE_STEP + 3.0 + KEYS_STEP;
 /// The line of a film can be taken hold of so far above and below it, px.
-const LINE_HOLD: f32 = 13.0;
+const LINE_HOLD: f32 = 10.0;
+/// The trigger, held on the picture, moves the preview from here on, px.
+const DRAG_FROM: f32 = 12.0;
 /// The thumbstick moves a held preview by about this factor in a second (the host sends 900 px in
 /// that time).
 const PUSH: f32 = 2.2;
@@ -814,7 +829,10 @@ enum Held {
     /// The line of a film, at this part of the whole.
     Line(f32),
     /// The slider for the size: where the laser was, m up from the middle of the picture, and the size.
-    Size { from: f32, was: f32 },
+    /// And whether it began on the line that one sees.
+    Size { from: f32, was: f32, on: bool },
+    /// The picture, from this point: it goes with the laser once that has moved.
+    Picture(f32, f32),
     /// A key, or anything else on it.
     Other,
 }
@@ -822,14 +840,17 @@ enum Held {
 /// The parts of the preview that change by themselves.
 #[derive(Default)]
 struct Parts {
-    /// The picture, and all of the preview, px.
+    /// The picture, the line with the controls, and the text, px. A click anywhere else is beside the
+    /// preview, also in a corner between them.
     picture: Option<Rect>,
-    all: Option<Rect>,
+    controls: Option<Rect>,
+    text: Option<Rect>,
     line: Option<Id>,
     fill: Option<Id>,
     knob: Option<Id>,
     toggle: Option<Id>,
     facts: Option<Id>,
+    clock: Option<Id>,
     /// The line and the knob of the slider for the size.
     size: Option<[Id; 2]>,
     keys: Vec<(Id, Key)>,
@@ -863,9 +884,14 @@ pub struct Preview {
     /// The hand whose laser is on it, and where, px.
     pointer: Option<(Hand, f32, f32)>,
     held: Option<(Hand, Held)>,
-    grab: Option<Drag>,
+    /// Moved by a hand, which holds this button.
+    grab: Option<(Drag, Button)>,
+    /// Where the user's eyes were when it came to the middle, which it faces there. Until it goes back.
+    seen_from: Option<glam::Vec3>,
     /// Where the user has put it: the middle of what it shows. Until it goes back.
     moved: Option<(glam::Vec3, glam::Quat)>,
+    /// It has been at the file manager or behind it, and the host knows.
+    behind: bool,
 }
 
 impl Default for Preview {
@@ -873,22 +899,29 @@ impl Default for Preview {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
         Self {
             ui, file: None, text: None, moved_text: false, rush: (0.0, 0.0, 0.0), rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
-            size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, moved: None,
+            size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, seen_from: None, moved: None, behind: false,
         }
     }
 }
 
-/// The line below the name.
-fn facts_of(f: &File, part: f32) -> String {
-    // Until the length of a film is known, its place is kept.
-    let mut length = f.length.as_deref().unwrap_or(if f.film { "–:––" } else { "" }).to_string();
-    if let (true, Some(s)) = (f.center && f.film, f.seconds) {
-        length = format!("{} / {length}", crate::media::time_text((s * 1000.0 * f64::from(part)) as u64));
-    }
+/// Until the length of a film is known, its place is kept.
+fn length_of(f: &File) -> &str {
+    f.length.as_deref().unwrap_or(if f.film { "–:––" } else { "" })
+}
+
+/// Where a film in the middle is, and how long.
+fn clock_of(f: &File, part: f32) -> String {
+    let length = length_of(f);
+    f.seconds.map_or(length.into(), |s| format!("{} / {length}", crate::media::time_text((s * 1000.0 * f64::from(part)) as u64)))
+}
+
+/// The line below the name. In the middle the length of a film is with its clock.
+fn facts_of(f: &File) -> String {
+    let length = if f.center && f.film { "" } else { length_of(f) };
     let wide = f.spread().as_ref().or(f.image.as_ref()).is_none_or(|i| i.id == f.icon || i.w * (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h) >= 420.0);
     let day = f.date.split(',').next().filter(|_| (!f.film || f.icon == "file:audio") && wide).unwrap_or_default();
     let page = f.reads.as_deref().unwrap_or_default();
-    [&f.label, page, &length[..], &f.size, day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+    [&f.label, page, length, &f.size, day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
 }
 
 /// About where the user looks from, for the middle of the page.
@@ -945,7 +978,7 @@ impl Preview {
             self.offset = self.offset_to;
         }
         if self.way == 0.0 {
-            self.moved = None;
+            (self.moved, self.seen_from) = (None, None);
         }
         let light = dt_ms / SIZE_FADE_MS;
         self.size_light = (self.size_light + if self.near_size() { light } else { -light }).clamp(0.0, 1.0);
@@ -959,7 +992,7 @@ impl Preview {
             self.held = None;
         }
         if new.as_ref().is_none_or(|n| !n.center) {
-            (self.pointer, self.grab) = (None, None);
+            (self.pointer, self.grab, self.behind) = (None, None, false);
         }
         self.file = new;
         self.tick();
@@ -1090,7 +1123,10 @@ impl Preview {
             self.ui.set_icon(toggle, if f.runs { "icon:pause" } else { "icon:play" }, Some("icon"));
         }
         if let Some(facts) = self.parts.facts {
-            self.ui.set_text(facts, &facts_of(f, part));
+            self.ui.set_text(facts, &facts_of(f));
+        }
+        if let Some(clock) = self.parts.clock {
+            self.ui.set_text(clock, &clock_of(f, part));
         }
     }
 
@@ -1127,9 +1163,9 @@ impl Preview {
 
     #[allow(clippy::too_many_arguments)]
     pub fn pointer(&mut self, hand: Hand, (x, y): (f32, f32), kind: PointerKind, frame: &MainFrame, poses: Option<&Poses>, now_ns: u64, out: &mut Output) {
-        if let Some(g) = &mut self.grab {
+        if let Some((g, button)) = &mut self.grab {
             match kind {
-                PointerKind::Up(Button::Grip) if g.hand == hand => self.grab = None,
+                PointerKind::Up(b) if g.hand == hand && b == *button => self.grab = None,
                 PointerKind::Scroll { dy, .. } if g.hand == hand => g.push(PUSH.powf(-dy / 900.0)),
                 _ => {}
             }
@@ -1147,7 +1183,7 @@ impl Preview {
             return;
         }
         if kind == PointerKind::Down(Button::Grip) {
-            self.begin_grab(hand, (x, y), frame, poses, now_ns);
+            self.begin_grab(hand, Button::Grip, (x, y), frame, poses, now_ns);
             return;
         }
         if self.held.is_some_and(|h| h.0 != hand) || !self.ui.admits(hand, x, y, kind) {
@@ -1165,6 +1201,12 @@ impl Preview {
                         if part != was {
                             self.held = Some((hand, Held::Line(part)));
                             out.commands.push(control("scrub", Some(part)));
+                        }
+                    }
+                    Some((_, Held::Picture(px, py))) => {
+                        if (x - px).hypot(y - py) > DRAG_FROM {
+                            self.held = None;
+                            self.begin_grab(hand, Button::Primary, (x, y), frame, poses, now_ns);
                         }
                     }
                     Some((_, Held::Other)) => events = self.ui.pointer_move(x, y),
@@ -1185,7 +1227,10 @@ impl Preview {
                     Held::Line(part)
                 } else if self.size_rect().is_some_and(|r| r.contains(x, y)) {
                     crate::media::feedback(out, hand, true);
-                    Held::Size { from: self.up_at(hand, frame, poses).unwrap_or(0.0), was: self.size }
+                    let line = self.parts.picture.map_or(0.0, |p| p.right()) + SIZE_X;
+                    Held::Size { from: self.up_at(hand, frame, poses).unwrap_or(0.0), was: self.size, on: (x - line).abs() <= SIZE_CLICK }
+                } else if self.parts.picture.is_some_and(|r| r.contains(x, y)) {
+                    Held::Picture(x, y)
                 } else {
                     events.extend(self.ui.pointer_down());
                     Held::Other
@@ -1203,13 +1248,17 @@ impl Preview {
                 Some((_, Held::Other)) => {
                     events = if x >= 0.0 { self.ui.pointer_move(x, y) } else { self.ui.pointer_leave() };
                     events.extend(self.ui.pointer_up());
-                    let on_key = self.parts.keys.iter().any(|k| self.ui.rect(k.0).contains(x, y));
-                    // The picture itself: a film plays or pauses, anything else goes back.
-                    if !on_key && self.parts.all.is_some_and(|r| r.contains(x, y)) && !self.size_rect().is_some_and(|r| r.contains(x, y)) {
-                        let film = self.file.as_ref().is_some_and(|f| f.film);
-                        crate::media::feedback(out, hand, true);
-                        out.commands.push(control(if film { "toggle" } else { "back" }, None));
-                    }
+                }
+                // Not moved: a film only has its controls, anything else goes back.
+                Some((_, Held::Picture(..))) if x >= 0.0 && !self.file.as_ref().is_some_and(|f| f.film) => {
+                    crate::media::feedback(out, hand, true);
+                    out.commands.push(control("back", None));
+                }
+                // Nothing to see there, and it wasn't pulled: a click beside the preview.
+                Some((_, Held::Size { was, on: false, .. })) if (self.size / was - 1.0).abs() < 0.03 => {
+                    self.size = was;
+                    crate::media::feedback(out, hand, true);
+                    out.commands.push(control("back", None));
                 }
                 _ => {}
             },
@@ -1236,11 +1285,11 @@ impl Preview {
         self.tick();
     }
 
-    fn begin_grab(&mut self, hand: Hand, (x, y): (f32, f32), frame: &MainFrame, poses: Option<&Poses>, now_ns: u64) {
+    fn begin_grab(&mut self, hand: Hand, button: Button, (x, y): (f32, f32), frame: &MainFrame, poses: Option<&Poses>, now_ns: u64) {
         let Some(poses) = poses.filter(|_| self.held.is_none()) else { return };
         let on = glam::Vec2::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y) * self.px_m();
         let (pos, rot) = self.shown_at(frame);
-        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::ToHead, now_ns);
+        self.grab = Drag::begin(poses, hand, pos, rot, on.extend(0.0) - self.shift(), Tilt::ToHead, now_ns).map(|g| (g, button));
         if self.grab.is_some() {
             self.pointer = None;
             self.ui.pointer_leave();
@@ -1248,16 +1297,44 @@ impl Preview {
     }
 
     /// For each frame: what a hand holds goes with it.
-    pub fn follow(&mut self, frame: &MainFrame, poses: Option<&Poses>, now_ns: u64) {
-        if let (Some(g), Some(poses)) = (&mut self.grab, poses) {
+    pub fn follow(&mut self, frame: &MainFrame, poses: Option<&Poses>, now_ns: u64, out: &mut Output) {
+        if self.way > 0.0 && self.seen_from.is_none() {
+            self.seen_from = poses.and_then(|p| in_anchor(p, p.head)).map(|h| h.0);
+        }
+        if let (Some((g, _)), Some(poses)) = (&mut self.grab, poses) {
             self.moved = g.target(poses, now_ns).or(self.moved);
         }
-        if let Some((hand, Held::Size { from, was })) = self.held
+        if let Some((hand, Held::Size { from, was, .. })) = self.held
             && let Some(at) = self.up_at(hand, frame, poses)
         {
             let length = SIZE_H * MM * LARGE_SMALLER * CENTER_SCALE * was;
             self.size = (was * (SIZES[1] / SIZES[0]).powf((at - from) / length)).clamp(SIZES[0], SIZES[1]);
         }
+        // Only where the user has put it: on its way there it may pass anything.
+        if !self.behind && self.centered() && self.way == 1.0 && self.moved.is_some() && self.reaches_page(frame) {
+            self.behind = true;
+            out.commands.push(call("files.preview", json!({ "do": "behind" })));
+        }
+    }
+
+    /// Whether some of the picture is in the file manager or behind it, which is bent around the user.
+    fn reaches_page(&self, frame: &MainFrame) -> bool {
+        let Some(picture) = self.parts.picture else { return false };
+        let (radius, page) = (self.curve(), frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos[2]);
+        let (at, rot) = self.shown_at(frame);
+        let middle = glam::Vec2::new(LARGE[0], LARGE[1]) * 0.5 + self.offset;
+        [0.0, 0.5, 1.0].into_iter().flat_map(|x| [0.0, 0.5, 1.0].map(|y| (x, y))).any(|(x, y)| {
+            let on = glam::Vec2::new(picture.x + picture.w * x - middle.x, middle.y - picture.y - picture.h * y) * self.px_m();
+            // It is bent in the same way.
+            let sag = if radius > 0.0 { on.x * on.x / (2.0 * radius) } else { 0.0 };
+            let p = at + rot * on.extend(sag);
+            if radius > 0.0 {
+                let axis = halcyon_layout::spec::MAIN_AREA_OFFSET.z + radius;
+                p.x.hypot(p.z - axis) >= axis - page
+            } else {
+                p.z <= page
+            }
+        })
     }
 
     fn build(&mut self) {
@@ -1326,25 +1403,42 @@ impl Preview {
             parts.fill = Some(ui.add(line, Div::new().w_pct(0.0).h(3.0).fill(color(COPIES))));
             parts.knob = (f.center && f.film).then(|| ui.add(line, Div::new().abs(Some(0.0), Some(-5.5), None, None).size(14.0, 14.0).radius(7.0)));
         }
+        if f.center && (f.film || f.two.is_some()) {
+            ui.add(column, Div::new().h(KEYS_STEP + KEY - LARGE_STEP * 0.25).no_shrink());
+        }
         let text = ui.add(column, Div::new().col().items(side).no_shrink().gap(LARGE_STEP / 3.0));
         // A film without a still picture gets no narrower text when it starts.
         let own = picture.filter(|p| p.0.id != f.icon).map_or(LARGE_PICTURE[0], |p| p.1);
         let room = own.max(LARGE_TEXT);
-        for line in crate::pages::two_lines(&f.name, (room / 12.0) as usize).iter().filter(|l| !l.is_empty()) {
-            let style = TextStyle { size: LARGE_NAME, ..ui.text_style("row_title") };
+        // Below a video in the middle the words step back.
+        let video = f.center && f.film && f.icon != "file:audio";
+        let ([name_size, facts_size], [name_light, facts_light]) = if video { (FILM_TEXT, FILM_LIGHT) } else { ([LARGE_NAME, LARGE_FACTS], [1.0, 0.92]) };
+        let ink = ui.text_style("row_title").color;
+        let columns = (room / (name_size * 0.585)) as usize;
+        // One line in the middle, so that a long name moves nothing.
+        let names = if f.center { [crate::pages::one_line(&f.name, columns), String::new()] } else { crate::pages::two_lines(&f.name, columns) };
+        for line in names.iter().filter(|l| !l.is_empty()) {
+            let style = ui.text_style("row_title");
+            let style = TextStyle { size: name_size, color: ink.with_alpha(ink.a() * name_light), ..style };
             ui.label_styled(text, line, style, 0.0, false);
         }
-        let style = TextStyle { color: ui.text_style("row_title").color.with_alpha(0.92), weight: 500, size: LARGE_FACTS, ..ui.text_style("help") };
-        parts.facts = Some(ui.label_styled(text, &facts_of(f, f.part), style, 0.0, false));
+        let style = TextStyle { color: ink.with_alpha(facts_light), weight: 500, size: facts_size, ..ui.text_style("help") };
+        let row = ui.add(text, Div::new().row().items(Align::CENTER).no_shrink().gap(facts_size * 0.6));
+        if f.center && f.film && f.length.as_deref() != Some("") {
+            // All ends at the right, so what is to the right of the clock stays where it is.
+            let mono = TextStyle { family: Some(halcyon_ui::text::MONO.into()), weight: 400, ..style.clone() };
+            parts.clock = Some(ui.label_styled(row, &clock_of(f, f.part), mono, 0.0, false));
+            ui.label_styled(row, "·", style.clone(), 0.0, false);
+        }
+        parts.facts = Some(ui.label_styled(row, &facts_of(f), style, 0.0, false));
         if f.center && f.film {
-            // Other files have only the thumbstick for the next one. Always in the same place under the
-            // middle of the picture, so that one can go on clicking.
+            // Other files have only the thumbstick for the next one.
             let middle = LARGE[0] - pad - w * 0.5;
             let step = KEY + KEY_GAP;
             for (i, key, icon, on) in [(-1.0, Key::Previous, "icon:previous", f.previous), (0.0, Key::Toggle, "icon:play", true), (1.0, Key::Next, "icon:next", f.next), (2.0, Key::Restart, "file:again", true)] {
                 let place = Div::new().abs(Some(middle + i * step - KEY * 0.5), Some(KEYS_TOP), None, None).size(KEY, KEY).radius(KEY * 0.5).center().fill(ui.fill("tile_bg"));
                 let b = if on { ui.button(panel, place) } else { ui.add(panel, place) };
-                let icon = ui.icon(b, icon, 24.0, Some(if on { "icon" } else { "dot_off" }));
+                let icon = ui.icon(b, icon, KEY_ICON, Some(if on { "icon" } else { "dot_off" }));
                 if key == Key::Toggle {
                     parts.toggle = Some(icon);
                 }
@@ -1356,7 +1450,7 @@ impl Preview {
         if let Some(two) = f.two.filter(|_| f.center) {
             let middle = LARGE[0] - pad - w * 0.5;
             let key = ui.button(panel, Div::new().abs(Some(middle - KEY * 0.5), Some(KEYS_TOP), None, None).size(KEY, KEY).radius(KEY * 0.5).center().fill(ui.fill("tile_bg")));
-            ui.icon(key, if two { "file:one-page" } else { "file:two-pages" }, 24.0, Some("icon"));
+            ui.icon(key, if two { "file:one-page" } else { "file:two-pages" }, KEY_ICON, Some("icon"));
             parts.keys.push((key, Key::Pages));
         }
         if f.center {
@@ -1367,14 +1461,15 @@ impl Preview {
         }
         ui.layout();
         let picture = ui.rect(shown);
-        let all = crate::model::hull([picture, ui.rect(line), ui.rect(text)]);
-        if let Some(r) = all {
-            // In the middle that is of the picture, and other files leave the line where it is.
-            let x = if f.center { picture.x + picture.w * 0.5 } else { r.x + r.w * 0.5 };
-            let y = if f.center && self.way == 1.0 { self.offset_to.y } else { r.y + r.h * 0.5 - LARGE[1] * 0.5 };
-            self.offset_to = glam::Vec2::new(x - LARGE[0] * 0.5, y);
+        let (bar, words) = (ui.rect(line), ui.rect(text));
+        // In the middle, controls below it don't push a picture up: a film is where a photo would be.
+        let whole = Rect::new(picture.x, picture.y, picture.w, picture.h + LARGE_BELOW);
+        if let Some(r) = if f.center { Some(whole) } else { crate::model::hull([picture, bar, words]) } {
+            self.offset_to = glam::Vec2::new(r.x + r.w * 0.5 - LARGE[0] * 0.5, r.y + r.h * 0.5 - LARGE[1] * 0.5);
         }
-        parts.all = crate::model::hull(all.into_iter().chain(parts.keys.iter().map(|k| ui.rect(k.0))));
+        // Down to the text, so that a click just beside a control does nothing.
+        parts.controls = parts.line.and_then(|_| crate::model::hull(std::iter::once(bar).chain(parts.keys.iter().map(|k| ui.rect(k.0))))).map(|r| Rect::new(r.x, picture.bottom(), r.w, words.y - picture.bottom()));
+        parts.text = Some(words);
         parts.picture = Some(picture);
         self.parts = parts;
         if self.way == 0.0 || self.way == 1.0 {
@@ -1413,13 +1508,16 @@ impl Preview {
         (pos + rot * self.shift(), rot)
     }
 
-    /// In the middle: before that of the page, facing the user, or where the user has put it. It is
+    /// In the middle: before that of the page, facing the user's eyes, or where the user has put it. It is
     /// always the middle of what it shows that is there.
     fn center(&self, frame: &MainFrame) -> (glam::Vec3, glam::Quat) {
         let (at, rot) = self.moved.unwrap_or_else(|| {
             let page = glam::Vec3::from_array(frame.attach(0.0, 0.0, glam::Vec2::ZERO, 0.0, 0.0).pos);
             let eyes = eyes(page);
-            (eyes + (page - eyes).normalize() * CENTER_FROM, glam::Quat::IDENTITY)
+            let at = eyes + (page - eyes).normalize() * CENTER_FROM;
+            // Square to the real eyes, which can be higher or lower. Not to someone beside or behind it.
+            let rot = self.seen_from.filter(|h| h.z - at.z > FACE_FROM).map_or(glam::Quat::IDENTITY, |h| crate::drag::facing(at, h, Tilt::ToHead));
+            (at, rot)
         });
         unbent((at - rot * self.shift(), rot), self.curve())
     }
@@ -1461,7 +1559,7 @@ impl Preview {
         let new = self.sent.is_none() || self.width != width_m || self.solid != solid;
         let moved = std::mem::take(&mut self.moved_text);
         let display = self.ui.update().cloned().or_else(|| (new || moved).then(|| self.ui.current().cloned()).flatten());
-        let regions = [self.parts.all, self.size_rect()].into_iter().flatten().filter(|_| solid);
+        let regions = [self.parts.picture, self.parts.controls, self.parts.text, self.size_rect()].into_iter().flatten().filter(|_| solid);
         let display = display.map(|mut d| {
             self.draw_text(&mut d.prims);
             d.prims.extend(regions.map(Primitive::InputRegion));
@@ -1715,7 +1813,7 @@ mod tests {
         let mut out = Output::default();
         for _ in 0..60 {
             p.advance(11.0);
-            p.follow(&MainFrame::default(), None, 0);
+            p.follow(&MainFrame::default(), None, 0, &mut Output::default());
             out = Output::default();
             p.output(&MainFrame::default(), &mut out);
         }
@@ -1796,10 +1894,103 @@ mod tests {
     }
 
     #[test]
+    fn in_the_middle_it_is_square_to_the_eyes_it_was_opened_from() {
+        let frame = MainFrame::default();
+        for (head, faces) in [([0.0, EYES, 1.2], true), ([0.1, EYES - 0.35, 1.2], true), ([-0.2, EYES + 0.4, 1.0], true), ([0.0, EYES, -3.0], false)] {
+            let mut p = Preview::default();
+            p.set_file(&large(true, film())).unwrap();
+            let mut poses = Poses { head: Pose { pos: head, ..Pose::default() }, hands: [None; 2], anchor: Some(Pose::default()) };
+            for _ in 0..60 {
+                p.advance(11.0);
+                p.follow(&frame, Some(&poses), 0, &mut Output::default());
+                p.output(&frame, &mut Output::default());
+            }
+            let (at, rot) = p.shown_at(&frame);
+            let way = if faces { (glam::Vec3::from(head) - at).normalize() } else { glam::Vec3::Z };
+            assert!((rot * glam::Vec3::Z).distance(way) < 0.002, "{head:?}");
+            assert!((rot * glam::Vec3::X).y.abs() < 1e-3, "no roll");
+            // It stays as it is while the user looks around.
+            poses.head.pos[0] += 0.3;
+            p.follow(&frame, Some(&poses), 0, &mut Output::default());
+            assert!(p.shown_at(&frame).1.mul_vec3(glam::Vec3::Z).distance(rot * glam::Vec3::Z) < 1e-4);
+        }
+    }
+
+    #[test]
+    fn the_trigger_held_on_the_picture_moves_it_too() {
+        let frame = MainFrame::default();
+        for more in [json!({}), film()] {
+            let mut p = centered(more);
+            let (start, hand) = (p.shown_at(&frame).0, glam::Vec3::new(0.2, 0.0, 0.9));
+            let on = middle(p.parts.picture.unwrap());
+            let (still, there) = (aim(hand, start), aim(hand, start + glam::Vec3::X * 0.5));
+            point(&mut p, on, PointerKind::Down(Button::Primary), Some(&still));
+            point(&mut p, (on.0 + 5.0, on.1), PointerKind::Move, Some(&still));
+            assert!(p.grab.is_none(), "a hand shakes");
+            point(&mut p, (on.0 + 20.0, on.1), PointerKind::Move, Some(&still));
+            for t in 0..90 {
+                p.follow(&frame, Some(if t == 0 { &still } else { &there }), t * 11_000_000, &mut Output::default());
+            }
+            let at = p.shown_at(&frame).0;
+            assert!(at.x > start.x + 0.3, "{at}");
+            assert!(point(&mut p, on, PointerKind::Up(Button::Grip), Some(&there)).is_empty() && p.grab.is_some(), "another button");
+            assert!(point(&mut p, on, PointerKind::Up(Button::Primary), Some(&there)).is_empty(), "it was no click");
+            assert!(p.grab.is_none() && p.held.is_none());
+        }
+    }
+
+    #[test]
+    fn pushed_into_the_file_manager_it_says_so_once() {
+        let frame = MainFrame::default();
+        for curve in [0.0, 3.0] {
+            let mut p = centered(json!({ "curve": curve }));
+            let told = |p: &mut Preview| {
+                let mut out = Output::default();
+                p.follow(&frame, None, 0, &mut out);
+                out.commands.len()
+            };
+            assert_eq!(told(&mut p), 0, "it opens in front of it");
+            let (at, rot) = p.shown_at(&frame);
+            for (back, news) in [(0.0, 0), (0.05, 0), (0.6, 1), (0.7, 0), (0.0, 0)] {
+                p.moved = Some((at - glam::Vec3::Z * back, rot));
+                assert_eq!(told(&mut p), news, "{curve} {back}");
+            }
+            // Tilted, only its upper edge is in there.
+            for center in [false, true] {
+                p.set_file(&large(center, json!({ "curve": curve }))).unwrap();
+                settle(&mut p);
+            }
+            assert_eq!(told(&mut p), 0);
+            p.moved = Some((at, glam::Quat::from_rotation_x(-1.0)));
+            assert_eq!(told(&mut p), 1);
+        }
+    }
+
+    /// For looking at it: `cargo test shown_as_json -- --ignored`, with a folder in HALCYON_LOOK.
+    #[test]
+    #[ignore = "writes files"]
+    fn shown_as_json() {
+        let Some(to) = std::env::var_os("HALCYON_LOOK").map(std::path::PathBuf::from) else { return };
+        let long = "A sample film with a really long name that goes on and on until there is no room for it at all.mp4";
+        let mut wide = film();
+        wide.as_object_mut().unwrap().extend(json!({ "name": long, "previous": true, "next": true }).as_object().unwrap().clone());
+        let mut tall = wide.clone();
+        tall["image"] = json!({ "id": "cover:2", "w": 1080, "h": 1920 });
+        for (name, more) in [("photo", json!({ "name": long.replace("mp4", "png") })), ("wide", wide), ("tall", tall)] {
+            let mut p = centered(more);
+            p.resend();
+            let mut out = Output::default();
+            p.output(&MainFrame::default(), &mut out);
+            let [PanelUpdate::Set { desc, .. }] = &out.panels[..] else { panic!() };
+            std::fs::write(to.join(format!("{name}.json")), serde_json::to_string(&desc.display).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn lasers_end_on_it_only_in_the_middle() {
         let regions = |d: &halcyon_proto::display::DisplayList| d.prims.iter().filter(|p| matches!(p, Primitive::InputRegion(_))).count();
         let mut p = Preview::default();
-        for (center, solid) in [(false, 0), (true, 2), (false, 0)] {
+        for (center, solid) in [(false, 0), (true, 3), (false, 0)] {
             p.set_file(&large(center, json!({}))).unwrap();
             let mut out = Output::default();
             p.output(&MainFrame::default(), &mut out);
@@ -1809,14 +2000,32 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_picture_sends_it_back_and_one_on_a_film_pauses_it() {
-        for (more, does) in [(json!({}), "back"), (film(), "toggle")] {
+    fn a_click_on_a_picture_sends_it_back_and_one_on_a_film_does_nothing() {
+        for (more, does) in [(json!({}), &["back"][..]), (film(), &[])] {
             let mut p = centered(more);
             let at = middle(p.parts.picture.unwrap());
-            assert_eq!(click(&mut p, at), [does]);
+            assert_eq!(click(&mut p, at), does);
             let r = p.size_rect().unwrap();
-            assert!(click(&mut p, middle(r)).is_empty());
+            let line = p.parts.picture.unwrap().right() + SIZE_X;
+            assert!(click(&mut p, (line, r.y + 60.0)).is_empty(), "on the slider");
+            assert_eq!(click(&mut p, (line - 25.0, r.y + 60.0)), ["back"], "where nothing is to be seen");
+            let text = p.parts.text.unwrap();
+            assert!(click(&mut p, middle(text)).is_empty());
         }
+        // Nothing catches a laser beside a film that is narrower than its text.
+        let mut tall = film();
+        tall["image"] = json!({ "id": "cover:2", "w": 300, "h": 900 });
+        tall["name"] = json!("a name that is quite a bit wider than the film is.mp4");
+        let mut p = centered(tall);
+        let (picture, text) = (p.parts.picture.unwrap(), p.parts.text.unwrap());
+        assert!(text.x < picture.x - 20.0, "{text:?} {picture:?}");
+        p.rebuild = true;
+        let mut out = Output::default();
+        p.sent = None;
+        p.output(&MainFrame::default(), &mut out);
+        let [PanelUpdate::Set { desc, .. }] = &out.panels[..] else { panic!() };
+        let caught = |x: f32, y: f32| desc.display.prims.iter().any(|p| matches!(p, Primitive::InputRegion(r) if r.contains(x, y)));
+        assert!(caught(picture.x + 5.0, picture.y + 200.0) && !caught(picture.x - 10.0, picture.y + 200.0));
         let mut p = centered(film());
         for (k, does) in [(Key::Previous, "previous"), (Key::Toggle, "toggle"), (Key::Next, "next"), (Key::Restart, "restart")] {
             let at = key(&p, k);
@@ -1841,7 +2050,7 @@ mod tests {
         let at = key(&p, Key::Pages);
         assert_eq!(click(&mut p, at), ["pages"]);
         assert_eq!(click(&mut p, middle(one)), ["back"]);
-        assert!(facts_of(p.file.as_ref().unwrap(), 0.5).contains("Page 3 of 9"));
+        assert!(facts_of(p.file.as_ref().unwrap()).contains("Page 3 of 9"));
         p.set_file(&large(true, of("Page 4 of 9", false))).unwrap();
         assert!(!p.rebuild, "only the words change");
         p.set_file(&large(true, of("Pages 4–5 of 9", true))).unwrap();
@@ -1856,21 +2065,24 @@ mod tests {
     }
 
     #[test]
-    fn the_controls_stay_where_they_are_from_file_to_file() {
-        let at = |p: &Preview, k| {
-            let (x, y) = key(p, k);
-            p.shown_at(&MainFrame::default()).0 - p.shift() + glam::Vec3::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y, 0.0) * p.px_m()
-        };
-        let mut p = centered(film());
-        let was = at(&p, Key::Next);
+    fn a_film_is_where_a_photo_would_be_whatever_is_below_it() {
+        let at = |p: &Preview, (x, y): (f32, f32)| p.shown_at(&MainFrame::default()).0 - p.shift() + glam::Vec3::new(x - LARGE[0] * 0.5, LARGE[1] * 0.5 - y, 0.0) * p.px_m();
+        let mut p = centered(json!({}));
+        // What is counted below a photo is what there is.
+        assert!((p.parts.text.unwrap().bottom() - p.parts.picture.unwrap().bottom() - LARGE_BELOW).abs() < 4.0, "{:?} {:?}", p.parts.text, p.parts.picture);
+        let below = |p: &Preview| { let r = p.parts.picture.unwrap(); at(p, (r.x + r.w * 0.5, r.y + (r.h + LARGE_BELOW) * 0.5)) };
+        let was = below(&p);
         for more in [json!({ "name": "b.png", "image": { "id": "cover:2", "w": 300, "h": 900 } }), json!({ "name": "a name that is so long that it takes two lines and is cut after that, as there is no room.png" }), json!({ "name": "c.txt", "image": null })] {
-            // A film of that shape or name; other files have no controls.
+            // A film of that shape or name.
             let more = { let mut m = film(); m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); m };
             p.set_file(&large(true, more.clone())).unwrap();
             p.advance(11.0);
             p.output(&MainFrame::default(), &mut Output::default());
-            assert!(at(&p, Key::Next).distance(was) < 0.001, "{more}");
-            assert!(p.ui.rect(p.parts.facts.unwrap()).bottom() <= KEYS_TOP, "below the text");
+            settle(&mut p);
+            assert!(below(&p).distance(was) < 0.001, "{more}");
+            let (line, keys, text) = (p.ui.rect(p.parts.line.unwrap()), p.ui.rect(p.parts.keys[0].0), p.parts.text.unwrap());
+            assert!(line.bottom() < keys.y && keys.bottom() < text.y && text.bottom() <= LARGE[1], "{line:?} {keys:?} {text:?}");
+            assert!(p.line_rect().unwrap().bottom() <= keys.y, "each has its own place");
         }
     }
 
@@ -1891,7 +2103,17 @@ mod tests {
         p.ui.layout();
         assert!((p.ui.rect(p.parts.fill.unwrap()).w - r.w * 0.75).abs() < 1.0);
         assert_eq!(point(&mut p, on(0.75), PointerKind::Up(Button::Primary), None), [json!({ "do": "scrub", "part": null })]);
-        assert!(facts_of(p.file.as_ref().unwrap(), 0.75).contains("2:30 / 3:20"));
+        assert_eq!(clock_of(p.file.as_ref().unwrap(), 0.75), "2:30 / 3:20");
+        // The rest of the line stays where it is, whatever the clock says.
+        let facts = p.ui.rect(p.parts.facts.unwrap());
+        for part in [0.01, 0.1111, 0.5, 0.99] {
+            let mut f = film();
+            f["part"] = json!(part);
+            p.set_file(&large(true, f)).unwrap();
+            assert!(!p.rebuild);
+            p.ui.layout();
+            assert_eq!(p.ui.rect(p.parts.facts.unwrap()), facts);
+        }
     }
 
     #[test]
@@ -1912,7 +2134,7 @@ mod tests {
         point(&mut p, hold, PointerKind::Down(Button::Primary), Some(&aim(hand, from)));
         let up = SIZE_H / 3.0 * p.px_m();
         for _ in 0..20 {
-            p.follow(&frame, Some(&aim(hand, from + glam::Vec3::Y * up)), 0);
+            p.follow(&frame, Some(&aim(hand, from + glam::Vec3::Y * up)), 0, &mut Output::default());
             p.output(&frame, &mut Output::default());
         }
         let grown = (SIZES[1] / SIZES[0]).powf(1.0 / 3.0);
@@ -1938,7 +2160,7 @@ mod tests {
         let hand = glam::Vec3::new(0.2, 0.0, 0.9);
         let on = middle(p.parts.picture.unwrap());
         let step = |p: &mut Preview, poses: &Poses, t: u64| {
-            p.follow(&frame, Some(poses), t * 11_000_000);
+            p.follow(&frame, Some(poses), t * 11_000_000, &mut Output::default());
             p.output(&frame, &mut Output::default());
         };
         point(&mut p, on, PointerKind::Down(Button::Grip), Some(&aim(hand, start)));
@@ -1997,7 +2219,7 @@ mod tests {
         assert_eq!(click(&mut p, middle(card)), ["back"]);
         // Held for long, it goes faster; after a pause it doesn't.
         point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: -1e6 }, None);
-        let mut steps = |p: &mut Preview, n: usize| {
+        let steps = |p: &mut Preview, n: usize| {
             let was = p.text.as_ref().unwrap().scroll;
             for _ in 0..n {
                 p.advance(11.0);

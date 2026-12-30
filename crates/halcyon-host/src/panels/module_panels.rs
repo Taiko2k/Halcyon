@@ -296,6 +296,9 @@ pub struct ModulePanels {
     /// far everything else of the dashboard is dimmed for it.
     pub enlarged: bool,
     dimmed: f32,
+    /// The preview has been pushed into the file manager, which fades out for it; and how far it has.
+    pub page_gives_way: bool,
+    given_way: f32,
     /// The moving pictures on them.
     pub films: super::film::Films,
     format: vk::Format,
@@ -370,6 +373,8 @@ impl ModulePanels {
             covered: (0.0, None),
             enlarged: false,
             dimmed: 0.0,
+            page_gives_way: false,
+            given_way: 0.0,
             films: Default::default(),
             format,
             drawing: Vec::new(),
@@ -416,6 +421,7 @@ impl ModulePanels {
         self.covered = ((self.covered.0 + step).clamp(0.0, 1.0), Some(now));
         let step = dt / DIM.as_secs_f32();
         self.dimmed = (self.dimmed + if self.enlarged { step } else { -step }).clamp(0.0, 1.0);
+        self.given_way = (self.given_way + if self.page_gives_way { step } else { -step }).clamp(0.0, 1.0);
     }
 
     /// Redraws the panels that were removed a moment ago, fainter each time, and drops them after.
@@ -500,6 +506,7 @@ impl ModulePanels {
             };
             let dims = dashboard.is_some() && k.1 != PREVIEW;
             let opacity = if dims { opacity * (1.0 - (1.0 - DIMMED) * self.dimmed) } else { opacity };
+            let opacity = if dashboard.is_some() && k.1 == FILES_PAGE { opacity * (1.0 - self.given_way) } else { opacity };
             let shortcut_opacity = if k.1 == FILES_PAGE && dashboard.is_some() { covered_opacity } else { 1.0 };
             let grow = if fades && k.1 != PREVIEW { GROW_FROM + (1.0 - GROW_FROM) * there } else { 1.0 };
             let size = (p.desc.width_m, p.height_m());

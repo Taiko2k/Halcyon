@@ -40,6 +40,12 @@ fn yes() -> bool {
     true
 }
 
+/// A name on one line, cut at its end if it has to be.
+pub(crate) fn one_line(name: &str, columns: usize) -> String {
+    let name = name.trim();
+    if name.width() <= columns { name.into() } else { format!("{}…", name[..column_end(name, columns.saturating_sub(1))].trim_end()) }
+}
+
 /// A name on at most two lines. Full-width glyphs use two columns.
 pub(crate) fn two_lines(name: &str, columns: usize) -> [String; 2] {
     let name = name.trim();

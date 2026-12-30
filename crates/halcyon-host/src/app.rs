@@ -3485,6 +3485,7 @@ fn run_inner(
         }
         mpanels.only_window_controls = !visible;
         mpanels.enlarged = files.enlarged();
+        mpanels.page_gives_way = files.page_gives_way();
         files.set_curve(curve_radius);
         mpanels.set_views(eye_extent, views.map(|v| v.fov));
         mpanels.dashboard_curve = dashboard_module.map(|id| (id, curve_radius));
