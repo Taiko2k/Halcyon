@@ -152,6 +152,10 @@ impl Files {
             Stuff::Files => json!({ "id": id, "name": name, "on_the_disk": list(&mut o.files.iter(), o.files.len()), "unsaved_changes": o.text_dirty(), "hint": "read shows what is in it" }),
             Stuff::Unpacking(u) => json!({ "id": id, "name": name, "state": u.line() }),
             Stuff::Link(l) => json!({ "id": id, "name": name, "title": l.title, "address": l.address }),
+            Stuff::Gizmo(g) if g.player.is_some() => json!({ "id": id, "name": name, "music": self.records.told(),
+                "inputs": [{ "id": "album", "name": "Summon a record", "takes": "the title and artist of an album of the user's library: its record comes to the user", "is": self.records.answer() },
+                    { "id": "playlist", "name": "Where the summon buttons of the gizmo take albums from", "takes": g.inputs[0].choices.iter().take(MOST_NAMES).map(|c| json!({ "id": c.id, "name": c.label })).collect::<Vec<_>>(), "is": g.inputs[0].short() }],
+                "hint": "set album summons one; describe says a moment later whether it was found. The user plays it: click with it in the hand" }),
             Stuff::Gizmo(g) => {
                 let input = |i: &super::gizmo::Input| {
                     let takes = match i.design.takes {
@@ -219,6 +223,13 @@ impl Files {
             (Stuff::Text(_) | Stuff::Folder(_), "name") => o.given = Some(name::check(&value)?),
             (Stuff::Link(_), _) => return Err("a link can't be changed".into()),
             (Stuff::Files, _) => return Err("that is a real file or folder: it is not changed here".into()),
+            (Stuff::Gizmo(g), "album") if g.player.is_some() => {
+                if value.trim().is_empty() {
+                    return Err("value is missing: the title and artist".into());
+                }
+                self.records.summon_album(&value)?;
+                return Ok("Tauon looks for it. describe says in a moment whether it was found.".into());
+            }
             (Stuff::Gizmo(g), _) => {
                 if let Some(i) = g.input(&what) {
                     let input = &g.inputs[i];

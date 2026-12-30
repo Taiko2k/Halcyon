@@ -23,6 +23,8 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("mesh.glsl", include_str!("../../shaders/mesh.glsl")),
     ("mesh.vert", include_str!("../../shaders/mesh.vert")),
     ("mesh.frag", include_str!("../../shaders/mesh.frag")),
+    ("record.vert", include_str!("../../shaders/record.vert")),
+    ("record.frag", include_str!("../../shaders/record.frag")),
     ("fullscreen.vert", include_str!("../../shaders/fullscreen.vert")),
     ("filter.glsl", include_str!("../../shaders/filter.glsl")),
     ("filter_h.frag", include_str!("../../shaders/filter_h.frag")),

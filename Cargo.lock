@@ -1622,6 +1622,7 @@ dependencies = [
  "halcyon-openvr-sys",
  "halcyon-orb",
  "halcyon-proto",
+ "halcyon-records",
  "halcyon-scaffold",
  "halcyon-ui",
  "halcyon-voice",

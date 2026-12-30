@@ -6,7 +6,7 @@ use glam::{Mat3A, Vec3A};
 
 /// Half the size of every box, m. A little thicker than it is drawn: what lies on something doesn't
 /// flicker through it.
-pub const BOX: [f32; 3] = [super::HALF, super::HALF, super::HALF_THICK + 0.0005];
+pub const BOX: [f32; 3] = [super::HALF, super::HALF, super::HALF_THICK + 0.0007];
 
 /// An edge axis has to be better than a face by this, m: faces give steadier piles.
 const EDGE_WORSE: f32 = 0.0006;

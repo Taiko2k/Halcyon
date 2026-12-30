@@ -58,6 +58,7 @@ pub struct Values {
     pub local_agents: bool,
     pub cloud_agents: bool,
     pub experimental: bool,
+    pub tauon: bool,
     /// The launcher has started VR, and can end it.
     pub exits_vr: bool,
     /// The launcher can restart Halcyon.
@@ -68,7 +69,7 @@ pub struct Values {
 
 impl Default for Values {
     fn default() -> Self {
-        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, exits_vr: false, restarts: false, ui_sound_commands: false }
+        Values { language: Preference::System, ui_language: Language::En, afterglow: false, afterglow_unavailable: false, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, tauon: false, exits_vr: false, restarts: false, ui_sound_commands: false }
     }
 }
 
@@ -195,11 +196,12 @@ pub enum Field {
     DisableGripDrag,
     LocalAgents,
     CloudAgents,
+    Tauon,
     Experimental,
 }
 
 const CONTROLS: [Field; 3] = [Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag];
-const EXPERIMENTS: [Field; 3] = [Field::LocalAgents, Field::CloudAgents, Field::Experimental];
+const EXPERIMENTS: [Field; 4] = [Field::LocalAgents, Field::CloudAgents, Field::Tauon, Field::Experimental];
 const FEEDBACK: [Field; 3] = [Field::Sounds, Field::KeySounds, Field::HoverHaptics];
 
 impl Field {
@@ -214,6 +216,7 @@ impl Field {
             Field::DisableGripDrag => "disable_grip_drag",
             Field::LocalAgents => "local_agents",
             Field::CloudAgents => "cloud_agents",
+            Field::Tauon => "tauon",
             Field::Experimental => "experimental",
         }
     }
@@ -229,6 +232,7 @@ impl Field {
             Field::DisableGripDrag => ("settings-disable-grip-drag", Some("settings-disable-grip-drag-help")),
             Field::LocalAgents => ("settings-local-agents", Some("settings-local-agents-help")),
             Field::CloudAgents => ("settings-cloud-agents", Some("settings-cloud-agents-help")),
+            Field::Tauon => ("settings-tauon", Some("settings-tauon-help")),
             Field::Experimental => ("settings-experimental", None),
         }
     }
@@ -244,6 +248,7 @@ impl Field {
             Field::DisableGripDrag => v.disable_grip_drag,
             Field::LocalAgents => v.local_agents,
             Field::CloudAgents => v.cloud_agents,
+            Field::Tauon => v.tauon,
             Field::Experimental => v.experimental,
         }
     }
@@ -259,6 +264,7 @@ impl Field {
             Field::DisableGripDrag => v.disable_grip_drag = on,
             Field::LocalAgents => v.local_agents = on,
             Field::CloudAgents => v.cloud_agents = on,
+            Field::Tauon => v.tauon = on,
             Field::Experimental => v.experimental = on,
         }
     }
@@ -1323,7 +1329,7 @@ mod tests {
     fn every_setting_is_on_the_board_and_sends_its_own_key() {
         assert!(Values::default().screenshot_shortcut);
         let mut p = opened();
-        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag, Field::WebCovers, Field::LocalAgents, Field::CloudAgents, Field::Experimental] {
+        for field in [Field::KeySounds, Field::Sounds, Field::KeySounds, Field::HoverHaptics, Field::BlockGameInput, Field::ScreenshotShortcut, Field::DisableGripDrag, Field::WebCovers, Field::LocalAgents, Field::CloudAgents, Field::Tauon, Field::Experimental] {
             turn_to(&mut p, match field {
                 Field::WebCovers => Tab::Display,
                 f if EXPERIMENTS.contains(&f) => Tab::Experiments,

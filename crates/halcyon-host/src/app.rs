@@ -296,6 +296,7 @@ fn run_inner(
     log::info!("[shaders] compiled in {:.0} ms (overrides: {:?})", shader_set.compile_time.as_secs_f32() * 1e3, shader_set.overridden);
     let mut lasers = LaserLayer::new(&vkc, &shader_set, color_format, depth_format)?;
     let mut meshes = crate::gfx::mesh::MeshLayer::new(&vkc, &shader_set, &lasers, color_format, depth_format, &crate::files::meshes())?;
+    let mut record_layer = crate::gfx::records::RecordLayer::new(&vkc, &shader_set, &lasers, color_format, depth_format)?;
     let mut downsampler = Downsampler::new(&vkc, &shader_set, color_format)?;
     let mut compositor = EyeCompositor::new(&vkc, &shader_set, eye_extent)?;
     let mut shaders_label = format!("ok ({} overrides)", shader_set.overridden.len());
@@ -415,6 +416,7 @@ fn run_inner(
     let mut files = crate::files::Files::new(icons.clone(), conn.is_some() && !args.direct);
     files.set_media_volume(settings.effective().media_volume);
     files.experimental = settings.effective().experimental;
+    files.tauon = settings.effective().tauon;
     files.flat_guns = !projection_layers || std::env::var_os("HALCYON_FLAT_GUN").is_some();
     if let (Some(l), Some(pad)) = (&link, files.pad()) {
         let _ = l.state().pad.set(pad);
@@ -861,7 +863,7 @@ fn run_inner(
                 match c {
                     Change::Shaders(Ok(set)) => {
                         let t = Instant::now();
-                        let r = lasers.rebuild(&set).and(meshes.rebuild(&set)).and(downsampler.rebuild(&set)).and(compositor.rebuild(&set));
+                        let r = lasers.rebuild(&set).and(meshes.rebuild(&set)).and(record_layer.rebuild(&set)).and(downsampler.rebuild(&set)).and(compositor.rebuild(&set));
                         match r {
                             Ok(()) => {
                                 shaders_label = format!("reloaded ({} overrides)", set.overridden.len());
@@ -1035,6 +1037,7 @@ fn run_inner(
                 Aim::Byte(n, k) => files.aim_byte(n, k),
                 Aim::Crop(n, x, y) => files.aim_crop(n, x, y),
                 Aim::Bar(n, i) => files.aim_bar(n, i),
+                Aim::Record(n) => files.records.aim_point(n),
             });
             let first_win = win_panels.first().map(|p| p.px_to_world((p.source[0] + 0.3 * p.source[2], p.source[1] + 0.4 * p.source[3])));
             let target = named.or(first_win).or(mpanels.first_center()).unwrap_or(c);
@@ -1289,6 +1292,24 @@ fn run_inner(
         }
         // ---- file objects: they follow the hands; a hand that holds one has the stick for it
         if visible && focused {
+            files.records.frame(now, dt as f32, frames.hands, head, env.params().grid.floor_y);
+            for c in files.records.take_changes() {
+                match c {
+                    crate::records::Change::Cover { id, cover, first } => record_layer.add(id, cover, first),
+                    crate::records::Change::Gone(id) => record_layer.remove(id),
+                }
+            }
+            if let Some(app) = files.records.open.take()
+                && let Some(l) = &link
+            {
+                let l = l.clone();
+                let open = move || if let Err(e) = l.call("ActivateItem", &serde_json::json!([format!("app:{app}")]).to_string()) {
+                    log::warn!("[records] Tauon can't be opened: {e:#}");
+                };
+                if let Err(e) = std::thread::Builder::new().name("open tauon".into()).spawn(open) {
+                    log::warn!("[records] no thread: {e}");
+                }
+            }
             files.frame(now, dt as f32, frames.hands, head.map(|h| h.0), (!over_game).then(|| env.params().grid.floor_y));
             for h in 0..2 {
                 if swing.is_none_or(|s| s.hand != h) && !win_grab.holding(h) && files.stick(h, hands[h].stick) {
@@ -3292,6 +3313,7 @@ fn run_inner(
                                 media.set_web_covers(new.web_covers);
                                 files.set_media_volume(new.media_volume);
                                 files.experimental = new.experimental;
+                                files.tauon = new.tauon;
                                 crate::panels::settings::apply_feedback(&new, &args.sound, &mut haptics);
                                 // Those that stay on keep their conversation; one that goes off ends its process.
                                 if team.sync(new.agents_on, new.agent_backend, |b| make_agent(args, b, b == start_backend, settings.local_model())) {
@@ -3595,6 +3617,8 @@ fn run_inner(
                 let eyes = [to_vec3(views[0].pose.position), to_vec3(views[1].pose.position)];
                 let objects = if visible { mpanels.objects(layers::eye_midpoint(&views)) } else { Vec::new() };
                 let models = if visible { files.models() } else { Vec::new() };
+                let records = if visible { files.records.drawn() } else { Vec::new() };
+                record_layer.prepare(&vkc, cmd)?;
                 lasers.prepare_objects(cmd, &objects);
                 orb_faces.clear();
                 if let (true, true, Some(o)) = (visible && flat_orbs, anchor.is_some(), orbs.as_ref()) {
@@ -3605,6 +3629,7 @@ fn run_inner(
                     if let (true, true, Some(o)) = (visible && !flat_orbs, anchor.is_some(), orbs.as_ref()) {
                         o.draw(cmd, eye_extent, &vps, eyes);
                     }
+                    record_layer.record(cmd, eye_extent, &records);
                     meshes.record_solid(cmd, eye_extent, &models);
                     lasers.record_frames(cmd, &scene);
                     lasers.record_covers(cmd, eye_extent, &scene);
@@ -3670,6 +3695,7 @@ fn run_inner(
                         lasers.update_uniforms(&u);
                         let objects = if visible { mpanels.objects(pos) } else { Vec::new() };
                         let models = if visible { files.models() } else { Vec::new() };
+                        let records = if visible { files.records.drawn() } else { Vec::new() };
                         lasers.prepare_objects(cmd, &objects);
                         rig.record_passes(
                             &device,
@@ -3687,6 +3713,7 @@ fn run_inner(
                                 if let (true, true, Some(o)) = (visible && !flat_orbs, anchor.is_some(), orbs.as_ref()) {
                                     o.draw(cmd, ext, &[vp, vp], [pos, pos]);
                                 }
+                                record_layer.record(cmd, ext, &records);
                                 meshes.record_solid(cmd, ext, &models);
                                 lasers.record_frames(cmd, &scene);
                                 lasers.record_covers(cmd, ext, &scene);
@@ -3969,6 +3996,7 @@ fn run_inner(
         orb_faces.destroy(&device);
         drop(env);
         drop(meshes);
+        drop(record_layer);
         drop(lasers);
         drop(downsampler);
         drop(ui);
@@ -4540,13 +4568,15 @@ enum Aim {
     Crop(usize, f32, f32),
     /// The button of a bar in the stack above it.
     Bar(usize, usize),
+    /// The Nth record that lies there.
+    Record(usize),
     /// Its three-dot button (true: its settings button), or an item of its open menu (true: of the
     /// second panel).
     Menu(usize, bool, Option<usize>),
 }
 
 fn parse_aim(t: &str) -> Result<Aim, String> {
-    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | grab:N | pin:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
+    let bad = || format!("bad aim target {t:?} (dock:X,Y | panel:P,X,Y | win:N,X,Y | link:N | grab:N | pin:N | at:X,Y,Z | file:N[,TILE] | node:N | move:N | contents:N | in:N,INPUT | out:N | button:N,BUTTON | crop:N,X,Y | bar:N,BAR | record:N | dots:N | settings:N | menu:N,ITEM | answer:N,BUTTON | default)");
     let (kind, rest) = t.split_once(':').ok_or_else(bad)?;
     let n: Vec<f64> = rest.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| bad())?;
     match (kind, n.as_slice()) {
@@ -4564,6 +4594,7 @@ fn parse_aim(t: &str) -> Result<Aim, String> {
         ("button", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Button(*n as usize, *i as usize)),
         ("crop", [n, x, y]) if *n >= 0.0 => Ok(Aim::Crop(*n as usize, *x as f32, *y as f32)),
         ("bar", [n, i]) if *n >= 0.0 && *i >= 0.0 => Ok(Aim::Bar(*n as usize, *i as usize)),
+        ("record", [n]) if *n >= 0.0 => Ok(Aim::Record(*n as usize)),
         ("link", [n]) if *n >= 0.0 => Ok(Aim::Link(*n as usize)),
         (kind @ ("grab" | "pin"), [n]) if *n >= 0.0 => Ok(Aim::Grab(*n as usize, kind == "pin")),
         ("dots", [n]) if *n >= 0.0 => Ok(Aim::Menu(*n as usize, false, None)),

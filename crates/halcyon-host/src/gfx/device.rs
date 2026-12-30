@@ -70,6 +70,8 @@ pub struct VkContext {
     pub timeline_ok: bool,
     /// The dmabuf import extensions are enabled.
     pub dmabuf_ok: bool,
+    /// BC1 pictures can be sampled: covers of records.
+    pub compressed: bool,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
 }
 
@@ -186,6 +188,7 @@ impl VkContext {
             .push_next(&mut f13);
         unsafe { instance.get_physical_device_features2(physical_device, &mut f2) };
         // halcyon-env: anisotropic filtering of the floor grid.
+        let compressed = f2.features.texture_compression_bc != 0;
         if f2.features.sampler_anisotropy == 0 {
             bail!("missing samplerAnisotropy (needed by halcyon-env)");
         }
@@ -241,7 +244,7 @@ impl VkContext {
             .dynamic_rendering(true)
             .synchronization2(true);
         let mut en10 = vk::PhysicalDeviceFeatures2::default()
-            .features(vk::PhysicalDeviceFeatures::default().sampler_anisotropy(true));
+            .features(vk::PhysicalDeviceFeatures::default().sampler_anisotropy(true).texture_compression_bc(compressed));
         let device_ci = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_ci)
             .enabled_extension_names(&dev_ext_ptrs)
@@ -276,6 +279,7 @@ impl VkContext {
             timestamp_period: props.limits.timestamp_period,
             timeline_ok,
             dmabuf_ok: true,
+            compressed,
             debug,
         })
     }
@@ -348,7 +352,8 @@ impl VkContext {
         unsafe { instance.get_physical_device_features2(physical_device, &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut supported)) };
         let mut en13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true)
             .shader_demote_to_helper_invocation(supported.shader_demote_to_helper_invocation != 0);
-        let mut en10 = vk::PhysicalDeviceFeatures2::default().features(vk::PhysicalDeviceFeatures::default().sampler_anisotropy(true));
+        let compressed = unsafe { instance.get_physical_device_features(physical_device) }.texture_compression_bc != 0;
+        let mut en10 = vk::PhysicalDeviceFeatures2::default().features(vk::PhysicalDeviceFeatures::default().sampler_anisotropy(true).texture_compression_bc(compressed));
         let device = unsafe {
             instance.create_device(
                 physical_device,
@@ -378,6 +383,7 @@ impl VkContext {
             timestamp_period: props.limits.timestamp_period,
             timeline_ok: true,
             dmabuf_ok: dmabuf,
+            compressed,
             debug,
         })
     }

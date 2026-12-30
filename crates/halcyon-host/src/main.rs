@@ -25,6 +25,7 @@ mod orb;
 mod pages;
 mod panels;
 mod priority;
+mod records;
 mod runtime;
 mod screenshot;
 mod sound;
