@@ -164,7 +164,7 @@ def main():
         elif kind == "input" and m["input"] in kinds:
             of = kinds[m["input"]]
             value = m.get("text") if "text" in m else m.get("files")
-            if of["type"] == "folder" and value:
+            if of["type"] in ("file", "folder") and value:
                 value = value[0]
             if value:
                 things[thing][m["input"]] = value

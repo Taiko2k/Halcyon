@@ -54,11 +54,11 @@ extensions = ["txt", "md"]
 
 ```python
 def run(inputs, out):
-    words = sum(len(open(p, encoding="utf-8").read().split()) for p in inputs["text"])
-    return f"{words} words"
+    with open(inputs["text"], encoding="utf-8") as f:
+        return f"{len(f.read().split())} words"
 ```
 
-- `inputs` is a dict by input id. A text or a choice is a `str`, a folder is its path, a file is a list of paths. An optional input that isn't set is `None`.
+- `inputs` is a dict by input id. Each is a `str`: the text, the choice, or the path of the file or folder. An optional input that isn't set is `None`.
 - `out` is an empty folder for results. Return a text, a path or a list of paths. Without a return value, all that is in `out` is the result.
 - An exception fails the run, and its last line is shown to the user.
 - Each run is a process of its own. It can be stopped, and `print` does no harm.

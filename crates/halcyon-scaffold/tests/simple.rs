@@ -18,7 +18,7 @@ fn simple(code: &str) -> Simple {
 fn one_is_built_and_works() {
     let place = Place::new();
     let root = place.0.join("own");
-    simple("import os\nprint('noise')\ndef run(inputs, out):\n    if inputs['words'] == 'no': raise ValueError('not that')\n    if inputs['words'] == 'sleep':\n        import time; time.sleep(60)\n    return inputs['words'].upper() + inputs['end']\n").build(&root).unwrap();
+    simple("import os\nprint('noise')\ndef run(inputs, out):\n    if inputs['words'] == 'no': raise ValueError('not that')\n    if inputs['words'] == 'sleep':\n        import time; time.sleep(60)\n    if inputs['more']: return open(inputs['more']).read()\n    return inputs['words'].upper() + inputs['end']\n").build(&root).unwrap();
     let found = find(&[Root { path: root, builtin: false }], |s| !s.builtin);
     assert!(found.problems.is_empty() && found.scaffolds[0].gizmos[0].speak, "{:?}", found.problems);
     let r = Runner::new(found.scaffolds, Folders { temp: TempStore::new(&place.0.join("temp")).unwrap(), data: place.0.join("data") }).unwrap();
@@ -40,6 +40,11 @@ fn one_is_built_and_works() {
     r.cancel(long);
     r.spoken("shout", "g", "yes");
     assert_eq!(wait(&r, 10.0, result), "YES?");
+    let file = place.0.join("a.txt");
+    std::fs::write(&file, "from a file").unwrap();
+    r.input("shout", "g", "more", Input::Files(vec![file]));
+    r.run("shout", "g");
+    assert_eq!(wait(&r, 10.0, result), "from a file");
     r.shut_down();
 }
 

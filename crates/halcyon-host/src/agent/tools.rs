@@ -59,7 +59,7 @@ pub fn list() -> Value {
                 "extensions": { "type": "array", "items": { "type": "string" }, "description": "Only for the type file, such as [\"png\"]" },
                 "optional": { "type": "boolean", "description": "It works without this one" }
             }, "required": ["id", "label", "type"] } },
-            "code": s("Python 3 with a function run(inputs, out). inputs is a dict by input id: a text or choice is a str, a folder is its path, a file is a list of paths, an optional one that is not set is None. out is the folder for results. Return a text, or the paths of the files it wrote into out. Raise an exception with a clear message if it can't work. Only the standard library, and programs that are installed. Never change the files it is given.")
+            "code": s("Python 3 with a function run(inputs, out). inputs is a dict by input id: each is a str: the text, the choice, or the path of the file or folder. An optional one that is not set is None. out is the folder for results. Return a text, or the paths of the files it wrote into out. Raise an exception with a clear message if it can't work. Only the standard library, and programs that are installed. Never change the files it is given.")
         }), &["id", "name", "action", "inputs", "code"]),
     ])
 }
