@@ -51,6 +51,8 @@ pub struct Face {
     pub crop: Option<CropFace>,
     /// The hex viewer with a file.
     pub hex: Option<HexFace>,
+    /// The Tauon gizmo.
+    pub player: Option<super::super::record_player::Player>,
     /// In place of its name and rows, with its picture.
     pub board: Option<(Board, Option<(String, (u32, u32))>)>,
     /// There is something to set, for one without a board.
@@ -74,13 +76,15 @@ impl Face {
         Self {
             label: g.design.label.clone(),
             icon: g.design.icon.clone(),
-            rows: g.shown().into_iter().map(row).collect(),
+            // That gizmo has a button for its list.
+            rows: if g.player.is_some() { Vec::new() } else { g.shown().into_iter().map(row).collect() },
             output: (g.design.output && (g.needs.is_none() || crop.is_some())).then(|| (glow(Node::Output), g.goal != Goal::Middle)),
             buttons: buttons.into_iter().enumerate().map(|(i, b)| (b, lit == Some(i))).collect(),
             question: g.needs.as_ref().map(|n| n.text.clone()),
             busy: g.busy.clone(),
             crop,
             hex: HexFace::new(g),
+            player: g.player.as_deref().cloned(),
             board: g.board.clone().filter(|_| g.needs.is_none()).map(|b| (b, g.picture.clone())),
             options: g.board.is_none() && g.crop.is_none() && !g.settings().is_empty(),
             lit,
@@ -97,6 +101,9 @@ impl Face {
         }
         if let Some(h) = &self.hex {
             return h.sheet_px();
+        }
+        if let Some(p) = &self.player {
+            return p.size();
         }
         if self.board.is_some() {
             return board::SIZE;
@@ -175,6 +182,9 @@ impl Face {
         if let Some(h) = &self.hex {
             return h.button_at(p).then_some(0);
         }
+        if let Some(r) = &self.player {
+            return r.button_at(p);
+        }
         if self.board.is_some() {
             return board::button_at(p);
         }
@@ -190,6 +200,9 @@ impl Face {
     }
 
     pub fn button_center(&self, i: usize) -> Option<Vec2> {
+        if let Some(r) = &self.player {
+            return r.button_center(i).map(|p| self.at(p.x, p.y));
+        }
         if let Some(h) = &self.hex {
             // The others are places on its bar, in percent.
             let p = if i == 0 { h.button_center() } else { h.bar_center(i) };
@@ -216,6 +229,9 @@ impl Look {
         if let Some(h) = &f.hex {
             self.hex(h, f.lit == Some(0), origin, out);
             return self.ports(f, origin, out);
+        }
+        if let Some(p) = &f.player {
+            return self.records(p, f.lit, origin, out);
         }
         let sheet = Rect::new(origin.x, origin.y, size.x, size.y);
         out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.96)), (1.0, SHEET_END.with_alpha(0.98))]), 1.0, LIVE.with_alpha(0.34)));

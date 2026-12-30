@@ -59,7 +59,7 @@ impl Files {
     /// What the drawer offers, for the module that draws it. Also what an agent can make.
     pub fn drawer(&self) -> String {
         let own = [(FOLDER, "Empty folder", "file:folder"), (TEXT, "Empty file", "file:blank")].map(|(id, label, icon)| serde_json::json!({ "id": id, "label": label, "icon": icon }));
-        let theirs = self.makers.iter().flat_map(|m| m.designs().into_iter().filter(|d| self.experimental || !m.extra(&d.id).experimental)).map(|d| serde_json::json!({ "id": d.id, "label": d.label, "icon": d.icon }));
+        let theirs = self.makers.iter().flat_map(|m| m.designs().into_iter().filter(|d| if d.id == super::record_player::ID { self.tauon } else { self.experimental || !m.extra(&d.id).experimental })).map(|d| serde_json::json!({ "id": d.id, "label": d.label, "icon": d.icon }));
         serde_json::json!({ "gizmos": own.into_iter().chain(theirs).collect::<Vec<_>>() }).to_string()
     }
 
@@ -77,6 +77,7 @@ impl Files {
                 let extra = self.makers[maker].extra(&design.id);
                 let mut gizmo = Gizmo::new(maker, design, extra);
                 gizmo.gun = (id == super::gun::ID).then(|| Box::new(super::gun::Gun::new()));
+                gizmo.player = (id == super::record_player::ID).then(Box::default);
                 Stuff::Gizmo(Box::new(gizmo))
             }
         };
@@ -426,7 +427,7 @@ impl Files {
         if self.gun_in(hand) == Some(id) {
             return self.shoot(hand, id);
         }
-        if self.widen_hex(hand, id) {
+        if self.widen_hex(hand, id) || self.press_player_gizmo(hand, id, super::look::records::Press::Toggle.button()) {
             return;
         }
         // With what is in its open text box.
@@ -455,7 +456,7 @@ impl Files {
 
     /// One of its buttons.
     pub(super) fn press_button(&mut self, hand: usize, id: u32, i: usize) {
-        if self.widen_hex(hand, id) {
+        if self.widen_hex(hand, id) || self.press_player_gizmo(hand, id, i) {
             return;
         }
         let Some(g) = self.gizmo(id) else { return };

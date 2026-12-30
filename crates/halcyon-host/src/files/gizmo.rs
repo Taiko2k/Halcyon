@@ -348,6 +348,8 @@ pub struct Gizmo {
     pub hex: Option<Box<hex::Hex>>,
     /// It is the sort gun.
     pub gun: Option<Box<super::gun::Gun>>,
+    /// It plays music and summons records.
+    pub player: Option<Box<super::record_player::Player>>,
     pub board: Option<Board>,
     /// Image id and size, px.
     pub picture: Option<(String, (u32, u32))>,
@@ -362,7 +364,7 @@ impl Gizmo {
     pub fn new(maker: usize, design: Design, extra: Extra) -> Self {
         let inputs = design.inputs.iter().map(|d| Input { design: d.clone(), value: Value::None, choices: Vec::new(), chosen: None, from: None, moves: false, flash: 0.0 }).collect();
         let pane = (design.id == crop::CROP).then(crop::Pane::default);
-        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, hex: None, gun: None, board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
+        Self { maker, design, extra, inputs, pane, goal: Goal::Middle, needs: None, busy: None, jobs: Vec::new(), results: 0, last: Vec::new(), crop: None, hex: None, gun: None, player: None, board: None, picture: None, bars: Vec::new(), options: Vec::new(), machine: None }
     }
 
     /// The inputs that show, by their place.

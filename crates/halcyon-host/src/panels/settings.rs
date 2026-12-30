@@ -31,7 +31,8 @@
 //! be turned on. Turning a kind off turns its agents off, too. A file from before these has a kind on
 //! if one of its agents is.
 //!
-//! `halcyon_experimental = true` (top level) offers gizmos that are still experimental in the drawer.
+//! `halcyon_experimental = true` (top level) offers gizmos that are still experimental in the drawer,
+//! and `halcyon_tauon = true` that for Tauon Music Box and its records.
 //!
 //! Two more keys hold the preferred audio devices (pactl names, unset = desktop default):
 //! `halcyon_audio_output` and `halcyon_audio_input` (see halcyon-audio, devices.rs).
@@ -109,11 +110,14 @@ pub struct Values {
     /// Offer gizmos that are still experimental.
     #[serde(default)]
     pub experimental: bool,
+    /// Offer the gizmo for Tauon Music Box.
+    #[serde(default)]
+    pub tauon: bool,
 }
 
 impl Default for Values {
     fn default() -> Self {
-        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false }
+        Self { language: Preference::System, afterglow: default_afterglow(), afterglow_unavailable: false, agents_on: AgentSet::default(), agent_backend: Backend::Codex, sounds: true, system_volume: DEFAULT_SYSTEM_VOLUME, media_volume: DEFAULT_MEDIA_VOLUME, key_sounds: true, hover_haptics: true, block_game_input: true, screenshot_shortcut: true, web_covers: true, disable_grip_drag: false, local_agents: false, cloud_agents: false, experimental: false, tauon: false }
     }
 }
 
@@ -160,6 +164,7 @@ pub struct Overrides {
     pub local_agents: Option<bool>,
     pub cloud_agents: Option<bool>,
     pub experimental: Option<bool>,
+    pub tauon: Option<bool>,
 }
 
 // ---------------------------------------------------------------- the file
@@ -196,6 +201,9 @@ struct File {
     /// Offer gizmos that are still experimental (default false).
     #[serde(default)]
     halcyon_experimental: bool,
+    /// Offer the gizmo for Tauon Music Box (default false).
+    #[serde(default)]
+    halcyon_tauon: bool,
     /// Main speech model size: "large", "medium" or "small" (unset: the backend's default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voice_model_size: Option<String>,
@@ -276,6 +284,7 @@ fn parse(text: &str) -> Result<(Values, u32)> {
         local_agents: f.halcyon_local_agents.unwrap_or(on.has(Backend::Local)),
         cloud_agents: f.halcyon_cloud_agents.unwrap_or(on.iter().any(|b| b != Backend::Local)),
         experimental: f.halcyon_experimental,
+        tauon: f.halcyon_tauon,
     };
     v.agents_on = v.allowed(on);
     Ok((v, f.version))
@@ -308,6 +317,7 @@ fn render(v: &Values, audio: &[Option<String>; 2], voice_size: Option<halcyon_vo
         halcyon_local_agents: Some(v.local_agents),
         halcyon_cloud_agents: Some(v.cloud_agents),
         halcyon_experimental: v.experimental,
+        halcyon_tauon: v.tauon,
         voice_model_size: voice_size.map(|m| m.as_str().to_string()),
         components: Components { local_model: local_model.map(Into::into), ..Components::of(v) },
         feedback: Feedback { sounds: v.sounds, system_volume: v.system_volume, media_volume: v.media_volume, key_sounds: v.key_sounds, hover_haptics: v.hover_haptics },
@@ -446,6 +456,7 @@ impl Store {
             local_agents: o.local_agents.unwrap_or(s.local_agents),
             cloud_agents: o.cloud_agents.unwrap_or(s.cloud_agents),
             experimental: o.experimental.unwrap_or(s.experimental),
+            tauon: o.tauon.unwrap_or(s.tauon),
         }
     }
 
@@ -536,6 +547,7 @@ impl Store {
         set(patch.local_agents, &mut s.local_agents, &mut o.local_agents);
         set(patch.cloud_agents, &mut s.cloud_agents, &mut o.cloud_agents);
         set(patch.experimental, &mut s.experimental, &mut o.experimental);
+        set(patch.tauon, &mut s.tauon, &mut o.tauon);
         s.agents_on = s.allowed(s.agents_on);
         // The command line may have turned on others; they stay until their kind is turned off.
         if let Some(on) = &mut o.agents_on {
@@ -925,7 +937,9 @@ mod tests {
         let p = dir("experimental").join("settings.toml");
         let load = || Store::load(Some(p.clone()), Overrides::default());
         assert!(load().set(r#"{"experimental":true}"#).unwrap().new.experimental);
-        assert!(load().effective().experimental);
+        assert!(load().effective().experimental && !load().effective().tauon, "each has its own switch");
+        assert!(load().set(r#"{"tauon":true}"#).unwrap().new.tauon);
+        assert!(load().effective().tauon);
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod folder;
 mod gizmo;
 mod hex;
 mod gun;
+pub(super) mod records;
 mod menu;
 pub mod player;
 pub mod text;
@@ -238,6 +239,9 @@ pub fn icon_svg(id: &str) -> Option<String> {
         // Its centre of mass is in the middle.
         "play" => "M7.500 4.500v15l12.500-7.500z",
         "pause" => "M6.500 5h3v14h-3zM14.500 5h3v14h-3z",
+        "records" | "records-large" => "M10 18.500H3.500v-15h14V8M20.500 15.500a5 5 0 11-10 0 5 5 0 0110 0zM15.500 15.500h.01",
+        "track-back" => "M18 5.500v13L8.500 12zM6 5.500v13",
+        "track-next" => "M6 5.500v13l9.500-6.500zM18 5.500v13",
         "again" => "M19.500 12a7.500 7.500 0 11-2.200-5.300L19.500 9M19.500 4v5h-5",
         "graph" => "M3.500 5h6v5h-6zM3.500 15h6v5h-6zM15 9.500h6v5.500h-6zM9.500 7.500h2.500l3 3.500M9.500 17.500h2.500l3-4",
         "prompt" => "M4.500 6.500h15M4.500 12h11M4.500 17.500h7",
@@ -248,7 +252,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         "rename" => "M4 20h16M5 15.500V12L14.500 3.500l3.500 3.500L8.500 15.500z",
         _ => return None,
     };
-    if matches!(id, "file:play" | "file:pause") {
+    if matches!(id, "file:play" | "file:pause" | "file:track-back" | "file:track-next") {
         // Those of the players are full.
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }

@@ -461,3 +461,16 @@ real GNOME extension by omitting `--fake-bridge`.
 The independent Vulkan check needs a Vulkan 1.3 device and no headset. Run
 `HALCYON_VALIDATION=1 cargo test -p halcyon-host vulkan_transfer_and_layer_order -- --ignored`
 with the Khronos validation layer installed.
+
+## Tauon records
+
+With Tauon Music Box running and its remote control on. `halcyonctl aim record:N` aims at the Nth record, `button:N,3` to `5` at the summon buttons.
+
+- [ ] Settings > Experiments > Tauon records: the gizmo is in the drawer only while it is on.
+- [ ] The gizmo says what is missing without Tauon and with its remote control off, and connects by itself once it is on.
+- [ ] Play, pause, back, next and the bar work, and the cover and times follow.
+- [ ] Summon 1, 5 and 100: records land in front and to the right, none on the user. Press Summon 100 several times: they come faster, and the frame rate holds.
+- [ ] The From button lists all playlists; after choosing one only its albums come, and All playlists brings back the rest.
+- [ ] Grip brings an aimed record to the hand; trigger or A plays it, again pauses it. Let go it falls, thrown it flies and pushes others.
+- [ ] B dismisses the held or the aimed one, and what lay on it falls. Clear all and Stop work.
+- [ ] Ask the local agent for an album by name: its record comes to the front, waits, and falls after a while.

@@ -265,6 +265,11 @@ impl LaserLayer {
         (self.layout, self.set)
     }
 
+    /// The cameras for pipelines with a layout of their own: that of set 0, and the set.
+    pub(super) fn frame_set(&self) -> (vk::DescriptorSetLayout, vk::DescriptorSet) {
+        (self.set_layout, self.set)
+    }
+
     pub fn update_uniforms(&self, u: &FrameUniforms) {
         unsafe { std::ptr::write_unaligned(self.ubo.ptr as *mut FrameUniforms, *u) };
     }

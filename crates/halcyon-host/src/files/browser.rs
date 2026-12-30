@@ -2463,7 +2463,7 @@ mod tests {
         r.release();
         r.until(|f| shows(f, "Page 1 of 5"));
         assert_eq!(r.files.browser.large_json()["two"], json!(false));
-        let mut flick = |r: &mut Rig, y: f32| {
+        let flick = |r: &mut Rig, y: f32| {
             assert!(r.files.stick(1, (0.1, y)));
             r.frame();
             r.files.stick(1, (0.0, 0.0));

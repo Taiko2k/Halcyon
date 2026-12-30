@@ -51,6 +51,7 @@ mod gizmos;
 mod hex;
 mod hands;
 pub mod gun;
+mod record_player;
 mod handoff;
 mod link;
 mod markdown;
@@ -384,6 +385,10 @@ impl Object {
         Some(page)
     }
 
+    fn player(&self) -> Option<&record_player::Player> {
+        if let Stuff::Gizmo(g) = &self.stuff { g.player.as_deref() } else { None }
+    }
+
     fn has_settings(&self) -> bool {
         matches!(&self.stuff, Stuff::Gizmo(g) if !g.settings().is_empty())
     }
@@ -694,6 +699,8 @@ pub struct Files {
     makers: Vec<Box<dyn Maker>>,
     /// The drawer also has the experimental ones ([`gizmo::Extra::experimental`]).
     pub experimental: bool,
+    /// And that for Tauon Music Box, which has a switch of its own.
+    pub tauon: bool,
     jobs: u64,
     /// As if there were a desktop.
     #[cfg(test)]
@@ -715,6 +722,10 @@ pub struct Files {
     /// It copies and moves files and unpacks archives, so that this goes on without us.
     launcher: Launcher,
     unpacks: unpack::Work,
+    /// They are no file objects: there may be hundreds of them, and they have weight.
+    pub records: crate::records::Records,
+    /// The cover of what Tauon plays, by its image id.
+    record_cover: Option<String>,
 }
 
 impl Files {
@@ -728,6 +739,7 @@ impl Files {
         files.launcher = Launcher::at(halcyon_jobs::wire::socket());
         files.add_maker(Box::new(convert::Converter::new(files.temp.clone(), convert::config(), files.launcher.clone())));
         files.add_maker(Box::new(gun::Maker));
+        files.add_maker(Box::new(record_player::Maker));
         if let Some(s) = scaffolds::Scaffolds::new(files.icons.clone(), files.cache.join("temporary")) {
             files.add_maker(Box::new(s));
         }
@@ -805,6 +817,7 @@ impl Files {
             launcher: Launcher::none(),
             unpacks: Default::default(),
             experimental: false,
+            tauon: false,
             crops: Default::default(),
             hexes: Default::default(),
             jobs: 0,
@@ -820,6 +833,8 @@ impl Files {
             icons,
             feel: Vec::new(),
             flat_guns: false,
+            records: crate::records::Records::new(),
+            record_cover: None,
         }
     }
 
@@ -1289,6 +1304,7 @@ impl Files {
         self.prepare();
         self.follow_quests();
         self.run_guns();
+        self.run_players();
         if self.enabled() && now - self.tidied > TIDY_S {
             self.tidied = now;
             self.temp.tidy(self.objects.values().flat_map(|o| o.kept()).collect());
@@ -1513,6 +1529,13 @@ impl Files {
     /// Finds what `hand` can take. `limit`: how far its laser goes without the objects. Returns
     /// where the laser meets one, if it does.
     pub fn point(&mut self, hand: usize, at: Pose, limit: f32) -> Option<Pointed> {
+        let object = self.point_objects(hand, at, limit);
+        let Some(distance) = self.records.point(hand, at, object.as_ref().map_or(limit, |o| o.distance)) else { return object };
+        (self.grip[hand], self.on_node[hand], self.on_tile[hand], self.on_part[hand], self.over[hand]) = (None, None, None, None, None);
+        Some(Pointed { distance })
+    }
+
+    fn point_objects(&mut self, hand: usize, at: Pose, limit: f32) -> Option<Pointed> {
         self.menu_off[hand] = self.off_menu(at);
         if let Some(distance) = self.drag_bar(hand, at) {
             return Some(Pointed { distance });
@@ -1551,7 +1574,9 @@ impl Files {
                     (_, Part::Dots | Part::Settings | Part::Button(_) | Part::Print | Part::Queue | Part::FolderUp | Part::Save | Part::Sheet(_) | Part::Expand | Part::Player(_) | Part::Crop(_) | Part::Scrub | Part::Bar(_)) => true,
                     _ => false,
                 };
-                if moved {
+                // Along the bar of a player each percent is a button.
+                let along = matches!((self.before.0[hand], part), (Some((was, Part::Button(a))), Part::Button(b)) if was == id && a >= look::records::SEEK && b >= look::records::SEEK);
+                if moved && !along {
                     self.feel.push(Feel::Hover(hand));
                 }
             }
@@ -1574,7 +1599,7 @@ impl Files {
     }
 
     pub fn holding(&self, hand: usize) -> bool {
-        self.objects.values().any(|o| o.body.holder() == Some(hand))
+        self.records.held(hand).is_some() || self.objects.values().any(|o| o.body.holder() == Some(hand))
     }
 
     /// The hand has a drag that no button is held for.
@@ -1636,13 +1661,16 @@ impl Files {
 
     /// The hand holds, points at or drags from an object.
     pub fn engaged(&self, hand: usize) -> bool {
-        self.carries(hand) || self.grip[hand].is_some() || self.on_node[hand].is_some() || self.on_tile[hand].is_some() || self.on_part[hand].is_some() || self.node.as_ref().is_some_and(|n| n.hand == hand)
+        self.carries(hand) || self.records.aims(hand) || self.grip[hand].is_some() || self.on_node[hand].is_some() || self.on_tile[hand].is_some() || self.on_part[hand].is_some() || self.node.as_ref().is_some_and(|n| n.hand == hand)
     }
 
     /// The grip button went down; true if it took an object.
     pub fn grip_down(&mut self, hand: usize, at: Option<Pose>) -> bool {
         if self.grip_again(hand) {
             return true;
+        }
+        if let Some(at) = at.filter(|_| self.records.aims(hand)) {
+            return self.records.grip(hand, at);
         }
         let (Some(at), Some(id)) = (at, self.grip[hand]) else { return false };
         if self.grip_handle(hand, at) {
@@ -1686,6 +1714,9 @@ impl Files {
     /// Dismiss the held object first, or the one at the end of the laser, if nothing is lost with it.
     pub fn dismiss(&mut self, hand: usize) -> bool {
         let held = self.objects.iter().find_map(|(id, o)| (o.body.holder() == Some(hand)).then_some(*id));
+        if held.is_none() && self.records.dismiss(hand) {
+            return true;
+        }
         held.or(self.over[hand]).is_some_and(|id| self.dismiss_with_back(hand, id))
     }
 
@@ -1729,6 +1760,7 @@ impl Files {
     /// Release behind either shoulder, using where the user is looking now.
     pub fn release_behind_shoulder(&mut self, hand: usize, head: Option<Pose>) {
         let Some((head, look)) = head else { return };
+        self.records.release_behind(hand, (head, look));
         let forward = look * Vec3::NEG_Z;
         let Some(id) = self.objects.iter().find_map(|(id, o)| {
             let offset = o.body.pos - head;
@@ -1740,10 +1772,13 @@ impl Files {
 
     /// The grip button is ours: its other events are nobody else's.
     pub fn owns_grip(&self, hand: usize) -> bool {
-        self.gripping[hand]
+        self.gripping[hand] || self.records.owns_grip(hand)
     }
 
     pub fn grip_up(&mut self, hand: usize) {
+        if self.records.owns_grip(hand) {
+            return self.records.release(hand);
+        }
         self.gripping[hand] = false;
         self.drop_handle(hand);
         if self.let_sent_go(hand) {
@@ -1771,7 +1806,8 @@ impl Files {
 
     /// How far ahead of the hand it holds an object; `None` with an empty hand.
     pub fn held_ahead(&self, hand: usize) -> Option<f32> {
-        self.objects.values().find(|o| o.body.holder() == Some(hand)).map(|o| o.body.ahead())
+        // A record is right in the hand.
+        self.objects.values().find(|o| o.body.holder() == Some(hand)).map(|o| o.body.ahead()).or_else(|| self.records.held(hand).map(|_| 0.0))
     }
 
     /// The thumbstick of a hand (x right, y forward). A flick back brings a file that is dragged with
@@ -2363,6 +2399,9 @@ impl Files {
 
     /// A, X or the trigger of a hand that holds an object: selects in its menu, if that is open.
     pub fn press_held(&mut self, hand: usize) {
+        if self.records.press_held(hand) {
+            return;
+        }
         match self.held_press(hand) {
             Some((id, HeldPress::Select)) => self.menu_key(hand, id, Key::Select),
             Some((id, HeldPress::Run)) => self.activate(hand, id),
@@ -2532,6 +2571,7 @@ impl Files {
 
     /// The dashboard was hidden or lost the controllers: nothing stays in a hand.
     pub fn let_go(&mut self, now: f64) {
+        self.records.let_go();
         for hand in 0..2 {
             self.gripping[hand] = false;
             self.release_bar(hand);
