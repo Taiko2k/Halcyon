@@ -2,9 +2,7 @@
 
 Welcome to Halcyon, a VR dashboard and launcher for Linux.
 
-Halcyon Dashboard acts as a shell and window manager to use your computer as a VR overlay. It works on Linux (GNOME or KDE Plasma only) with Monado or SteamVR.
-
-Window management is achieved via a bridge extension to your GNOME or KDE desktop.
+Halcyon Dashboard acts as a shell and window manager to use your computer as a VR overlay. It works on Linux (GNOME or KDE Plasma only) with Monado or SteamVR. Window management is achieved via a bridge extension to your GNOME or KDE desktop.
 
 ![Halcyon’s dashboard in Aurora with Files open in dark mode showing sample folders and files](data/branding/halcyon-xr-files.webp)
 
@@ -21,7 +19,9 @@ Window management is achieved via a bridge extension to your GNOME or KDE deskto
  - Audio device patchbay with auto switching.
  - Boost microphone feature. (Fix for the BSB)
 
-Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible. Also, I haven't tested this on Nvidia, it might not work on Nvidia.
+ℹ️ Performance: This overlay is on the heavy side of RAM usage. CPU impact during game should be negligible. Performance not yet tested on Nvidia.
+
+⚠️ Risk: This is experimental software coded using AI. Risk should be low but understand this software has undergone little testing. Enabling experimental AI features increases risk to moderate.
 
 ## Halcyon Launcher
 
