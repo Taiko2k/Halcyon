@@ -173,8 +173,15 @@ impl Kind {
     }
 }
 
+/// A folder on the page of the file manager: a filled shape.
+pub(super) const FULL_FOLDER: &str = "file:folder-full";
+
 /// The picture of a kind, by its image id.
 pub fn icon_svg(id: &str) -> Option<String> {
+    if id == FULL_FOLDER {
+        // The back with its tab shows a little darker above the front.
+        return Some("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'><path d='M3.500 5.500h6l2 2.500h9v10.500h-17z' opacity='0.6'/><path d='M3.500 10.500h17v8h-17z'/></g></svg>".into());
+    }
     let path = match id.strip_prefix("file:")? {
         "document" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
         "image" => "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01",
@@ -820,7 +827,7 @@ mod tests {
         for k in [Kind::Document, Kind::Image, Kind::Video, Kind::Audio, Kind::Archive, Kind::Code, Kind::Folder] {
             assert!(icon_svg(k.icon()).is_some(), "{k:?}");
         }
-        for id in ["extract", "lock", "alert", "link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "hex", "expand", "shrink", "play", "pause", "again"] {
+        for id in ["extract", "lock", "alert", "link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "folder-full", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "hex", "expand", "shrink", "play", "pause", "again"] {
             assert!(icon_svg(&format!("file:{id}")).is_some(), "{id}");
         }
     }

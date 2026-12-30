@@ -24,6 +24,7 @@ use std::time::SystemTime;
 
 use halcyon_dnd::Action;
 use halcyon_proto::PanelId;
+use halcyon_proto::display::Rgba;
 use glam::{Quat, Vec3};
 use serde_json::{Value as Json, json};
 
@@ -32,7 +33,7 @@ use super::drag::{Carry, NodeDrag};
 use super::folder::Picture;
 use super::gizmo::Goal;
 use super::gizmos::CLOSE;
-use super::look::Kind;
+use super::look::{FULL_FOLDER, Kind};
 use super::object::Node;
 use super::preview::{self, Entry, Found, Loader, What};
 use super::wire::{Fit, Over};
@@ -252,6 +253,27 @@ fn places(env: &dyn Fn(&str) -> Option<String>) -> Vec<Place> {
     out
 }
 
+/// The colour of a filled folder: grey, and one of its own for each of the usual folders. Music,
+/// pictures and videos have that of their files.
+fn folder_color(path: &Path, places: &[Place]) -> Rgba {
+    match places.iter().find(|p| p.path == path).map(|p| p.name) {
+        Some("Home") => return Rgba::new(111, 168, 245, 255),
+        Some("Desktop") => return Rgba::new(98, 205, 221, 255),
+        Some("Documents") => return Rgba::new(210, 166, 121, 255),
+        Some("Downloads") => return Rgba::new(156, 203, 107, 255),
+        Some("Music") => return Kind::Audio.color(),
+        Some("Pictures") => return Kind::Image.color(),
+        Some("Videos") => return Kind::Video.color(),
+        _ => {}
+    }
+    match path.to_str() {
+        Some("/home") => Rgba::new(127, 134, 240, 255),
+        Some("/media") => Rgba::new(216, 210, 122, 255),
+        Some("/mnt") => Rgba::new(229, 143, 216, 255),
+        _ => Rgba::new(150, 147, 158, 255),
+    }
+}
+
 /// The folders on the way to `folder`: from the home folder if it is in there, else from the top.
 fn crumbs(folder: &Path, home: Option<&Path>) -> Vec<(String, PathBuf)> {
     let home = home.filter(|h| folder.starts_with(h));
@@ -283,8 +305,8 @@ fn date(t: SystemTime, time: bool) -> String {
     if time { format!("{day}, {:02}:{:02}", tm.tm_hour, tm.tm_min) } else { day }
 }
 
-fn hex(kind: Kind) -> String {
-    let [r, g, b, _] = kind.color().0;
+fn hex(color: Rgba) -> String {
+    let [r, g, b, _] = color.0;
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
@@ -818,8 +840,10 @@ impl Browser {
         let items: Vec<Json> = self.rows[view.clone()].iter().map(|r| {
             let image = if let Picture::Ready { id, shown: true, .. } = &r.picture { Some(id) } else { None };
             let sub = r.bytes.map(preview::human).or_else(|| r.changed.map(|t| date(t, false))).unwrap_or_default();
+            let folder = r.entry.kind == Kind::Folder;
+            let (icon, tint) = if folder { (FULL_FOLDER, folder_color(&r.entry.path, &self.places)) } else { (r.entry.kind.icon(), r.entry.kind.color()) };
             json!({
-                "name": r.entry.name, "sub": sub, "folder": r.entry.kind == Kind::Folder, "icon": r.entry.kind.icon(), "tint": hex(r.entry.kind),
+                "name": r.entry.name, "sub": sub, "folder": folder, "icon": icon, "tint": hex(tint),
                 "image": image, "out": self.out.contains(&r.entry.path), "selected": self.selected.as_ref() == Some(&r.entry.path),
             })
         }).collect();
@@ -852,7 +876,7 @@ impl Browser {
     fn large_json(&self) -> Json {
         if let Some(m) = &self.made {
             return json!({
-                "name": m.name, "label": m.pixels, "size": m.format, "icon": Kind::Image.icon(), "tint": hex(Kind::Image),
+                "name": m.name, "label": m.pixels, "size": m.format, "icon": Kind::Image.icon(), "tint": hex(Kind::Image.color()),
                 "image": m.image.as_ref().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h })), "pending": m.image.is_none(),
             });
         }
@@ -864,7 +888,7 @@ impl Browser {
         }));
         json!({
             "name": l.about.name, "label": l.about.label, "size": l.about.size, "date": l.date,
-            "icon": l.about.kind.icon(), "tint": hex(l.about.kind),
+            "icon": l.about.kind.icon(), "tint": hex(l.about.kind.color()),
             "image": self.mark().map(|(id, (w, h))| json!({ "id": id, "w": w, "h": h, "hidden": hidden })),
             "center": self.selected.as_ref() == Some(&l.file), "curve": self.curve,
             "previous": self.beside(true).is_some(), "next": self.beside(false).is_some(),
@@ -1627,6 +1651,34 @@ mod tests {
         assert_eq!(found[4].path, Path::new("/"));
         assert!(super::super::look::icon_svg(found[4].icon).is_some());
         assert_eq!(found[3].path, r.home("Pictures"));
+    }
+
+    #[test]
+    fn the_usual_folders_have_colours_of_their_own() {
+        let home = Path::new("/home/me");
+        let names = ["Home", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"];
+        let places: Vec<Place> = names.iter().map(|&name| Place { name, icon: "", path: if name == "Home" { home.into() } else { home.join(name) } }).collect();
+        let of = |p: &Path| folder_color(p, &places);
+        let grey = of(&home.join("code"));
+        let special: Vec<PathBuf> = places.iter().map(|p| p.path.clone()).chain(["/home", "/media", "/mnt"].map(PathBuf::from)).collect();
+        let mut colors: Vec<_> = special.iter().map(|p| of(p).0).chain([grey.0]).collect();
+        colors.sort();
+        colors.dedup();
+        assert_eq!(colors.len(), special.len() + 1);
+        for p in ["/usr", "/home/me/code/Music", "/srv/mnt"] {
+            assert_eq!(of(Path::new(p)), grey, "{p}");
+        }
+    }
+
+    #[test]
+    fn folders_on_the_page_are_filled() {
+        let mut r = Rig::new("filled");
+        r.files.browser.places.push(Place { name: "Pictures", icon: "file:image", path: r.home("Pictures") });
+        let page = r.files.browser.page_json(r.now);
+        let of = |name: &str| page["items"].as_array().unwrap().iter().find(|i| i["name"] == name).map(|i| (i["icon"].as_str().unwrap().to_string(), i["tint"].as_str().unwrap().to_string())).unwrap();
+        assert_eq!(of("Music"), (FULL_FOLDER.into(), hex(Kind::Audio.color())));
+        assert_eq!(of("Pictures"), (FULL_FOLDER.into(), hex(Kind::Image.color())));
+        assert_eq!(of("old.txt").0, "file:document");
     }
 
     #[test]

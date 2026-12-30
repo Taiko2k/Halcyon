@@ -545,7 +545,7 @@ impl FilePage {
             }
         } else if !self.list.message.is_empty() {
             let middle = ui.add(port, Div::new().size(grid.w, grid.h).col().center().gap(14.0));
-            ui.icon(middle, "file:folder", 64.0, Some("secondary"));
+            ui.icon(middle, "file:folder-full", 64.0, Some("secondary"));
             ui.label(middle, &self.list.message, "help");
         }
         if let Some((y, long)) = self.knob_place() {
