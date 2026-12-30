@@ -114,13 +114,14 @@ const CENTER_FROM: f32 = 1.35;
 /// The slider makes it this small and this large, for as long as Halcyon runs.
 const SIZES: [f32; 2] = [0.6, 1.9];
 /// The slider beside the lower end of the picture, px: its line from the picture's edge, how long that
-/// is, and how far around it a laser can take hold of it.
+/// is, and how far around it a laser still shows it.
 const SIZE_X: f32 = 36.0;
 const SIZE_H: f32 = 180.0;
 const SIZE_HOLD: f32 = 24.0;
-/// A click that moves nothing is meant for the slider only this close to its line, px. Elsewhere there
-/// it is one beside the preview.
+/// A press is meant for the slider only this close to its line, px, and for a button only this close
+/// to that. Elsewhere there it is one beside the preview.
 const SIZE_CLICK: f32 = 14.0;
+const KEY_CLICK: f32 = 6.0;
 /// It shows while the laser is so close to it, over the picture, and comes and goes in this time, ms.
 const SIZE_NEAR: f32 = 110.0;
 const SIZE_FADE_MS: f32 = 180.0;
@@ -825,8 +826,9 @@ enum Held {
     /// The line of a film, at this part of the whole.
     Line(f32),
     /// The slider for the size: where the laser was, m up from the middle of the picture, and the size.
-    /// And whether it began on the line that one sees.
-    Size { from: f32, was: f32, on: bool },
+    Size { from: f32, was: f32 },
+    /// Nothing that is to be seen: the preview goes back.
+    Beside,
     /// The picture, from this point: it goes with the laser once that has moved.
     Picture(f32, f32),
     /// A key, or anything else on it.
@@ -1076,10 +1078,25 @@ impl Preview {
         self.file.as_ref().is_some_and(|f| f.center)
     }
 
-    /// The slider for the size, with what is around it, px: a laser takes hold of it there.
+    /// The slider for the size, with what is around it, px: a laser on its way there still shows it.
     fn size_rect(&self) -> Option<Rect> {
         let p = self.parts.picture?;
         Some(Rect::new(p.right(), p.bottom() - SIZE_H - SIZE_HOLD, SIZE_X + SIZE_HOLD, SIZE_H + 2.0 * SIZE_HOLD))
+    }
+
+    /// Where a press takes hold of that slider.
+    fn size_grip(&self) -> Option<Rect> {
+        let p = self.parts.picture?;
+        Some(Rect::new(p.right() + SIZE_X - SIZE_CLICK, p.bottom() - SIZE_H - SIZE_CLICK, 2.0 * SIZE_CLICK, SIZE_H + 2.0 * SIZE_CLICK))
+    }
+
+    /// On nothing that is to be seen, though the laser ends here.
+    fn beside(&self, x: f32, y: f32) -> bool {
+        let near_key = |k: &(Id, Key)| {
+            let r = self.ui.rect(k.0);
+            Rect::new(r.x - KEY_CLICK, r.y - KEY_CLICK, r.w + 2.0 * KEY_CLICK, r.h + 2.0 * KEY_CLICK).contains(x, y)
+        };
+        ![self.parts.picture, self.parts.text, self.line_rect(), self.size_grip()].into_iter().flatten().any(|r| r.contains(x, y)) && !self.parts.keys.iter().any(near_key)
     }
 
     fn near_size(&self) -> bool {
@@ -1210,7 +1227,7 @@ impl Preview {
                         }
                     }
                     Some((_, Held::Other)) => events = self.ui.pointer_move(x, y),
-                    Some((_, Held::Size { .. })) => {}
+                    Some((_, Held::Size { .. } | Held::Beside)) => {}
                 }
             }
             PointerKind::Leave if self.pointer.is_some_and(|p| p.0 == hand) => {
@@ -1225,10 +1242,11 @@ impl Preview {
                     out.commands.push(control("scrub", Some(part)));
                     crate::media::feedback(out, hand, true);
                     Held::Line(part)
-                } else if self.size_rect().is_some_and(|r| r.contains(x, y)) {
+                } else if self.beside(x, y) {
+                    Held::Beside
+                } else if self.size_grip().is_some_and(|r| r.contains(x, y)) {
                     crate::media::feedback(out, hand, true);
-                    let line = self.parts.picture.map_or(0.0, |p| p.right()) + SIZE_X;
-                    Held::Size { from: self.up_at(hand, frame, poses).unwrap_or(0.0), was: self.size, on: (x - line).abs() <= SIZE_CLICK }
+                    Held::Size { from: self.up_at(hand, frame, poses).unwrap_or(0.0), was: self.size }
                 } else if self.parts.picture.is_some_and(|r| r.contains(x, y)) {
                     Held::Picture(x, y)
                 } else {
@@ -1254,9 +1272,8 @@ impl Preview {
                     crate::media::feedback(out, hand, true);
                     out.commands.push(control("back", None));
                 }
-                // Nothing to see there, and it wasn't pulled: a click beside the preview.
-                Some((_, Held::Size { was, on: false, .. })) if (self.size / was - 1.0).abs() < 0.03 => {
-                    self.size = was;
+                // However the hand moved with the trigger.
+                Some((_, Held::Beside)) => {
                     crate::media::feedback(out, hand, true);
                     out.commands.push(control("back", None));
                 }
@@ -1464,7 +1481,7 @@ impl Preview {
         if let Some(r) = if f.center { Some(picture) } else { crate::model::hull([picture, bar, words]) } {
             self.offset_to = glam::Vec2::new(r.x + r.w * 0.5 - LARGE[0] * 0.5, r.y + r.h * 0.5 - LARGE[1] * 0.5);
         }
-        // Down to the text, so that a click just beside a control does nothing.
+        // Down to the text, so that the laser stays on it between the controls.
         parts.controls = parts.line.and_then(|_| crate::model::hull(std::iter::once(bar).chain(parts.keys.iter().map(|k| ui.rect(k.0))))).map(|r| Rect::new(r.x, picture.bottom(), r.w, words.y - picture.bottom()));
         parts.text = Some(words);
         parts.picture = Some(picture);
@@ -2008,7 +2025,14 @@ mod tests {
             let r = p.size_rect().unwrap();
             let line = p.parts.picture.unwrap().right() + SIZE_X;
             assert!(click(&mut p, (line, r.y + 60.0)).is_empty(), "on the slider");
-            assert_eq!(click(&mut p, (line - 25.0, r.y + 60.0)), ["back"], "where nothing is to be seen");
+            for at in [(line - 16.0, r.y + 60.0), (line + 16.0, r.y + 60.0), (line, r.y + 5.0)] {
+                let size = p.size;
+                assert_eq!(click(&mut p, at), ["back"], "where nothing is to be seen: {at:?}");
+                // The trigger's pull moves the hand.
+                point(&mut p, at, PointerKind::Down(Button::Primary), None);
+                assert_eq!(point(&mut p, (at.0 - 30.0, at.1 - 40.0), PointerKind::Up(Button::Primary), None).len(), 1);
+                assert_eq!(p.size, size);
+            }
             let text = p.parts.text.unwrap();
             assert!(click(&mut p, middle(text)).is_empty());
         }
@@ -2031,6 +2055,9 @@ mod tests {
             let at = key(&p, k);
             assert_eq!(click(&mut p, at), [does]);
         }
+        let button = p.ui.rect(p.parts.keys[0].0);
+        assert!(click(&mut p, (button.x - 3.0, button.y + 10.0)).is_empty(), "a near miss");
+        assert_eq!(click(&mut p, (button.x - 20.0, button.y + 10.0)), ["back"], "beside the buttons");
         assert!(centered(json!({})).parts.keys.is_empty(), "the thumbstick goes on from a picture");
         let mut first = film();
         first["previous"] = json!(false);
