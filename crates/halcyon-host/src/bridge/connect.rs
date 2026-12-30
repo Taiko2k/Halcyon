@@ -8,7 +8,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use super::Bridge;
+use super::{Bridge, owner};
 use crate::gfx::icons::Icons;
 use crate::panels::notice::Notice;
 
@@ -52,6 +52,8 @@ pub enum Status {
     Denied,
     /// Another dialog is open or the screen is locked.
     Busy,
+    /// Another program has the bridge's name (owner.rs). It was told nothing.
+    Impostor(String),
     /// Anything else, with the error's first line.
     Failed(String),
     Connected,
@@ -64,6 +66,7 @@ pub enum Outcome {
     Absent,
     Denied,
     Busy,
+    Impostor(String),
     Failed(String),
 }
 
@@ -101,6 +104,10 @@ pub fn notice(status: &Status, pending_for: Duration, desktop: Desktop) -> Optio
         Status::Pending => Notice::new("Approve Halcyon on your desktop", "A GNOME dialog is asking whether Halcyon may control your windows."),
         Status::Denied => Notice::new("Halcyon was not allowed", "Access was declined on the desktop. Restart Halcyon and choose Allow."),
         Status::Busy => Notice::new("Another dialog is open or the screen is locked", "Close the dialog or unlock the screen. Halcyon tries again every few seconds."),
+        Status::Impostor(_) => Notice::new(
+            format!("Another program is posing as the {}", desktop.bridge()),
+            "Halcyon has not connected to it. The log says which program it is; close it, and Halcyon connects by itself.",
+        ),
         Status::Failed(first_line) => {
             let line: String = first_line.chars().take(140).collect();
             Notice::new(format!("Cannot reach the {}", desktop.bridge()), format!("Halcyon tries again every few seconds. {line}"))
@@ -141,6 +148,7 @@ impl Retry {
             Outcome::Absent => Status::Absent,
             Outcome::Denied => Status::Denied,
             Outcome::Busy => Status::Busy,
+            Outcome::Impostor(program) => Status::Impostor(program),
             Outcome::Failed(e) => Status::Failed(e),
         };
         self.next = now + RETRY;
@@ -229,7 +237,11 @@ fn attempt(conn: &zbus::blocking::Connection, icons: &Icons, size: (u32, u32), s
         Some(z) => classify(&z.to_string()),
         None => Outcome::Failed(format!("{e:#}").lines().next().unwrap_or("").to_string()),
     };
-    let b = Bridge::new(conn, icons.clone());
+    let owner = owner::verified(conn, Desktop::current()).map_err(|e| match e {
+        owner::Fault::Impostor(program) => Outcome::Impostor(program),
+        owner::Fault::Bus(e) => classify(&e),
+    })?;
+    let b = Bridge::new(conn, owner, icons.clone());
     retry.pending();
     let _ = tx.send(Msg::Status(Status::Pending));
     b.hello().map_err(failed)?;
@@ -294,9 +306,10 @@ mod tests {
         assert!(t(&Status::Busy, 0).unwrap().title.contains("screen is locked"));
         let f = t(&Status::Failed("it broke".into()), 0).unwrap();
         assert!(f.body.contains("it broke"));
+        assert!(t(&Status::Impostor("/x".into()), 0).unwrap().title.contains("posing as the GNOME extension"));
         let kde = |s: &Status| notice(s, Duration::from_secs(2), Desktop::Kde).unwrap();
         assert!(kde(&Status::Absent).body.contains("tools/install-kde.sh"));
-        for s in [Status::Absent, Status::Pending, Status::Denied, Status::Busy, Status::Failed("x".into())] {
+        for s in [Status::Absent, Status::Pending, Status::Denied, Status::Busy, Status::Impostor("x".into()), Status::Failed("x".into())] {
             assert!(!format!("{:?}", kde(&s)).contains("GNOME"), "{s:?}");
         }
     }

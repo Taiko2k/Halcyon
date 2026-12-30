@@ -40,7 +40,7 @@ def outside(part):
     os.symlink(f"{ROOT}/gnome-extension/{UUID}", f"{env['XDG_DATA_HOME']}/gnome-shell/extensions/{UUID}")
     os.makedirs(env["XDG_CONFIG_HOME"] + "/halcyon")
     open(env["XDG_CONFIG_HOME"] + "/halcyon/trust-all-callers-in-headless-test-shell", "w").close()
-    env.update(GSETTINGS_BACKEND="keyfile", GTK_A11Y="none", GDK_DEBUG="no-portals", TEST_TMP=tmp)
+    env.update(GSETTINGS_BACKEND="keyfile", XDG_CURRENT_DESKTOP="GNOME", GTK_A11Y="none", GDK_DEBUG="no-portals", TEST_TMP=tmp)
     try:
         return subprocess.run(["timeout", "-k", "3", "80", "dbus-run-session", "--", sys.executable, os.path.abspath(__file__),
                                part], env=env, stderr=open(tmp + "/err", "w"), stdout=open(tmp + "/out", "w")).returncode

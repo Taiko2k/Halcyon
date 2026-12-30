@@ -9,6 +9,7 @@
 
 pub mod connect;
 pub mod fake;
+mod owner;
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -154,6 +155,9 @@ const KEYBOARD_WAKES: Duration = Duration::from_millis(120);
 #[derive(Clone)]
 pub struct Bridge {
     conn: Connection,
+    /// The bridge's own bus name, checked by owner.rs. Never the public one, which another
+    /// program could take.
+    owner: String,
     pub state: Arc<DashState>,
     icons: Icons,
 }
@@ -260,8 +264,8 @@ fn update_capture(
 }
 
 impl Bridge {
-    pub fn new(conn: &Connection, icons: Icons) -> Self {
-        Self { conn: conn.clone(), state: Arc::new(DashState::new()), icons }
+    pub fn new(conn: &Connection, owner: String, icons: Icons) -> Self {
+        Self { conn: conn.clone(), owner, state: Arc::new(DashState::new()), icons }
     }
 
     /// `ListItems` into the state (with icon resolution); the frame loop forwards it to modules.
@@ -510,7 +514,7 @@ impl Bridge {
     }
 
     fn proxy(&self) -> Result<Proxy<'static>> {
-        Ok(Proxy::new(&self.conn, BUS, PATH, IFACE)?)
+        Ok(Proxy::new(&self.conn, self.owner.clone(), PATH, IFACE)?)
     }
 
     /// `Hello(s saved_token) -> (s token)`. May block up to 120 s while the desktop
@@ -651,11 +655,11 @@ impl Bridge {
     /// Starts the input worker. Returns the sender for pointer commands.
     pub fn spawn_input_worker(&self) -> mpsc::Sender<InputCmd> {
         let (tx, rx) = mpsc::channel::<InputCmd>();
-        let (this, conn) = (self.clone(), self.conn.clone());
+        let this = self.clone();
         std::thread::Builder::new()
             .name("bridge-input".into())
             .spawn(move || {
-                let Ok(p) = Proxy::new(&conn, BUS, PATH, IFACE) else { return };
+                let Ok(p) = this.proxy() else { return };
                 let mut errors = 0u32;
                 while let Ok(first) = rx.recv() {
                     // Coalesce: keep order, but merge runs of motion / scroll.

@@ -143,7 +143,8 @@ XML = """<node><interface name="org.halcyon.Test"><method name="Next"><arg type=
 <arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
 <method name="CloseNotification"><arg type="u" direction="in"/></method></interface>
 <interface name="org.kde.StatusNotifierWatcher"><method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method></interface>
-<interface name="org.freedesktop.ScreenSaver"><method name="GetActive"><arg type="b" direction="out"/></method></interface></node>"""
+<interface name="org.freedesktop.ScreenSaver"><method name="GetActive"><arg type="b" direction="out"/></method></interface>
+<interface name="org.halcyon.Bridge1"><method name="Hello"><arg type="s" direction="in"/><arg type="s" direction="out"/></method></interface></node>"""
 NODE = Gio.DBusNodeInfo.new_for_xml(XML)
 ENTRY = """
 import gi
@@ -160,7 +161,8 @@ app.connect("activate", start)
 app.run([])
 """
 lock = threading.Condition()
-waiting, questions, answers, notes, trays = [], [], [], [], []
+waiting, questions, answers, notes, trays, told = [], [], [], [], [], []
+lock_answers = True  # whether the desktop says if the screen is locked
 
 
 def served(_conn, _sender, _path, _iface, method, args, call):
@@ -174,7 +176,13 @@ def served(_conn, _sender, _path, _iface, method, args, call):
             notes.append(args.unpack())
             call.return_value(GLib.Variant("(u)", (len(notes),)))
         elif method == "GetActive":
-            call.return_value(GLib.Variant("(b)", (False,)))
+            if lock_answers:
+                call.return_value(GLib.Variant("(b)", (False,)))
+            else:
+                call.return_dbus_error("org.freedesktop.DBus.Error.Failed", "not now")
+        elif _iface == "org.halcyon.Bridge1":  # we pose as the bridge
+            told.append((method, args.unpack()))
+            call.return_dbus_error("org.halcyon.Bridge1.Error.Busy", "caught you")
         else:
             {"Answer": answers, "RegisterStatusNotifierItem": trays}.get(method, []).append(args.unpack()[0])
             call.return_value(None)
@@ -364,8 +372,18 @@ def click(title, fx, fy, button="left"):
 
 def input_part():
     before = desk()
+    token = "a-token-of-the-user"
+    with open(os.environ["XDG_CONFIG_HOME"] + "/halcyon/halcyon-host-token", "w") as f:
+        f.write(token)
+    posing = bus.register_object("/org/halcyon/Bridge", next(i for i in NODE.interfaces if i.name == "org.halcyon.Bridge1"), served, None, None)
+    name = Gio.bus_own_name_on_connection(bus, BRIDGE, 0, None, None)
     spawn("host", [BIN + "/halcyon-host", "--dev", "--headless-bridge", "--fake-aim", "--no-voice", "--no-agent", "--size", "3840x2160",
                    "--scale", "2.5"], cwd=ROOT, env={**WAYLAND, "HALCYON_REST_AFTER": "2"})
+    seen = wait("the host to notice", 20, lambda: "Impostor(" in open(TMP + "/host.log").read())
+    time.sleep(3.5)  # and through its next attempt
+    check("a program posing as the bridge is noticed and told nothing", seen and not told, str(told))
+    Gio.bus_unown_name(name)
+    bus.unregister_object(posing)
     if not wait("the dashboard", 25, lambda: layout()["ready"]):
         return check("the host opens the dashboard", False)
     m = layout()["monitor"]
@@ -681,6 +699,11 @@ def bridge_pid():
                              GLib.Variant("(s)", (BRIDGE,)), None, 0, 2000, None).unpack()[0])
 
 
+def name_owned(name):
+    return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", GLib.Variant("(s)", (name,)),
+                         None, 0, 2000, None).unpack()[0]
+
+
 def new_client():
     address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
     flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
@@ -763,6 +786,14 @@ def access_part():
     check("a tray icon shows who uses it", "python" in entries[0][1]["label"], str([e[1].get("label") for e in entries]))
     bridge("ActivateItem", window("Red"), sig="s", conn=client)
     wait("Red", 4, lambda: look()["tiles"] and not look()["blocked"])
+    for how, args in (("Event", GLib.Variant("(isvu)", (stop, "clicked", GLib.Variant("i", 0), 0))),
+                      ("EventGroup", GLib.Variant("(a(isvu))", ([(stop + i, "clicked", GLib.Variant("i", 0), 0) for i in (0, 1)],)))):
+        bus.call_sync(tray, menu, "com.canonical.dbusmenu", how, args, None, 0, 2000, None)
+    time.sleep(0.5)
+    approved = open(os.environ["XDG_CONFIG_HOME"] + "/halcyon/approved-callers.json").read()
+    check("clicks on its menu only count from Plasma's panel", look()["tiles"] and approved == saved)
+    Gio.bus_own_name_on_connection(bus, "org.kde.plasmashell", 0, None, None)
+    wait("the panel", 2, lambda: name_owned("org.kde.plasmashell"))
     bus.call_sync(tray, menu, "com.canonical.dbusmenu", "Event", GLib.Variant("(isvu)", (stop, "clicked", GLib.Variant("i", 0), 0)), None, 0, 2000, None)
     wait("the monitor to go", 5, lambda: kwin("workspace.screens.length") == 2)
     check("its Stop closes the dashboard and shuts the program out", "AccessDenied" in refused("GetLayout", conn=client))
@@ -797,6 +828,24 @@ def access_part():
     check("the windows return without it", same(before, after), str({t: (before[t], after[t]) for t in before if before[t] != after[t]}))
     check("and D-Bus starts a new one", hello(new_client(), token, None) == token and bridge_pid() != pid)
     check("which puts the X11 setting back", wait("it", 2, lambda: x11_setting() == "true" and not os.path.exists(kept)), x11_setting())
+
+    print("-- the screen lock can't be asked")
+    global lock_answers
+    lock_answers = False
+    os.kill(bridge_pid(), signal.SIGTERM)
+    wait("the bridge to end", 5, lambda: not name_owned(BRIDGE))
+    client = new_client()
+    hello(client, token, None)
+    bridge("OpenDashboard", 3840, 2160, 2.5, sig="iid", conn=client)
+    wait("the monitor", 5, lambda: look()["ready"])
+    bridge("ActivateItem", window("Red"), sig="s", conn=client)
+    wait("Red", 4, lambda: look()["tiles"] and not look()["blocked"])
+    time.sleep(0.3)
+    check("then it counts as locked", "NoFocus" in refused("TypeText", "x", sig="s", conn=client))
+    lock_answers = True
+    check("until it answers", wait("it", 13, lambda: not refused("TypeText", "x", sig="s", conn=client)))
+    client.close_sync()
+    wait("the monitor to go", 5, lambda: kwin("workspace.screens.length") == 2)
 
     print("-- the bridge is told to end")
     client = new_client()

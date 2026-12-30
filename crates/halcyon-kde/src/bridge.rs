@@ -416,7 +416,9 @@ pub struct Bridge {
     desk_input: Option<Instant>,
     desk_busy: bool,
     quiet_until: Instant,
+    /// Also while that is not known.
     screen_locked: bool,
+    lock_unknown: bool,
     text_active: bool,
     text_sent: Option<u32>,
     last_layout: String,
@@ -447,11 +449,13 @@ impl Bridge {
     pub fn new(bus: Connection, kwin: Kwin, kwin_name: String, tx: std::sync::mpsc::Sender<Msg>, rx: Receiver<Msg>) -> Self {
         let now = Instant::now();
         let apps = Apps::load();
+        let locked = lock_state(&bus);
         Self {
             favourites: apps.favourites(),
             approvals: Approvals::new(&crate::access::config_dir()),
-            screen_locked: property(&bus, "org.freedesktop.ScreenSaver", "/ScreenSaver", None),
-            text_active: property(&bus, "org.kde.KWin", "/VirtualKeyboard", Some("active")),
+            screen_locked: locked.unwrap_or(true),
+            lock_unknown: locked.is_none(),
+            text_active: property(&bus, "org.kde.KWin", "/VirtualKeyboard", "active"),
             bus, kwin, kwin_name, rx, tx, apps,
             backlog: VecDeque::new(),
             timers: vec![(now + KEEPALIVE, Timer::Keepalive), (now + UNUSED, Timer::Unused)],
@@ -583,6 +587,9 @@ impl Bridge {
                     if let Some(m) = self.waiting.take() {
                         self.reply(&m, &("[]",));
                     }
+                    if self.lock_unknown && let Some(locked) = lock_state(&self.bus) {
+                        (self.screen_locked, self.lock_unknown) = (locked, false);
+                    }
                     self.after(KEEPALIVE, Timer::Keepalive);
                 }
                 Timer::Open(id) => {
@@ -669,6 +676,7 @@ impl Bridge {
             (Some("org.freedesktop.ScreenSaver"), Some("ActiveChanged")) if from == self.kwin_name || self.owns("org.freedesktop.ScreenSaver", &from) => {
                 if let Ok(locked) = body.deserialize::<bool>() {
                     self.screen_locked = locked;
+                    self.lock_unknown = false;
                     if locked {
                         self.cancel_typing();
                         self.release_held();
@@ -676,7 +684,7 @@ impl Bridge {
                 }
             }
             (Some("org.kde.kwin.VirtualKeyboard"), Some("activeChanged")) if from == self.kwin_name => {
-                self.text_active = property(&self.bus, "org.kde.KWin", "/VirtualKeyboard", Some("active"));
+                self.text_active = property(&self.bus, "org.kde.KWin", "/VirtualKeyboard", "active");
                 self.queue_text_focus();
             }
             (Some("org.freedesktop.Notifications"), Some("ActionInvoked")) if self.owns("org.freedesktop.Notifications", &from) => {
@@ -2537,13 +2545,24 @@ fn caller_pid(bus: &Connection, name: &str) -> Result<u32> {
     Ok(DBusProxy::new(bus)?.get_connection_unix_process_id(name)?)
 }
 
-/// A boolean of the desktop's; false if it isn't there. Without a property: the screen lock.
-fn property(bus: &Connection, service: &str, path: &str, name: Option<&str>) -> bool {
-    match name {
-        Some(name) => bus.call_method(Some(service), path, Some("org.freedesktop.DBus.Properties"), "Get", &("org.kde.kwin.VirtualKeyboard", name))
-            .ok().and_then(|r| r.body().deserialize::<zbus::zvariant::OwnedValue>().ok()).and_then(|v| bool::try_from(v).ok()),
-        None => bus.call_method(Some(service), path, Some(service), "GetActive", &()).ok().and_then(|r| r.body().deserialize().ok()),
-    }.unwrap_or(false)
+const LOCKER: &str = "org.freedesktop.ScreenSaver";
+
+/// Whether the screen is locked; `None` if the desktop doesn't say. Without a screen locker it never is.
+fn lock_state(bus: &Connection) -> Option<bool> {
+    match bus.call_method(Some(LOCKER), "/ScreenSaver", Some(LOCKER), "GetActive", &()) {
+        Ok(r) => r.body().deserialize().ok(),
+        Err(zbus::Error::MethodError(name, ..)) if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" => Some(false),
+        Err(e) => {
+            log::warn!("the screen counts as locked, as its lock can't be asked: {e}");
+            None
+        }
+    }
+}
+
+/// A boolean of the desktop's; false if it isn't there.
+fn property(bus: &Connection, service: &str, path: &str, name: &str) -> bool {
+    bus.call_method(Some(service), path, Some("org.freedesktop.DBus.Properties"), "Get", &("org.kde.kwin.VirtualKeyboard", name))
+        .ok().and_then(|r| r.body().deserialize::<zbus::zvariant::OwnedValue>().ok()).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
 }
 
 const INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">

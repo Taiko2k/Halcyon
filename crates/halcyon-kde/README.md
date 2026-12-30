@@ -57,6 +57,18 @@ Found by experiment with KWin 6.8.4.
 - KWin doesn't tell what kind of text field has the focus, and nothing about those of X11 apps.
 - An X11 app's menu stays open when a Wayland window is clicked, as on KWin's desktop.
 
+## Who may do what
+
+- **Programs need the user's approval** (`src/access.rs`), and only the one that opened the dashboard
+  may control it or send input, only to its monitor, and not while the screen is locked or its lock
+  can't be asked.
+- **The host checks the bridge, too** (`crates/halcyon-host/src/bridge/owner.rs`). The bridge only runs
+  when needed, so any program could take its name first. The host only talks to the
+  `halcyon-kde-bridge` in its own folder.
+- **The tray menu only takes clicks from Plasma's own panel**, not from others.
+- None of this stops a program that runs as the user without a sandbox and changes Halcyon's files or
+  loads scripts into KWin.
+
 If the bridge crashes, the script puts the windows back on the desktop by itself.
 
 `protocols/` holds KDE's own protocol descriptions (their licences are in the files).

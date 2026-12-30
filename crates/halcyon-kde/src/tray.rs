@@ -10,7 +10,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::{Message, Type};
 use zbus::zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value};
 
-use crate::bridge::Msg;
+use crate::bridge::{Msg, name_owner};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Choice {
@@ -18,6 +18,8 @@ pub enum Choice {
     Forget,
 }
 
+/// Plasma's panel: only its clicks count, or any program could stop the dashboard.
+const PANEL: &str = "org.kde.plasmashell";
 const ITEM: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
@@ -72,6 +74,10 @@ fn answer(conn: &Connection, m: &Message, user: &str, tx: &Sender<Msg>) -> Resul
     let member = h.member().map(|i| i.to_string()).unwrap_or_default();
     let choose = |id: i32, event: &str| {
         if event == "clicked" {
+            let from = h.sender().map(|s| s.to_string());
+            if from.is_none() || from != name_owner(conn, PANEL) {
+                return log::warn!("ignored a click on the tray menu that did not come from Plasma's panel");
+            }
             let choice = match id {
                 STOP => Choice::Stop,
                 FORGET => Choice::Forget,

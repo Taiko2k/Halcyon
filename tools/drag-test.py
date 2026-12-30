@@ -44,7 +44,7 @@ def outside(part):
     if part.startswith("gnome"):
         os.makedirs(env["XDG_DATA_HOME"] + "/gnome-shell/extensions")
         os.symlink(f"{ROOT}/gnome-extension/{UUID}", f"{env['XDG_DATA_HOME']}/gnome-shell/extensions/{UUID}")
-        env.update(GSETTINGS_BACKEND="keyfile")
+        env.update(GSETTINGS_BACKEND="keyfile", XDG_CURRENT_DESKTOP="GNOME")
     else:
         env.update(HALCYON_KDE_NO_REFRESH="1", HALCYON_TARGET_DIR=os.path.dirname(BIN), XDG_CURRENT_DESKTOP="KDE")
         subprocess.run([ROOT + "/tools/install-kde.sh"], env=env, check=True, stdout=subprocess.DEVNULL)
