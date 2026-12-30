@@ -376,7 +376,7 @@ impl Files {
             of(self.over[h]) || of(self.grip[h]) || of(self.on_node[h].map(|n| n.0)) || of(self.on_tile[h].map(|t| t.0)) || of(self.on_part[h].map(|p| p.0))
                 || self.caught[h].as_ref().is_some_and(|c| c.object == id)
         });
-        let open = self.writing == Some(id)
+        let open = o.open_sheet().is_some()
             || self.menu.as_ref().is_some_and(|(m, _)| *m == id || self.objects.get(m).is_some_and(|p| p.menu_proxy && p.source.as_ref().is_some_and(|s| s.0 == id)));
         let dragged = self.node.as_ref().is_some_and(|n| n.object == id) || self.tile_drag.as_ref().is_some_and(|t| t.folder == id);
         if pointed || open || dragged {

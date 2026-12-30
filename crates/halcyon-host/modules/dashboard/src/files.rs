@@ -10,8 +10,9 @@ use serde::Deserialize;
 use serde_json::json;
 use halcyon_proto::{Button, Command, CommandId, CommandKind, Hand, ObjectKind, ObjectRef, Output, PanelDesc, PanelId, PanelUpdate, Placement, PointerKind, Pose, SoundCue};
 use halcyon_proto::Poses;
-use halcyon_proto::display::{Fill, Primitive, Rect, Rgba, Shadow};
+use halcyon_proto::display::{Fill, Primitive, Radii, Rect, Rgba, Shadow};
 use halcyon_proto::object::ObjectUpdate;
+use halcyon_ui::doc::{self, Block, Doc};
 use halcyon_ui::{AlignItemsReexport as Align, Div, Fonts, Id, PanelSize, TextStyle, Theme, Ui, shorten};
 
 use crate::drag::{Drag, Tilt, in_anchor};
@@ -21,6 +22,8 @@ pub const PANEL: PanelId = PanelId(22);
 pub const PREVIEW: PanelId = PanelId(33);
 pub const SIGNAL: &str = "Files";
 pub const PREVIEW_SIGNAL: &str = "Preview";
+/// The text of a file, once for each; the other signal tells which one belongs to it.
+pub const TEXT_SIGNAL: &str = "PreviewText";
 /// The host shows a folder on the page.
 pub const OPEN_SIGNAL: &str = "OpenFiles";
 
@@ -710,6 +713,33 @@ struct Image {
     hidden: bool,
 }
 
+/// On the card that a text is shown on, px: beside and above it, and where it fades out.
+const TEXT_PAD: [f32; 2] = [32.0, 26.0];
+const TEXT_FADE: f32 = 48.0;
+
+/// The host's `PreviewText` signal.
+#[derive(Deserialize)]
+struct Text {
+    id: u64,
+    blocks: Vec<Block>,
+    more: Option<String>,
+}
+
+struct Written {
+    id: u64,
+    doc: Doc,
+    empty: bool,
+    scroll: f32,
+}
+
+fn doc_style() -> doc::Style {
+    let c = |s: &str| Rgba::from_hex(s).unwrap();
+    doc::Style {
+        size: 18.0, line: 26.0, heads: [(30.0, 38.0), (24.0, 32.0), (20.0, 28.0), (18.0, 26.0)], code: 15.5, code_line: 22.0, gap: 13.0, item_gap: 4.0, indent: 26.0,
+        ink: c("#F1EEF7"), strong: c("#FFFFFF"), quiet: c("#B9B5C1"), accent: c("#CBB5FB"), link: c("#B898FA"), plate: c("#1E1D23"), rule: c("#3B3A42"),
+    }
+}
+
 /// The host's `Preview` signal; an empty one takes the preview away.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -721,6 +751,8 @@ struct File {
     icon: String,
     tint: String,
     image: Option<Image>,
+    /// The number of its text, which is shown in place of a picture.
+    text: Option<u64>,
     /// It may still get a picture.
     pending: bool,
     /// A video, which the host plays in the picture's place, or a sound file. How far it is (0 to 1),
@@ -786,6 +818,9 @@ struct Parts {
 pub struct Preview {
     ui: Ui,
     file: Option<File>,
+    text: Option<Written>,
+    /// The text is to be drawn again.
+    moved_text: bool,
     rebuild: bool,
     sent: Option<Pose>,
     /// How far it is on its way from the side to the middle, 0 to 1.
@@ -814,7 +849,7 @@ impl Default for Preview {
     fn default() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
         Self {
-            ui, file: None, rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
+            ui, file: None, text: None, moved_text: false, rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
             size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, moved: None,
         }
     }
@@ -903,6 +938,58 @@ impl Preview {
         self.file = new;
         self.tick();
         Ok(())
+    }
+
+    pub fn set_text(&mut self, json: &str) -> Result<(), String> {
+        let t: Text = serde_json::from_str(json).map_err(|e| format!("{TEXT_SIGNAL}: {e}"))?;
+        let empty = t.blocks.is_empty();
+        let mut blocks = t.blocks;
+        if let Some(more) = t.more {
+            let of = |kind| Block { kind, depth: 0, quote: 0, marker: None };
+            blocks.push(of(doc::Kind::Rule));
+            blocks.push(of(doc::Kind::Text(vec![doc::Span { text: more, struck: false, ..Default::default() }])));
+        }
+        let mut doc = Doc::new(blocks, doc_style(), LARGE_PICTURE[0] - 2.0 * TEXT_PAD[0]);
+        doc.reach(&mut self.ui.fonts, LARGE_PICTURE[1] * 1.5);
+        self.text = Some(Written { id: t.id, doc, empty, scroll: 0.0 });
+        self.rebuild = true;
+        Ok(())
+    }
+
+    /// The text of the file that is shown.
+    fn written(&self) -> Option<&Written> {
+        self.text.as_ref().filter(|t| self.file.as_ref().is_some_and(|f| f.text == Some(t.id)))
+    }
+
+    fn scroll_text(&mut self, dy: f32) {
+        if self.written().is_none() {
+            return;
+        }
+        let t = self.text.as_mut().unwrap();
+        let view = LARGE_PICTURE[1] - 2.0 * TEXT_PAD[1];
+        t.doc.reach(&mut self.ui.fonts, t.scroll + dy + 2.0 * view);
+        let to = (t.scroll + dy).clamp(0.0, (t.doc.height() - view).max(0.0));
+        self.moved_text |= to != t.scroll;
+        t.scroll = to;
+    }
+
+    /// The text over its card.
+    fn draw_text(&self, out: &mut Vec<Primitive>) {
+        let (Some(t), Some(card)) = (self.written(), self.parts.picture) else { return };
+        let view = card.h - 2.0 * TEXT_PAD[1];
+        let more = t.doc.about() - t.scroll - view;
+        // The text goes on under the edge of the card, but for the margin.
+        let rect = Rect::new(card.x + 1.0, card.y + 6.0, card.w - 2.0, card.h - 12.0);
+        out.push(Primitive::PushFade { rect, top: t.scroll.min(TEXT_PAD[1]), bottom: more.clamp(0.0, TEXT_FADE) });
+        t.doc.draw([card.x + TEXT_PAD[0], card.y], t.scroll - TEXT_PAD[1], card.h, out);
+        out.push(Primitive::PopClip);
+        if self.centered() && t.doc.about() > view {
+            let bar = |y: f32, h: f32, a: f32| Primitive::Rect { rect: Rect::new(card.right() - 16.0, y, 6.0, h), radii: Radii::all(3.0), fill: Fill::Solid(Rgba::from_hex("#F1EEF7").unwrap().with_alpha(a)), border: None, shadow: None };
+            let (top, room) = (card.y + 16.0, card.h - 32.0);
+            let long = (room * view / t.doc.about()).clamp(28.0, room);
+            let part = (t.scroll / (t.doc.about() - view)).clamp(0.0, 1.0);
+            out.extend([bar(top, room, 0.06), bar(top + (room - long) * part, long, 0.38)]);
+        }
     }
 
     /// The dashboard is hidden: nothing is held any more.
@@ -1081,6 +1168,7 @@ impl Preview {
                 }
                 _ => {}
             },
+            PointerKind::Scroll { dy, .. } => self.scroll_text(dy),
             _ => {}
         }
         for e in events {
@@ -1142,11 +1230,20 @@ impl Preview {
         let column = ui.add(panel, Div::new().w(LARGE_PICTURE[0]).col().items(side).no_shrink());
         let area = ui.add(column, Div::new().size(LARGE_PICTURE[0], LARGE_PICTURE[1]).no_shrink().col().items(side));
         ui.add(area, Div::new().grow(1.0));
+        let (written, empty) = self.text.as_ref().filter(|t| f.text == Some(t.id)).map_or((false, false), |t| (true, t.empty));
         let picture = f.image.as_ref().filter(|i| i.w > 0.0 && i.h > 0.0).map(|i| {
             let k = (LARGE_PICTURE[0] / i.w).min(LARGE_PICTURE[1] / i.h);
             (i, i.w * k, i.h * k)
         });
-        let shown = if let Some((image, w, h)) = picture {
+        let shown = if written {
+            // As large for every text, so that what is around it stays where it is.
+            let card = ui.add(area, Div::new().size(LARGE_PICTURE[0], LARGE_PICTURE[1]).no_shrink().center().radius(15.0).fill(Fill::Solid(Rgba::from_hex("#0A0A0BF5").unwrap())).border(1.0, Rgba::from_hex("#FFFFFF1A").unwrap()));
+            if empty {
+                let style = TextStyle { size: 18.0, ..ui.text_style("help") };
+                ui.label_styled(card, "This file is empty", style, 0.0, false);
+            }
+            card
+        } else if let Some((image, w, h)) = picture {
             // Images are fitted into the middle of a square.
             let long = w.max(h);
             let frame = ui.add(area, Div::new().size(w, h).no_shrink().clip().radius(long * LARGE_CORNER));
@@ -1158,7 +1255,7 @@ impl Preview {
             ui.icon(area, &f.icon, LARGE_ICON, Some(if f.pending { "#00000000" } else { &f.tint }))
         };
         // Always there, so that nothing moves when a film starts.
-        let w = picture.map_or(LARGE_ICON, |p| p.1);
+        let w = if written { LARGE_PICTURE[0] } else { picture.map_or(LARGE_ICON, |p| p.1) };
         let line = ui.add(column, Div::new().size(w, 3.0).no_shrink().margin_xy(0.0, LARGE_STEP));
         let mut parts = Parts::default();
         if f.film && (f.part > 0.0 || f.center) {
@@ -1297,9 +1394,11 @@ impl Preview {
         let placement = Placement::Anchor(pose);
         let (width_m, solid) = (LARGE[0] * self.px_m(), self.centered());
         let new = self.sent.is_none() || self.width != width_m || self.solid != solid;
-        let display = self.ui.update().cloned().or_else(|| new.then(|| self.ui.current().cloned()).flatten());
+        let moved = std::mem::take(&mut self.moved_text);
+        let display = self.ui.update().cloned().or_else(|| (new || moved).then(|| self.ui.current().cloned()).flatten());
         let regions = [self.parts.all, self.size_rect()].into_iter().flatten().filter(|_| solid);
         let display = display.map(|mut d| {
+            self.draw_text(&mut d.prims);
             d.prims.extend(regions.map(Primitive::InputRegion));
             d
         });
@@ -1778,6 +1877,40 @@ mod tests {
             settle(&mut p);
         }
         assert!(p.shown_at(&frame).0.distance(start) < 0.05, "opened again it is in the middle");
+    }
+
+    #[test]
+    fn a_text_is_on_a_card_and_scrolls() {
+        let line = |i: usize| json!({ "kind": { "Line": format!("line {i} of it") } });
+        let text = |id: u64, lines: usize| json!({ "id": id, "blocks": (0..lines).map(line).collect::<Vec<_>>(), "more": "The first 64 kB" }).to_string();
+        let mut p = Preview::default();
+        p.set_text(&text(1, 300)).unwrap();
+        p.set_file(&large(true, json!({ "name": "a.txt", "image": null, "text": 1 }))).unwrap();
+        settle(&mut p);
+        let card = p.parts.picture.unwrap();
+        assert_eq!((card.w, card.h), (LARGE_PICTURE[0], LARGE_PICTURE[1]));
+        let drawn = |p: &Preview| {
+            let mut out = Vec::new();
+            p.draw_text(&mut out);
+            out
+        };
+        let first = drawn(&p);
+        assert!((20..60).contains(&first.len()), "only what is seen: {}", first.len());
+        point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: 500.0 }, None);
+        let mut out = Output::default();
+        p.output(&MainFrame::default(), &mut out);
+        assert!(matches!(out.panels[..], [PanelUpdate::Display { .. }]) && drawn(&p) != first);
+        point(&mut p, middle(card), PointerKind::Scroll { dx: 0.0, dy: 1e6 }, None);
+        assert!(p.text.as_ref().unwrap().doc.whole());
+        assert_eq!(click(&mut p, middle(card)), ["back"]);
+        // Another file has none, or its own.
+        p.set_file(&large(true, json!({ "text": 2 }))).unwrap();
+        settle(&mut p);
+        assert!(drawn(&p).is_empty());
+        p.set_text(&text(2, 3)).unwrap();
+        settle(&mut p);
+        assert_eq!(p.text.as_ref().unwrap().scroll, 0.0);
+        assert!(!drawn(&p).is_empty());
     }
 
     #[test]

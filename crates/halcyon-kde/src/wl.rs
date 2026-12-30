@@ -6,7 +6,9 @@
 //! Requests go out from any thread; events arrive on a thread of their own as [`Event`]s.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
@@ -15,7 +17,7 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::{self, ExtDataControlDeviceV1};
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::{self, ExtDataControlOfferV1};
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1::{self, ExtDataControlSourceV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{self, ExtIdleNotificationV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
@@ -95,7 +97,15 @@ struct Outputs {
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// What lies on the clipboard: only which kinds of thing. It is read when the user pastes.
+#[derive(Default)]
+struct Offers {
+    kinds: HashMap<ObjectId, Vec<String>>,
+    copied: Option<ExtDataControlOfferV1>,
+}
+
 struct State {
+    offers: Arc<Mutex<Offers>>,
     tx: Sink,
     outputs: Arc<Mutex<Outputs>>,
 }
@@ -110,6 +120,7 @@ pub struct Kwin {
     management: KdeOutputManagementV2,
     outputs: Arc<Mutex<Outputs>>,
     clipboard: Option<(ExtDataControlManagerV1, ExtDataControlDeviceV1)>,
+    offers: Arc<Mutex<Offers>>,
 }
 
 impl Kwin {
@@ -138,7 +149,8 @@ impl Kwin {
         }
         let outputs = Arc::<Mutex<Outputs>>::default();
         let tx: Sink = Arc::new(tx);
-        let mut state = State { tx: tx.clone(), outputs: outputs.clone() };
+        let offers = Arc::<Mutex<Offers>>::default();
+        let mut state = State { offers: offers.clone(), tx: tx.clone(), outputs: outputs.clone() };
         queue.roundtrip(&mut state)?;
         queue.roundtrip(&mut state)?;
         std::thread::Builder::new().name("wayland".into()).spawn(move || {
@@ -150,7 +162,7 @@ impl Kwin {
             log::warn!("connection to KWin ended: {error}");
             tx(Event::Gone);
         })?;
-        Ok(Self { conn, qh, cast, input, management, outputs, clipboard })
+        Ok(Self { conn, qh, cast, input, management, outputs, clipboard, offers })
     }
 
     fn flush(&self) {
@@ -231,6 +243,25 @@ impl Kwin {
         device.set_selection(Some(&source));
         self.flush();
         true
+    }
+
+    /// Where the text on the clipboard comes from, for [`read_paste`]. `Ok(None)`: there is none.
+    pub fn paste(&self) -> std::io::Result<Option<std::fs::File>> {
+        let offers = self.offers.lock().unwrap();
+        let Some(offer) = &offers.copied else { return Ok(None) };
+        let kinds = offers.kinds.get(&offer.id());
+        let Some(kind) = TEXT.into_iter().find(|t| kinds.is_some_and(|k| k.iter().any(|k| k == t))) else { return Ok(None) };
+        let mut ends = [0; 2];
+        // SAFETY: `ends` has room for the two descriptors, which are ours alone afterwards.
+        let [from, to] = unsafe {
+            if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            ends.map(|fd| OwnedFd::from_raw_fd(fd))
+        };
+        offer.receive(kind.into(), to.as_fd());
+        self.flush();
+        Ok(Some(from.into()))
     }
 
     // ---- outputs
@@ -366,11 +397,49 @@ impl Dispatch<ExtDataControlSourceV1, Arc<str>> for State {
     }
 }
 
-/// What others copy is not looked at.
+impl Dispatch<ExtDataControlOfferV1, ()> for State {
+    fn event(state: &mut Self, offer: &ExtDataControlOfferV1, event: ext_data_control_offer_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
+            state.offers.lock().unwrap().kinds.entry(offer.id()).or_default().push(mime_type);
+        }
+    }
+}
+
+/// Reads it to its end. Whoever copied it may be slow, or never answer: so not for the bridge's thread.
+pub fn read_paste(mut from: std::fs::File, most: usize) -> std::io::Result<String> {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    let (until, mut all, mut part) = (Instant::now() + PATIENCE, Vec::new(), vec![0; 64 << 10]);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut wait = libc::pollfd { fd: from.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid entry.
+        if left.is_zero() || unsafe { libc::poll(&mut wait, 1, left.as_millis() as i32) } == 0 {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        match from.read(&mut part) {
+            Ok(0) => return Ok(String::from_utf8_lossy(&all).into_owned()),
+            Ok(n) => all.extend_from_slice(&part[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+        if all.len() > most {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+    }
+}
+
+/// What others copy is only read when the user pastes it in Halcyon.
 impl Dispatch<ExtDataControlDeviceV1, ()> for State {
-    fn event(_: &mut Self, _: &ExtDataControlDeviceV1, event: ext_data_control_device_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, _: &ExtDataControlDeviceV1, event: ext_data_control_device_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         use ext_data_control_device_v1::Event as E;
-        if let E::Selection { id: Some(offer) } | E::PrimarySelection { id: Some(offer) } = event {
+        let mut offers = state.offers.lock().unwrap();
+        let old = match event {
+            E::Selection { id } => std::mem::replace(&mut offers.copied, id),
+            E::PrimarySelection { id } => id,
+            _ => None,
+        };
+        if let Some(offer) = old {
+            offers.kinds.remove(&offer.id());
             offer.destroy();
         }
     }
@@ -379,9 +448,29 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for State {
 }
 
 delegate_noop!(State: ignore ExtDataControlManagerV1);
-delegate_noop!(State: ignore ExtDataControlOfferV1);
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore ExtIdleNotifierV1);
 delegate_noop!(State: ignore ZkdeScreencastUnstableV1);
 delegate_noop!(State: ignore OrgKdeKwinFakeInput);
 delegate_noop!(State: ignore KdeOutputManagementV2);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_is_read_to_its_end_and_not_beyond_the_limit() {
+        let pipe = |text: &'static str| {
+            let (from, mut to) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                for part in text.as_bytes().chunks(3) {
+                    let _ = to.write_all(part);
+                }
+            });
+            std::fs::File::from(OwnedFd::from(from))
+        };
+        assert_eq!(read_paste(pipe("zwölf Äpfel"), 100).unwrap(), "zwölf Äpfel");
+        assert_eq!(read_paste(pipe(""), 100).unwrap(), "");
+        assert_eq!(read_paste(pipe("zwölf Äpfel"), 5).unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+    }
+}

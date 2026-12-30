@@ -53,6 +53,7 @@ mod hands;
 pub mod gun;
 mod handoff;
 mod link;
+mod markdown;
 pub mod look;
 mod menu;
 pub mod name;
@@ -62,6 +63,7 @@ mod playing;
 mod printer;
 pub(crate) mod scaffolds;
 pub mod preview;
+mod sheet;
 mod shown;
 mod spacing;
 mod target;
@@ -72,6 +74,7 @@ pub mod text;
 mod together;
 mod unpack;
 mod wire;
+mod writing;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -93,13 +96,15 @@ use gizmo::{Gizmo, Maker};
 use gizmos::Meet;
 use folder::{Folder, Picture};
 use link::Link;
+use look::text::SheetFace;
 use look::{Dots, Face, Glow, Kind, Look, Mark, Page, Side, Stack, View};
 use menu::{Chosen, Item, Key, Menu, Outcome, Source};
-use name::{TextBox, Typed};
+use name::Typed;
 pub use handoff::Surface;
 pub use printer::meshes;
 pub use object::Node;
 use object::{Body, DOTS_RADIUS_EM, EM, GAP_EM, Round, State};
+use sheet::Sheet;
 use preview::{About, Entry, Found, Listing, Loader, What};
 use halcyon_jobs::link::Launcher;
 use halcyon_jobs::{make, temp};
@@ -240,6 +245,10 @@ enum Part {
     Crop(crop::Handle),
     /// The bar of the hex viewer.
     Scrub,
+    /// Of an open text.
+    Sheet(look::text::On),
+    /// A closed text has a button to open it.
+    Expand,
     FolderUp,
     Save,
     /// The button of a machine, and the count of its queue.
@@ -258,7 +267,6 @@ enum Part {
 enum HeldPress {
     /// In its menu.
     Select,
-    Write,
     Run,
     /// Opens or closes it: see [`Files::toggle_picture`].
     Toggle,
@@ -271,7 +279,7 @@ enum Stuff {
     /// A folder that is only in memory, and what goes into it when it is written.
     Folder(Vec<Entry>),
     /// The same for a text.
-    Text(TextBox),
+    Text(Box<Sheet>),
     /// To a web page.
     Link(Link),
     /// An archive that is being unpacked.
@@ -305,12 +313,10 @@ struct Object {
     menu_proxy: bool,
     /// The hand that threw it or sent it to the trash, for when it goes.
     sent_by: Option<usize>,
-    editor: Option<TextBox>,
+    /// The text of its file, while it is open or has unsaved edits.
+    editor: Option<Box<Sheet>>,
     text_origin: Option<text::disk::Origin>,
-    saved_text: String,
-    text_writable: bool,
     saving_text: bool,
-    dirty_text: bool,
     loading_text: Option<u64>,
     note: Option<Note>,
     /// Its files are on their way to the trash, or to another name.
@@ -415,42 +421,41 @@ impl Object {
         Some((stack, at))
     }
 
-    fn text_box(&self) -> Option<&TextBox> {
+    /// Whatever is in it: by its name it is a text.
+    fn named_text(&self) -> bool {
+        matches!(&self.files[..], [path] if self.about.kind == Kind::Code || preview::named_text(path))
+    }
+
+    /// It has a sheet to open. What is in a file of an unknown kind shows when that is tried.
+    fn opens_as_text(&self) -> bool {
         match &self.stuff {
-            Stuff::Text(t) => Some(t),
-            _ if self.expanded => self.editor.as_ref(),
-            _ => None,
+            Stuff::Text(_) => true,
+            Stuff::Files => self.files.len() == 1 && (self.editor.is_some() || self.named_text() || self.about.kind == Kind::Document && self.small.is_none()),
+            _ => false,
         }
     }
 
-    fn can_edit(&self) -> bool {
-        matches!(self.stuff, Stuff::Text(_)) || self.text_writable
+    /// The button for that is on it.
+    fn can_expand(&self) -> bool {
+        let text = matches!(self.stuff, Stuff::Text(_)) || matches!(self.stuff, Stuff::Files) && (self.editor.is_some() || self.files.len() == 1 && self.named_text());
+        text && !self.expanded && !self.menu_proxy && !self.busy && self.body.real() && self.body.shot.is_none()
     }
 
-    fn text_dirty(&self) -> bool { self.dirty_text }
-
-    fn opens_as_text(&self) -> bool {
-        matches!(&self.files[..], [path] if self.about.kind == Kind::Code
-            || path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "txt" | "md" | "log" | "csv")))
+    /// There is something to write to its file.
+    fn can_save(&self) -> bool {
+        self.text_dirty() && self.text_origin.is_some()
     }
 
+    /// The button beside it; an open one has its own.
     fn show_save(&self) -> bool {
-        self.can_edit() && self.text_dirty() && self.text_origin.is_some()
-    }
-
-    fn refresh_text_dirty(&mut self) {
-        self.dirty_text = self.text_box().is_some_and(|t| {
-            self.saved_text.split_at_checked(t.before.len()).is_none_or(|(before, after)| {
-                before != t.before || after != t.after
-            })
-        });
+        self.can_save() && !self.expanded
     }
 
     /// Something would be gone for good with it.
     fn precious(&self) -> Option<&'static str> {
         match &self.stuff {
             Stuff::Folder(files) if !files.is_empty() => Some("It is saved nowhere. The files stay where they are"),
-            Stuff::Text(t) if !t.text().trim().is_empty() => Some("Its text is saved nowhere"),
+            Stuff::Text(t) if t.has_words() => Some("Its text is saved nowhere"),
             Stuff::Files if self.text_dirty() => Some("Your text changes have not been saved"),
             Stuff::Gizmo(g) if g.unfinished() => Some("Unfinished work will be stopped"),
             _ => None,
@@ -464,7 +469,8 @@ impl Object {
         self.about = match &self.stuff {
             Stuff::Files => return,
             Stuff::Folder(files) => About { kind: Kind::Folder, label: "Folder".into(), name, size: if files.is_empty() { "empty".into() } else { count(files.len(), "file") } },
-            Stuff::Text(t) => About { kind: Kind::Document, label: "Text".into(), name, size: count(t.text().split_whitespace().count(), "word") },
+            Stuff::Text(_) if self.expanded => About { kind: Kind::Document, label: name::label(&name), name, size: String::new() },
+            Stuff::Text(t) => About { kind: Kind::Document, label: name::label(&name), size: if t.has_words() { count(t.words(), "word") } else { "empty".into() }, name },
             Stuff::Unpacking(u) => About { kind: Kind::Archive, label: "Archive".into(), name: u.name.clone(), size: u.line() },
             Stuff::Link(l) => About { kind: Kind::Document, label: "Link".into(), name: l.lines().0, size: l.lines().1 },
             Stuff::Gizmo(g) => About { kind: Kind::Code, label: g.design.label.clone(), name: g.design.label.clone(), size: String::new() },
@@ -473,13 +479,14 @@ impl Object {
 
     fn view(&self, lit: bool, node_lit: [Glow; 2], dots: Dots, page: Option<Page>) -> View {
         let full = self.expanded.then_some(self.full.as_ref()).flatten();
+        let sheet = self.sheet_face();
         View {
             kind: self.about.kind,
             label: self.about.label.clone(),
             name: self.about.name.clone(),
-            size: self.about.size.clone(),
+            size: if self.text_dirty() { "Unsaved".into() } else { self.about.size.clone() },
             picture: full.or(self.small.as_ref()).cloned(),
-            expanded: self.expanded && (self.small.is_some() || page.is_some() || self.show.is_some()),
+            expanded: self.expanded && (self.small.is_some() || page.is_some() || self.show.is_some() || sheet.as_ref().is_some_and(|s| s.large)),
             card: self.card(),
             page,
             lit,
@@ -488,10 +495,11 @@ impl Object {
             node: self.body.real() && self.body.shot.is_none() && !matches!(self.stuff, Stuff::Link(_) | Stuff::Unpacking(_)),
             dots: (self.body.real() && self.body.shot.is_none()).then_some(dots),
             settings: None,
-            mark: matches!(self.stuff, Stuff::Folder(_) | Stuff::Text(_)).then_some(Mark::Transient),
+            mark: (!sheet.as_ref().is_some_and(|s| s.large) && matches!(self.stuff, Stuff::Folder(_) | Stuff::Text(_))).then_some(Mark::Transient),
             joins: false,
             drop_glow: None,
-            text: self.text_box().map(|t| (t.preview(), false)),
+            expand: self.can_expand().then_some(false),
+            sheet,
             save: self.show_save(),
             save_lit: false,
             link: matches!(self.stuff, Stuff::Link(_)),
@@ -696,6 +704,7 @@ pub struct Files {
     gripping: [bool; 2],
     /// Texts that something dictated is still on its way to.
     words_due: Vec<u32>,
+    pen: writing::Hands,
     loader: Loader,
     look: Look,
     icons: Icons,
@@ -804,6 +813,7 @@ impl Files {
             eye: Vec3::ZERO,
             gripping: [false; 2],
             words_due: Vec::new(),
+            pen: writing::Hands::default(),
             loader: Loader::spawn(),
             look: Look::new(),
             icons,
@@ -1041,10 +1051,7 @@ impl Files {
             sent_by: None,
             editor: None,
             text_origin: None,
-            saved_text: String::new(),
-            text_writable: false,
             saving_text: false,
-            dirty_text: false,
             loading_text: None,
             note: None,
             busy: false,
@@ -1112,44 +1119,9 @@ impl Files {
                         o.reshape();
                     }
                 }
-                (After::OpenText { object, path, job }, Did::TextOpened(loaded)) => {
-                    if let Some(o) = self.objects.get_mut(&object).filter(|o| o.expanded && o.files.first() == Some(&path) && o.loading_text == Some(job)) {
-                        o.loading_text = None;
-                        match loaded {
-                            Ok((editor, origin)) => {
-                                o.saved_text = editor.text();
-                                o.editor = Some(TextBox::prose(&o.saved_text, true));
-                                o.text_origin = Some(origin);
-                                o.text_writable = editor.view_only().is_none();
-                                if let Some(why) = editor.view_only() {
-                                    o.tell(why.why(), true, now, PROBLEM_S);
-                                }
-                                o.reshape();
-                                if o.text_writable && self.menu.is_none() {
-                                    self.writing = Some(object);
-                                }
-                            }
-                            Err(why) => {
-                                o.expanded = false;
-                                o.tell(&why, true, now, PROBLEM_S);
-                            }
-                        }
-                    }
-                }
+                (After::OpenText { object, path, job, adopt }, Did::TextOpened(loaded)) => self.text_read(object, &path, job, adopt, loaded),
                 (After::Cover { object, path }, Did::Cover(found)) => self.cover_found(object, &path, found),
-                (After::SaveText { object }, Did::TextSaved(body, result)) => {
-                    if let Some(o) = self.objects.get_mut(&object) {
-                        o.saving_text = false;
-                        match result {
-                            Ok(origin) => {
-                                o.text_origin = Some(origin);
-                                o.saved_text = body;
-                                o.refresh_text_dirty();
-                            }
-                            Err(why) => o.tell(&why, true, now, PROBLEM_S),
-                        }
-                    }
-                }
+                (After::SaveText { object }, Did::TextSaved(copy, result)) => self.text_saved(object, &copy, result),
                 (After::Stage { drag }, Did::Wrote(made)) => self.staged(drag, made.map(|m| m.0)),
                 (After::Write { object, .. }, Did::Filled(made, done, missing)) => {
                     self.filled(object, made, done, missing);
@@ -1346,7 +1318,7 @@ impl Files {
                     }
                     continue;
                 }
-                (_, Found::Nothing | Found::List(_)) => continue,
+                (_, Found::Nothing | Found::List(_) | Found::Text(_)) => continue,
                 (what, Found::Picture { picture, size }) if o.files.first() == Some(&path) => {
                     let picture = Some((self.icons.add_picture(picture), size));
                     if what == What::Full { o.full = picture } else { o.small = picture }
@@ -1423,6 +1395,7 @@ impl Files {
             self.writing = None;
         }
         self.tend_crops(dt);
+        self.tend_texts(dt);
         self.tend_hexes(dt);
         self.space_out(dt, floor);
         self.before = (self.on_part, self.over);
@@ -1476,11 +1449,11 @@ impl Files {
             found.extend(machine.map(|(part, d)| ((*id, part), d)));
             let mut round = round.map(|(r, d, exact)| ((*id, if r == Round::Dots { Part::Dots } else { Part::Settings }), d, exact));
             if !o.menu_proxy && let Some((d, on)) = o.body.beside(at, Vec3::ZERO, o.body.half, self.eye).filter(|h| h.0 <= limit) {
-                let button = if o.text_box().is_some() && o.can_edit() {
-                    Some(0)
-                } else {
-                    o.face(self.now, &|_| Glow::Idle, None).and_then(|f| f.button_at(on))
-                };
+                let button = o.face(self.now, &|_| Glow::Idle, None).and_then(|f| f.button_at(on));
+                if let Some(hit) = self.live_face(*id).and_then(|f| f.hit(look::text::plan(f.large).px(on))) {
+                    round = round.filter(|r| r.2);
+                    found.push(((*id, Part::Sheet(hit)), d));
+                }
                 if button.is_some() && matches!(o.stuff, Stuff::Gizmo(_)) {
                     round = round.filter(|r| r.2);
                 }
@@ -1505,6 +1478,11 @@ impl Files {
                 }
             }
             found.extend(round.map(|r| (r.0, r.1)));
+            if !o.menu_proxy && o.can_expand()
+                && let Some((d, _)) = o.body.beside(at, look::expand_center(o.body.half, o.body.gap), look::expand_half(), self.eye).filter(|h| h.0 <= limit)
+            {
+                found.push(((*id, Part::Expand), d));
+            }
             if !o.menu_proxy && o.show_save()
                 && let Some((d, _)) = o.body.beside(at, look::save_center(o.body.half), look::save_half(), self.eye).filter(|h| h.0 < limit)
             {
@@ -1541,6 +1519,9 @@ impl Files {
         if let Some(pulled) = self.pull_crop(hand, at) {
             return Some(pulled);
         }
+        if let Some(pulled) = self.pull_text(hand, at) {
+            return Some(pulled);
+        }
         if let Some(pulled) = self.pull_scrub(hand, at) {
             return Some(pulled);
         }
@@ -1554,7 +1535,7 @@ impl Files {
         self.grip[hand] = object::grip_target(bodies.clone(), hand, at, limit);
         let met = node.map(|((id, _), d)| (id, d)).or_else(|| object::laser_target(bodies.filter(|b| b.1.holder() != Some(hand)), at, limit));
         // The button is on the edge of its object's front sheet.
-        if let Some(((id, part), distance)) = part.filter(|(p, d)| met.is_none_or(|m| *d < m.1 && !(node.is_some() && matches!(p.1, Part::Button(_) | Part::Crop(_) | Part::Scrub)) || p.0 == m.0 && (matches!(p.1, Part::Dots | Part::Settings | Part::Player(_)) || matches!(p.1, Part::Button(_) | Part::FolderUp | Part::Crop(_) | Part::Scrub) && node.is_none()))) {
+        if let Some(((id, part), distance)) = part.filter(|(p, d)| met.is_none_or(|m| *d < m.1 && !(node.is_some() && matches!(p.1, Part::Button(_) | Part::Crop(_) | Part::Scrub | Part::Sheet(_))) || p.0 == m.0 && (matches!(p.1, Part::Dots | Part::Settings | Part::Player(_)) || matches!(p.1, Part::Button(_) | Part::FolderUp | Part::Crop(_) | Part::Scrub | Part::Sheet(_) | Part::Expand) && node.is_none()))) {
             self.on_node[hand] = None;
             self.grip[hand] = (!self.objects[&id].menu_proxy).then_some(id);
             self.on_part[hand] = Some((id, part));
@@ -1566,7 +1547,7 @@ impl Files {
                 let moved = match (&mut self.menu, part) {
                     (Some((_, m)), Part::Item(i)) if m.second.is_none() => m.hover_item(i),
                     (Some((_, m)), Part::Answer(i)) => m.hover_answer(i),
-                    (_, Part::Dots | Part::Settings | Part::Button(_) | Part::Print | Part::Queue | Part::FolderUp | Part::Save | Part::Player(_) | Part::Crop(_) | Part::Scrub | Part::Bar(_)) => true,
+                    (_, Part::Dots | Part::Settings | Part::Button(_) | Part::Print | Part::Queue | Part::FolderUp | Part::Save | Part::Sheet(_) | Part::Expand | Part::Player(_) | Part::Crop(_) | Part::Scrub | Part::Bar(_)) => true,
                     _ => false,
                 };
                 if moved {
@@ -1639,15 +1620,14 @@ impl Files {
         }
         let Some(o) = held.or(self.over[hand]).and_then(|id| self.objects.get(&id)) else { return self.on_shown_page(hand) };
         let name = o.given.clone().unwrap_or_else(|| o.about.name.clone());
-        let written = |t: &TextBox| format!("{}{}", t.before, t.after);
         Some(match &o.stuff {
             // What the user wrote and has not saved yet counts.
             Stuff::Files => match &o.editor {
-                Some(t) if o.dirty_text => Subject::Text(name, written(t)),
+                Some(t) if o.text_dirty() => Subject::Text(name, t.text()),
                 _ => Subject::Files(o.files.clone()),
             },
             Stuff::Folder(all) => Subject::Folder(name, all.iter().map(|e| e.path.clone()).collect()),
-            Stuff::Text(t) => Subject::Text(name, written(t)),
+            Stuff::Text(t) => Subject::Text(name, t.text()),
             Stuff::Link(l) => Subject::Link(l.title.clone(), l.address.clone()),
             Stuff::Gizmo(_) | Stuff::Unpacking(_) => Subject::Gizmo(name),
         })
@@ -1880,7 +1860,7 @@ impl Files {
             return true;
         }
         if held.is_none() && let Some(id) = self.before.1[hand]
-            && self.scroll_hex(hand, id, if level { 0.0 } else { -f32::from(now.1) })
+            && { let way = if level { 0.0 } else { -f32::from(now.1) }; self.scroll_hex(hand, id, way) || self.scroll_text(hand, id, way) }
         {
             self.back[hand] = None;
             return true;
@@ -2047,7 +2027,7 @@ impl Files {
 
     /// The active field or editor for Halcyon's keyboard.
     pub fn text_box(&self) -> Option<u64> {
-        self.input_box().or_else(|| Some(self.objects.get(&self.writing?)?.text_box()?.id))
+        self.input_box().or_else(|| Some(self.objects.get(&self.written_on()?)?.open_sheet()?.id))
     }
 
     /// A focused menu input, such as Rename or a gizmo's text input, takes dictation from anywhere.
@@ -2057,18 +2037,17 @@ impl Files {
 
     /// An editable sheet must be directly under the laser to receive dictation.
     pub fn aimed_text(&self, hand: usize) -> Option<(u32, u64)> {
-        // Text sheets use the whole front as their cursor-placement button.
         // On a machine the nodes are large, and one speaks to all of it.
         let node = self.on_node[hand].filter(|(id, _)| self.objects.get(id).is_none_or(|o| printer::deck(o).is_none()));
-        if node.is_some() || self.on_part[hand].is_some_and(|(_, part)| !matches!(part, Part::Button(0) | Part::Print | Part::Queue)) {
+        if node.is_some() || self.on_part[hand].is_some_and(|(_, part)| !matches!(part, Part::Button(0) | Part::Sheet(_) | Part::Print | Part::Queue)) {
             return None;
         }
         let id = self.over[hand]?;
         if self.listener(hand) == Some(id) {
             return Some((id, SPOKEN));
         }
-        let o = self.objects.get(&id).filter(|o| o.body.real() && o.can_edit() && !o.busy)?;
-        Some((id, o.text_box()?.id))
+        let o = self.objects.get(&id).filter(|o| o.body.real() && !o.busy)?;
+        Some((id, o.open_sheet().filter(|s| s.can_edit())?.id))
     }
 
     /// Deliver to the same editor even if the laser has moved during transcription.
@@ -2082,15 +2061,11 @@ impl Files {
                 }
             };
         }
-        let Some(o) = self.objects.get_mut(&id).filter(|o| o.body.real() && o.can_edit() && !o.busy) else { return false };
-        let sheet = match &mut o.stuff {
-            Stuff::Text(sheet) => Some(sheet),
-            _ if o.expanded => o.editor.as_mut(),
-            _ => None,
-        };
-        let Some(sheet) = sheet.filter(|sheet| sheet.id == editor) else { return false };
+        let Some(o) = self.objects.get_mut(&id).filter(|o| o.body.real() && !o.busy) else { return false };
+        // Also if it was closed meanwhile: the words are not lost.
+        let Some(sheet) = o.sheet_mut().filter(|s| s.id == editor && s.can_edit()) else { return false };
         sheet.say(text);
-        o.refresh_text_dirty();
+        self.close_clip();
         self.reshape(id);
         true
     }
@@ -2102,39 +2077,10 @@ impl Files {
         }
     }
 
-    /// The open text gizmo.
-    fn sheet(&mut self) -> Option<(u32, &mut TextBox)> {
-        let id = self.writing.filter(|_| self.menu.as_ref().is_none_or(|m| m.1.text.is_none()))?;
-        let o = self.objects.get_mut(&id)?;
-        if !o.can_edit() { return None; }
-        match &mut o.stuff {
-            Stuff::Text(t) => Some((id, t)),
-            _ => Some((id, o.editor.as_mut()?)),
-        }
-    }
-
-    fn save_text(&mut self, hand: usize, id: u32) {
-        let Some(o) = self.objects.get_mut(&id).filter(|o| o.show_save() && !o.saving_text) else { return };
-        let Some(body) = o.text_box().map(TextBox::text) else { return };
-        if let Some(origin) = o.text_origin.clone() {
-            o.saving_text = true;
-            self.desk.run(After::SaveText { object: id }, move || {
-                let result = text::disk::save(&origin, &body, false).map_err(|e| e.to_string());
-                Did::TextSaved(body, result)
-            });
-            self.feel.push(Feel::Click(hand));
-        }
-    }
-
     /// A key for the open text box.
     pub fn typed(&mut self, key: &Typed) {
-        if let Some((id, sheet)) = self.sheet() {
-            sheet.key(key);
-            self.objects.get_mut(&id).unwrap().refresh_text_dirty();
-            if *key == Typed::Escape {
-                self.writing = None;
-            }
-            self.reshape(id);
+        if let Some(id) = self.written_on() {
+            self.typed_on(id, key);
         } else if let Some((id, m)) = &mut self.menu {
             m.interacted = self.now;
             let (id, outcome) = (*id, m.typed(key));
@@ -2145,10 +2091,8 @@ impl Files {
     /// Dictation for a text box; false if that one is no longer open.
     pub fn said(&mut self, text_box: u64, text: &str) -> bool {
         let open = self.text_box() == Some(text_box);
-        if let Some((id, sheet)) = self.sheet().filter(|_| open) {
-            sheet.say(text);
-            self.objects.get_mut(&id).unwrap().refresh_text_dirty();
-            self.reshape(id);
+        if let Some(id) = self.written_on().filter(|_| open) {
+            self.said_to_sheet(id, text_box, text);
         } else if let Some((_, menu)) = self.menu.as_mut().filter(|_| open)
             && let Some(t) = menu.text.as_mut()
         {
@@ -2245,7 +2189,9 @@ impl Files {
             (Part::Button(i), _) => self.press_button(hand, id, i),
             (Part::Crop(handle), _) => self.take_handle(hand, id, handle),
             (Part::Scrub, _) => self.take_scrub(hand, id),
-            (Part::Save, _) => self.save_text(hand, id),
+            (Part::Save, _) => self.save_text(hand, id, false),
+            (Part::Sheet(on), _) => self.press_sheet(hand, id, on),
+            (Part::Expand, _) => self.toggle_text(hand, id),
             (Part::Player(b), _) => self.press_player(hand, id, b),
             (Part::Bar(bar), _) => self.press_bar(hand, id, bar),
             (Part::FolderUp, _) => {
@@ -2418,7 +2364,6 @@ impl Files {
     pub fn press_held(&mut self, hand: usize) {
         match self.held_press(hand) {
             Some((id, HeldPress::Select)) => self.menu_key(hand, id, Key::Select),
-            Some((id, HeldPress::Write)) => self.write(hand, id),
             Some((id, HeldPress::Run)) => self.activate(hand, id),
             Some((_, HeldPress::Toggle)) => self.toggle_picture(hand),
             None => {}
@@ -2430,7 +2375,6 @@ impl Files {
         let (id, o) = self.objects.iter().find(|(_, o)| o.body.holder() == Some(hand))?;
         Some((*id, match o.stuff {
             _ if self.menu.as_ref().is_some_and(|m| m.0 == *id) => HeldPress::Select,
-            Stuff::Text(_) => HeldPress::Write,
             Stuff::Gizmo(_) => HeldPress::Run,
             Stuff::Link(_) | Stuff::Unpacking(_) => return None,
             _ => HeldPress::Toggle,
@@ -2447,27 +2391,9 @@ impl Files {
             let id = *id;
             return self.toggle_player(hand, id);
         }
-        if !folder && o.opens_as_text() && let [path] = o.files.as_slice() {
-            if o.expanded && o.text_dirty() {
-                o.tell("Save your changes before closing", true, self.now, PROBLEM_S);
-                return;
-            }
-            o.expanded = !o.expanded;
-            if !o.expanded {
-                if self.writing == Some(*id) { self.writing = None; }
-                o.editor = None;
-                o.text_origin = None;
-                o.loading_text = None;
-            } else {
-                let (object, path) = (*id, path.clone());
-                self.jobs += 1;
-                let job = self.jobs;
-                o.loading_text = Some(job);
-                self.desk.run(After::OpenText { object, path: path.clone(), job }, move || Did::TextOpened(text::disk::load(&path)));
-            }
-            o.reshape();
-            self.feel.push(Feel::Click(hand));
-            return;
+        if !folder && o.opens_as_text() {
+            let id = *id;
+            return self.toggle_text(hand, id);
         }
         if o.small.is_none() && !folder {
             return;
@@ -2610,6 +2536,7 @@ impl Files {
             self.release_bar(hand);
             self.drop_handle(hand);
         }
+        self.drop_pen();
         (self.solo, self.back, self.menu, self.writing) = (None, [None; 2], None, None);
         self.end_handoff();
         self.meets = [None, None];
@@ -2716,6 +2643,7 @@ impl Files {
         }
         drops.extend(self.gun_drops().into_iter().map(|(folder, moved)| (None, folder, if moved { Action::Move } else { Action::Copy })));
         let mut guns = self.gun_faces();
+        let mut faces: HashMap<u32, SheetFace> = self.objects.keys().filter_map(|id| Some((*id, self.live_face(*id)?))).collect();
         let pulse = ((0.5 + 0.5 * (now * std::f64::consts::TAU * 1.5).sin()) * 7.0).round() as u8 + 1;
         // Files of folders whose objects are in a hand.
         let held: Vec<(u32, PathBuf)> = self.objects.values().filter(|o| matches!(o.body.state, State::Held { .. } | State::Transient { .. })).filter_map(|o| o.source.clone()).collect();
@@ -2756,9 +2684,8 @@ impl Files {
             view.joins = joining.contains(&id);
             view.drop_glow = drop_glow;
             view.save_lit = self.on_part.contains(&Some((id, Part::Save)));
-            if let Some(t) = &mut view.text {
-                t.1 = self.writing == Some(id);
-            }
+            view.sheet = faces.remove(&id);
+            view.expand = view.expand.map(|_| self.on_part.contains(&Some((id, Part::Expand))));
             let button = self.on_part.iter().flatten().find_map(|p| if let (at, Part::Button(b)) = p { (*at == id).then_some(*b) } else { None });
             view.face = o.face(now, &glow, button);
             let part = self.on_part.iter().flatten().find(|p| p.0 == id).map(|p| p.1);
@@ -3218,7 +3145,7 @@ mod tests {
         }
 
         /// Hand 0, somewhere to the left, points at something.
-        fn point(&mut self, at: Vec3) -> Pose {
+        pub(super) fn point(&mut self, at: Vec3) -> Pose {
             let from = Vec3::new(-0.3, 1.3, 0.2);
             let pose = (from, Quat::from_rotation_arc(Vec3::NEG_Z, (at - from).normalize()));
             assert!(self.files.point(0, pose, 9.0).is_some());
@@ -3929,7 +3856,7 @@ mod tests {
         r.until(|f| f.objects.len() == 2);
         let loose = *r.files.objects.keys().next_back().unwrap();
         let path = r.files.objects[&loose].files[0].clone();
-        assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), path.file_name().unwrap()), ("Dear diary.\nToday", "New Text.txt".as_ref()));
+        assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), path.file_name().unwrap()), ("Dear diary.\nToday", "New File.txt".as_ref()));
         assert!(r.body(loose).pos.distance(air) < 0.01 && r.files.temp.holds(&path));
         r.files.sync(&mut Retained::default(), HEAD.unwrap(), r.now);
         assert_eq!(r.files.objects[&loose].drawn.as_ref().unwrap().mark, Some(Mark::Temporary));
@@ -3949,23 +3876,24 @@ mod tests {
         let to = r.real(vec![dir.join("to")], FAR);
         let at = r.body(to).pos;
         r.pull(loose, Node::Move, at, false);
-        r.until(|f| f.objects[&loose].files == [dir.join("to/New Text.txt")]);
+        r.until(|f| f.objects[&loose].files == [dir.join("to/New File.txt")]);
         r.files.sync(&mut Retained::default(), HEAD.unwrap(), r.now);
         assert_eq!(r.files.objects[&loose].drawn.as_ref().unwrap().mark, None);
         // The text itself, too.
         r.pull(text, Node::Move, at, false);
-        r.until(|f| f.objects[&text].files == [dir.join("to/New Text 2.txt")]);
+        r.until(|f| f.objects[&text].files == [dir.join("to/New File 2.txt")]);
         assert!(!r.files.objects[&text].text_dirty());
         r.files.objects.get_mut(&text).unwrap().body.grip(0, HAND);
         r.files.press_held(0);
         r.until(|f| f.objects[&text].text_origin.is_some());
+        r.files.writing = Some(text);
         r.files.typed(&Typed::Text("More".into()));
-        let path = dir.join("to/New Text 2.txt");
+        let path = dir.join("to/New File 2.txt");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dear diary.\nToday");
-        assert!(r.files.objects[&text].show_save());
-        let edited = r.files.objects[&text].text_box().unwrap().text();
-        r.files.save_text(0, text);
-        r.until(|f| !f.objects[&text].show_save());
+        assert!(r.files.objects[&text].can_save());
+        let edited = r.files.objects[&text].open_sheet().unwrap().text();
+        r.files.save_text(0, text, false);
+        r.until(|f| !f.objects[&text].can_save());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
         r.files.grip_up(0);
 
@@ -4278,8 +4206,8 @@ mod tests {
         r.files.leave_text();
         assert!(r.files.text_box().is_none());
         r.files.typed(&Typed::Text("b".into()));
-        r.files.write(1, text);
-        assert!(r.files.text_box().is_some(), "clicked again");
+        r.files.writing = Some(text);
+        assert!(r.files.text_box().is_some(), "taken up again");
         r.files.typed(&Typed::Text("c".into()));
         let Stuff::Text(t) = &r.files.objects[&text].stuff else { panic!() };
         assert_eq!(t.text(), "ac");

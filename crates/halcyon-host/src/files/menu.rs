@@ -383,7 +383,7 @@ impl Menu {
             Key::Left => Outcome::Close,
             Key::Right | Key::Select if answers > 0 => {
                 if let Some(Panel::Text { start, .. }) = self.panel() {
-                    self.text = Some(start.as_ref().map_or_else(|| TextBox::new(&self.name.0, self.name.1), |s| TextBox::prose(s, false)));
+                    self.text = Some(start.as_ref().map_or_else(|| TextBox::new(&self.name.0, self.name.1), |s| TextBox::prose(s)));
                 }
                 // Cancel first where something could be lost.
                 self.second = Some(Place { at: usize::from(self.text.is_some()), first: 0 });
@@ -429,7 +429,7 @@ impl Menu {
             Some(Panel::Confirm { .. }) if at == 1 => self.chosen(None),
             Some(Panel::Shows { .. }) if at == 1 => self.chosen(Some(String::new())),
             Some(Panel::Shows { title, text, edits: true, .. }) => {
-                let (panel, text) = (Panel::Text { title: title.clone(), confirm: "Set".into(), start: None }, TextBox::prose(text, false));
+                let (panel, text) = (Panel::Text { title: title.clone(), confirm: "Set".into(), start: None }, TextBox::prose(text));
                 self.text = Some(text);
                 self.items[0].panel = Some(panel);
                 self.second = Some(Place { at: 1, first: 0 });

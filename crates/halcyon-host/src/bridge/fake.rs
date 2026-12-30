@@ -57,6 +57,7 @@ pub struct Model {
     view_open: bool,
     /// As opened: physical px and scale.
     opened: (u32, u32, f64),
+    clipboard: String,
 }
 
 /// One tile as the extension reports it (logical px on the monitor).
@@ -88,7 +89,7 @@ pub fn tile(n: usize, opened: (u32, u32, f64)) -> ((f64, f64), Vec<(f64, f64, f6
 impl Model {
     fn new(opened: (u32, u32, f64)) -> Result<Self> {
         let v: Vec<Value> = serde_json::from_str(CANNED_APPS)?;
-        let mut m = Model { apps: vec![], wins: vec![], shown: vec![], locked: vec![], focused: None, next_id: 100, view_open: true, opened };
+        let mut m = Model { apps: vec![], wins: vec![], shown: vec![], locked: vec![], focused: None, next_id: 100, view_open: true, opened, clipboard: String::new() };
         for a in v {
             m.apps.push(App {
                 app_id: a["app_id"].as_str().unwrap_or_default().into(),
@@ -259,7 +260,8 @@ impl Model {
                     bail!("org.halcyon.Bridge1.Error.NoFocus");
                 }
             }
-            "SetClipboard" => drop(s(0)?),
+            "SetClipboard" => self.clipboard = s(0)?,
+            "GetClipboard" => return Ok(self.clipboard.clone()),
             "ListItems" => return Ok(serde_json::to_string(&self.items())?),
             "GetLayout" => return Ok(self.layout().0.to_string()),
             other => bail!("{other} is not available to modules"),
@@ -323,11 +325,11 @@ impl FakeBridge {
         let a: Vec<Value> = if args_json.trim().is_empty() { vec![] } else { serde_json::from_str(args_json).context("arguments must be a JSON array")? };
         let r = self.model.lock().unwrap().call(method, &a);
         match &r {
-            Ok(_) if method == "SetClipboard" => {}
+            Ok(_) if matches!(method, "SetClipboard" | "GetClipboard") => {}
             Ok(_) => log::info!("[fake-bridge] {method}({args_json}) -> ok"),
             Err(e) => log::warn!("[fake-bridge] {method}({args_json}) FAILED: {e:#}"),
         }
-        if r.is_ok() && !matches!(method, "ListItems" | "GetLayout" | "TypeText" | "PressEnter" | "SetClipboard") {
+        if r.is_ok() && !matches!(method, "ListItems" | "GetLayout" | "TypeText" | "PressEnter" | "SetClipboard" | "GetClipboard") {
             self.publish(method);
         }
         r

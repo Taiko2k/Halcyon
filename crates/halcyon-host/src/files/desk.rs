@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use glam::Vec3;
 
 use super::preview::About;
-use super::text::{Editor, disk::Origin};
+use super::text::{Editor, Snapshot, disk::{NotSaved, Origin}};
 
 /// What it was for.
 #[derive(Debug)]
@@ -16,7 +16,8 @@ pub enum After {
     Facts { object: u32, files: Vec<PathBuf> },
     /// The picture in an audio file.
     Cover { object: u32, path: PathBuf },
-    OpenText { object: u32, path: PathBuf, job: u64 },
+    /// `adopt`: the text that is open was just written there.
+    OpenText { object: u32, path: PathBuf, job: u64, adopt: bool },
     SaveText { object: u32 },
     /// A text is written, for the drag with this number.
     Stage { drag: u64 },
@@ -39,7 +40,7 @@ pub enum Did {
     Facts(About),
     Cover(Option<(Vec<u8>, (u32, u32))>),
     TextOpened(Result<(Editor, Origin), String>),
-    TextSaved(String, Result<Origin, String>),
+    TextSaved(Snapshot, Result<Origin, NotSaved>),
     /// Where it is, and the names of files that could not be put into it.
     Wrote(Result<(PathBuf, Vec<String>), String>),
     /// The new folder, what was moved into it, and the names of what was not.

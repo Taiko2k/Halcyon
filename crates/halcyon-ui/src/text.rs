@@ -239,3 +239,50 @@ impl TextLayout {
         out
     }
 }
+
+/// Text in several styles, laid out in one paragraph.
+pub struct Rich {
+    pub size: [f32; 2],
+    pub runs: Vec<GlyphRun>,
+    /// Where each part is, line by line, by its place in the list: for what is behind or below it.
+    pub boxes: Vec<(usize, Rect)>,
+}
+
+/// Wraps at `width`. All lines are `line` px high, whatever is in them.
+pub fn rich(fonts: &mut Fonts, parts: &[(&str, TextStyle)], width: f32, line: f32) -> Rich {
+    let size = parts.first().map_or(16.0, |p| p.1.size);
+    let mut buffer = Buffer::new(&mut fonts.sys, Metrics::new(size, line));
+    fn attrs(st: &TextStyle, part: usize, line: f32) -> Attrs<'_> {
+        Attrs::new()
+            .family(st.family.as_deref().map_or(Family::SansSerif, Family::Name))
+            .weight(Weight(st.weight))
+            .metrics(Metrics::new(st.size, line))
+            .metadata(part)
+    }
+    let spans = parts.iter().enumerate().map(|(i, (text, st))| (*text, attrs(st, i, line)));
+    buffer.set_rich_text(spans, &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
+    buffer.set_wrap(Wrap::WordOrGlyph);
+    buffer.set_size(Some(width.max(1.0)), None);
+    buffer.shape_until_scroll(&mut fonts.sys, false);
+    let mut out = Rich { size: [0.0, 0.0], runs: Vec::new(), boxes: Vec::new() };
+    for (n, run) in buffer.layout_runs().enumerate() {
+        out.size = [out.size[0].max(run.line_w), (n + 1) as f32 * line];
+        let mut last = None;
+        for g in run.glyphs {
+            let Some(st) = parts.get(g.metadata).map(|p| &p.1) else { continue };
+            match out.boxes.last_mut().filter(|_| last == Some(g.metadata)) {
+                Some((_, r)) => r.w = r.w.max(g.x + g.w - r.x),
+                None => out.boxes.push((g.metadata, Rect::new(g.x, run.line_top, g.w, line))),
+            }
+            let Some(font) = fonts.font_index(g.font_id) else { continue };
+            let same = |r: &GlyphRun| last == Some(g.metadata) && r.font == font && r.size == g.font_size && r.weight == g.font_weight.0;
+            if !out.runs.last().is_some_and(same) {
+                out.runs.push(GlyphRun { font, size: g.font_size, weight: g.font_weight.0, origin: [0.0, run.line_y], color: st.color, glyphs: Vec::new() });
+            }
+            last = Some(g.metadata);
+            let (x, y) = (g.x + g.x_offset * g.font_size, g.y - g.y_offset * g.font_size);
+            out.runs.last_mut().unwrap().glyphs.push(Glyph { id: g.glyph_id, x, y });
+        }
+    }
+    out
+}

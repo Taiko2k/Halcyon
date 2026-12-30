@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::text::{Go, Key};
+
 /// The longest name file systems take, bytes.
 const LONGEST: usize = 255;
 
@@ -31,6 +33,17 @@ pub enum Typed {
     Right,
     Enter,
     Escape,
+    /// These are only for a text sheet.
+    Edit(Key),
+    Do(Shortcut),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Copy,
+    Cut,
+    Paste,
+    Save,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,39 +59,31 @@ pub struct TextBox {
     pub message: Option<(String, bool)>,
     /// Of the name as it was; dictation keeps it.
     extension: String,
-    /// Any text, not a name: dictation goes in at the cursor. True: of several lines.
-    pub prose: Option<bool>,
+    /// Any text, not a name: dictation goes in at the cursor.
+    pub prose: bool,
+}
+
+/// For a text box or a text sheet: no two have the same.
+pub(super) fn new_id() -> u64 {
+    static BOXES: AtomicU64 = AtomicU64::new(1);
+    BOXES.fetch_add(1, Ordering::Relaxed)
 }
 
 impl TextBox {
     /// With the name selected up to its extension.
     pub fn new(name: &str, folder: bool) -> Self {
-        static BOXES: AtomicU64 = AtomicU64::new(1);
         let (stem, extension) = name.split_at(extension(name, folder));
-        let id = BOXES.fetch_add(1, Ordering::Relaxed);
-        Self { id, before: stem.into(), after: extension.into(), selected: !stem.is_empty(), message: None, extension: extension.into(), prose: None }
+        let id = new_id();
+        Self { id, before: stem.into(), after: extension.into(), selected: !stem.is_empty(), message: None, extension: extension.into(), prose: false }
     }
 
     /// For any text, with the cursor at its end.
-    pub fn prose(text: &str, lines: bool) -> Self {
-        Self { before: text.into(), after: String::new(), selected: false, extension: String::new(), prose: Some(lines), ..Self::new("", false) }
+    pub fn prose(text: &str) -> Self {
+        Self { before: text.into(), after: String::new(), selected: false, extension: String::new(), prose: true, ..Self::new("", false) }
     }
 
     pub fn text(&self) -> String {
         format!("{}{}", self.before, self.after)
-    }
-
-    pub(super) fn preview(&self) -> Self {
-        const NEAR: usize = 900;
-        let from = self.before.char_indices().rev().nth(NEAR).map_or(0, |c| c.0);
-        let to = self.after.char_indices().nth(NEAR).map_or(self.after.len(), |c| c.0);
-        Self {
-            before: self.before[from..].into(),
-            after: self.after[..to].into(),
-            message: None,
-            extension: String::new(),
-            ..*self
-        }
     }
 
     pub fn key(&mut self, key: &Typed) {
@@ -110,14 +115,13 @@ impl TextBox {
                     self.after.remove(0);
                 }
             }
-            Typed::Enter if self.prose == Some(true) => self.before.push('\n'),
-            Typed::Enter | Typed::Escape => {}
+            Typed::Enter | Typed::Escape | Typed::Edit(_) | Typed::Do(_) => {}
         }
     }
 
     /// Dictation takes the place of the name, but not of its extension.
     pub fn say(&mut self, said: &str) {
-        if self.prose.is_some() {
+        if self.prose {
             let said = said.trim();
             let gap = !said.is_empty() && self.before.chars().last().is_some_and(|c| !c.is_whitespace());
             self.before.extend(gap.then_some(' '));
@@ -138,6 +142,12 @@ impl TextBox {
         }
         (self.before, self.after, self.selected, self.message) = (name.into(), self.extension.clone(), false, None);
     }
+}
+
+/// What kind of text it is, for a text that is only in memory.
+pub fn label(name: &str) -> String {
+    let e = name[extension(name, false)..].trim_start_matches('.').to_uppercase();
+    if (1..=5).contains(&e.chars().count()) { e } else { "Text".into() }
 }
 
 /// What to do with a key of Halcyon's keyboard.
@@ -179,7 +189,8 @@ impl Keys {
         }
     }
 
-    pub fn key(&mut self, code: u32, pressed: bool, open: bool) -> Route {
+    /// `open`: a text box or sheet has the keyboard. `sheet`: it is a sheet, which takes shortcuts, too.
+    pub fn key(&mut self, code: u32, pressed: bool, open: bool, sheet: bool) -> Route {
         if code == CAPS {
             // A state of the desktop, and it types nothing.
             self.caps ^= pressed;
@@ -194,7 +205,46 @@ impl Keys {
             return Route::Desktop;
         }
         self.ours.insert(code);
-        self.typed(code).map_or(Route::Nobody, Route::Box)
+        if sheet { self.on_sheet(code) } else { self.typed(code) }.map_or(Route::Nobody, Route::Box)
+    }
+
+    fn on_sheet(&self, code: u32) -> Option<Typed> {
+        let held = |codes: &[u32]| codes.iter().any(|c| self.down.contains(c));
+        let (shift, ctrl) = (held(&SHIFT), held(&CTRL_ALT[..2]));
+        if held(&CTRL_ALT[2..]) {
+            return None;
+        }
+        let go = |plain, word| Some(Typed::Edit(Key::Go(if ctrl { word } else { plain }, shift)));
+        match code {
+            102 => go(Go::Home, Go::Top),
+            103 => go(Go::Up, Go::Up),
+            104 => go(Go::PageUp(1), Go::PageUp(1)),
+            105 => go(Go::Left, Go::WordLeft),
+            106 => go(Go::Right, Go::WordRight),
+            107 => go(Go::End, Go::Bottom),
+            108 => go(Go::Down, Go::Down),
+            109 => go(Go::PageDown(1), Go::PageDown(1)),
+            14 if ctrl => Some(Typed::Edit(Key::BackspaceWord)),
+            111 if ctrl => Some(Typed::Edit(Key::DeleteWord)),
+            15 if !ctrl => Some(Typed::Edit(Key::Tab)),
+            _ if ctrl => {
+                // The letter that is written on the key; with another script, the one that is there on a US keyboard.
+                let own = self.legends.get(&code).map(|l| l[0].to_lowercase()).filter(|l| l.is_ascii() && !l.is_empty());
+                let letter = own.or_else(|| Some([(30, "a"), (46, "c"), (45, "x"), (47, "v"), (44, "z"), (21, "y"), (31, "s")].iter().find(|l| l.0 == code)?.1.into()))?;
+                Some(match &letter[..] {
+                    "a" => Typed::Edit(Key::SelectAll),
+                    "c" => Typed::Do(Shortcut::Copy),
+                    "x" => Typed::Do(Shortcut::Cut),
+                    "v" => Typed::Do(Shortcut::Paste),
+                    "s" => Typed::Do(Shortcut::Save),
+                    "z" if shift => Typed::Edit(Key::Redo),
+                    "z" => Typed::Edit(Key::Undo),
+                    "y" => Typed::Edit(Key::Redo),
+                    _ => return None,
+                })
+            }
+            _ => self.typed(code),
+        }
     }
 
     fn typed(&self, code: u32) -> Option<Typed> {
@@ -281,17 +331,29 @@ mod tests {
         let mut k = Keys::default();
         k.set_keymap(r#"{"source":"us","name":"US","iso":false,"keys":{"30":["a","A",""],"2":["1","!","¹"]}}"#);
         let text = |t: &str| Route::Box(Typed::Text(t.into()));
-        assert_eq!((k.key(30, true, false), k.key(30, false, true)), (Route::Desktop, Route::Desktop), "it opened meanwhile");
+        assert_eq!((k.key(30, true, false, false), k.key(30, false, true, false)), (Route::Desktop, Route::Desktop), "it opened meanwhile");
         // Shift went to the desktop, but counts.
-        assert_eq!(k.key(42, true, false), Route::Desktop);
-        assert_eq!((k.key(30, true, true), k.key(30, false, true)), (text("A"), Route::Nobody));
-        assert_eq!(k.key(42, false, true), Route::Desktop, "it must not stay down there");
-        assert_eq!((k.key(100, true, true), k.key(2, true, true)), (Route::Nobody, text("¹")));
-        assert_eq!((k.key(2, false, false), k.key(100, false, false)), (Route::Nobody, Route::Nobody), "it closed meanwhile");
-        assert_eq!(k.key(58, true, true), Route::Desktop);
-        assert_eq!((k.key(30, true, true), k.key(2, true, true)), (text("A"), text("1")), "Caps Lock is for letters");
-        assert_eq!(k.key(28, true, true), Route::Box(Typed::Enter));
-        assert_eq!(k.key(28, false, false), Route::Nobody, "Enter closed it, and no window hears of that");
-        assert_eq!((k.key(29, true, true), k.key(30, true, true)), (Route::Nobody, Route::Nobody), "no shortcuts");
+        assert_eq!(k.key(42, true, false, false), Route::Desktop);
+        assert_eq!((k.key(30, true, true, false), k.key(30, false, true, false)), (text("A"), Route::Nobody));
+        assert_eq!(k.key(42, false, true, false), Route::Desktop, "it must not stay down there");
+        assert_eq!((k.key(100, true, true, false), k.key(2, true, true, false)), (Route::Nobody, text("¹")));
+        assert_eq!((k.key(2, false, false, false), k.key(100, false, false, false)), (Route::Nobody, Route::Nobody), "it closed meanwhile");
+        assert_eq!(k.key(58, true, true, false), Route::Desktop);
+        assert_eq!((k.key(30, true, true, false), k.key(2, true, true, false)), (text("A"), text("1")), "Caps Lock is for letters");
+        assert_eq!(k.key(28, true, true, false), Route::Box(Typed::Enter));
+        assert_eq!(k.key(28, false, false, false), Route::Nobody, "Enter closed it, and no window hears of that");
+        assert_eq!((k.key(29, true, true, false), k.key(30, true, true, false)), (Route::Nobody, Route::Nobody), "no shortcuts");
+    }
+
+    #[test]
+    fn a_text_sheet_takes_shortcuts() {
+        let mut k = Keys::default();
+        k.set_keymap(r#"{"source":"de","name":"DE","iso":true,"keys":{"44":["y","Y",""],"21":["z","Z",""],"47":["м","М",""]}}"#);
+        let mut on = |code| k.key(code, true, true, true);
+        assert_eq!(on(103), Route::Box(Typed::Edit(Key::Go(Go::Up, false))));
+        assert_eq!((on(29), on(21)), (Route::Nobody, Route::Box(Typed::Edit(Key::Undo))), "by the letter, not the place");
+        assert_eq!(on(47), Route::Box(Typed::Do(Shortcut::Paste)), "a keymap without these letters");
+        assert_eq!((on(16), on(106)), (Route::Nobody, Route::Box(Typed::Edit(Key::Go(Go::WordRight, false)))));
+        assert_eq!((on(42), on(21), on(107)), (Route::Nobody, Route::Box(Typed::Edit(Key::Redo)), Route::Box(Typed::Edit(Key::Go(Go::Bottom, true)))));
     }
 }

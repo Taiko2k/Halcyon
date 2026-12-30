@@ -133,7 +133,7 @@ impl Files {
         self.temp.used(&files);
         self.node = Some(n);
         // No other name for what an app is about to move.
-        if self.text_box().is_some() && self.menu.as_ref().is_some_and(|m| self.moves(m.0)) {
+        if self.input_box().is_some() && self.menu.as_ref().is_some_and(|m| self.moves(m.0)) {
             self.close_menu();
         }
         self.feel.push(Feel::Click(hand));
@@ -506,9 +506,7 @@ impl Files {
         o.busy = true;
         o.tell("Writing", false, now, f64::INFINITY);
         let name = o.about.name.clone();
-        if self.writing == Some(id) {
-            self.writing = None;
-        }
+        self.pen_down(id);
         if let make::Content::Folder(files) = &content {
             // The Move node moves the originals into it.
             let (files, launcher) = (files.clone(), self.launcher.clone());
@@ -622,16 +620,23 @@ impl Files {
                 self.menu = None;
             }
             let o = self.objects.get_mut(&id).unwrap();
-            (o.stuff, o.files, o.given) = (Stuff::Files, vec![path], None);
-            o.dirty_text = false;
-            if o.expanded {
+            let was = std::mem::replace(&mut o.stuff, Stuff::Files);
+            (o.files, o.given) = (vec![path], None);
+            if let Stuff::Text(sheet) = was {
+                // An open one stays as it is, and can be saved there from now on.
+                o.editor = o.expanded.then_some(sheet);
+            } else if o.expanded {
                 // It is read when it is opened again.
                 (o.expanded, o.asked) = (false, None);
             }
+            let open = o.editor.is_some();
             for p in o.folder.take().iter().flat_map(|f| f.pictures()) {
                 self.icons.drop_cover(p);
             }
             self.look_up(id);
+            if open {
+                self.read_text(id, true);
+            }
         }
     }
 }
@@ -644,7 +649,7 @@ fn write_temporary(temp: &super::temp::Temp, name: &str, content: &make::Content
 
 /// A name for something that has none.
 pub(super) fn loose_name(given: Option<&str>, stuff: &Stuff) -> String {
-    given.and_then(|n| name::check(n).ok()).unwrap_or_else(|| if matches!(stuff, Stuff::Folder(_)) { "New Folder" } else { "New Text.txt" }.into())
+    given.and_then(|n| name::check(n).ok()).unwrap_or_else(|| if matches!(stuff, Stuff::Folder(_)) { "New Folder" } else { "New File.txt" }.into())
 }
 
 /// Out of the hand that let go of it.

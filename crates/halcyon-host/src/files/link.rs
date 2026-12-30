@@ -57,7 +57,7 @@ impl Files {
         id
     }
 
-    /// An address that is to go on the clipboard, and the object it is of.
+    /// An address or a text that is to go on the clipboard, and the object it is of.
     pub fn take_copy(&mut self) -> Option<(u32, String)> {
         self.copies.take()
     }
@@ -66,6 +66,9 @@ impl Files {
     pub fn copied(&mut self, id: u32, ok: bool) {
         let now = self.now;
         if let Some(o) = self.objects.get_mut(&id) {
+            if !matches!(o.stuff, Stuff::Link(_)) {
+                return self.text_copied(id, ok);
+            }
             if ok { o.tell("Link copied", false, now, NOTE_S) } else { o.tell("It couldn't be copied. Log out and in once after an update", true, now, PROBLEM_S) }
         }
     }

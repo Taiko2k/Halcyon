@@ -14,6 +14,7 @@ mod hex;
 mod gun;
 mod menu;
 pub mod player;
+pub mod text;
 pub mod unpack;
 
 use std::collections::HashMap;
@@ -25,7 +26,6 @@ use halcyon_ui::text::TextLayout;
 use halcyon_ui::{Fonts, TextStyle};
 use glam::Vec2;
 
-use super::name::TextBox;
 use super::object::{Body, CONTENTS_EM, DOTS_RADIUS_EM, EM, NODE_DROP_EM, NODE_RADIUS_EM, NODE_SIDE_EM, State};
 pub use board::Stack;
 pub use crop::CropFace;
@@ -60,6 +60,15 @@ const SAVE_GAP: f32 = 0.7;
 
 pub(super) fn save_half() -> Vec2 {
     SAVE_SIZE * EM * 0.5
+}
+
+/// The button on a closed text.
+pub(super) fn expand_half() -> Vec2 {
+    Vec2::splat(13.0 / PX * EM)
+}
+
+pub(super) fn expand_center(half: Vec2, gap: f32) -> glam::Vec3 {
+    (half - expand_half() - Vec2::splat(6.0 / PX * EM)).extend(gap)
 }
 
 pub(super) fn save_center(half: Vec2) -> glam::Vec3 {
@@ -106,8 +115,6 @@ mod machine {
     pub const PALE: Rgba = Rgba::new(206, 214, 224, 255);
 }
 
-/// A text gizmo, em.
-const SHEET: Vec2 = Vec2::new(26.0, 21.0);
 const DARK: Rgba = Rgba::new(10, 10, 11, 255);
 const WHITE: Rgba = Rgba::new(241, 238, 247, 255);
 const PALE: Rgba = Rgba::new(185, 181, 193, 255);
@@ -184,6 +191,11 @@ pub fn icon_svg(id: &str) -> Option<String> {
     }
     let path = match id.strip_prefix("file:")? {
         "document" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+        "blank" => "M6 3h8l4 4v14H6zM14 3v4h4",
+        "cut" => "M8.600 15.400L19 4M15.400 15.400L5 4M9 18a2.700 2.700 0 11-5.400 0 2.700 2.700 0 015.400 0zM20.400 18a2.700 2.700 0 11-5.400 0 2.700 2.700 0 015.400 0z",
+        "paste" => "M9 5H5.500v15.500h13V5H15M9 3h6v4H9zM9 12h6M9 16h4",
+        "select" => "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 10h8M8 14h8",
+        "mic" => "M12 3.500a3 3 0 013 3v5a3 3 0 01-6 0v-5a3 3 0 013-3zM6 11.500a6 6 0 0012 0M12 17.500v3.500",
         "image" => "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01",
         "video" | "video-large" => "M3.5 5.5h17v13h-17zM10 9v6l5-3z",
         "audio" => "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM19 15.500a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z",
@@ -239,7 +251,7 @@ pub fn icon_svg(id: &str) -> Option<String> {
         return Some(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='#fff' stroke='#fff' stroke-width='2' stroke-linejoin='round'/></svg>"));
     }
     // Those of the nodes and the menu are shown small.
-    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:extract" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again" | "file:expand" | "file:shrink") { 2.0 } else { 1.3 };
+    let width = if matches!(id, "file:crop-tool" | "file:turn-left" | "file:turn-right" | "file:flip" | "file:flop") { 1.8 } else if id == "file:dots" { 3.4 } else if id == "file:check" { 2.6 } else if id == "file:sliders" { 2.1 } else if matches!(id, "file:video-large" | "file:crop-large") { 1.2 } else if matches!(id, "file:link" | "file:extract" | "file:copy" | "file:move" | "file:folder-small" | "file:folder-new" | "file:open" | "file:away" | "file:trash" | "file:more" | "file:rename" | "file:no" | "file:into" | "file:gizmos" | "file:manager" | "file:out" | "file:empty" | "file:prompt" | "file:question" | "file:printer" | "file:clock" | "file:again" | "file:expand" | "file:shrink" | "file:blank" | "file:cut" | "file:paste" | "file:select" | "file:mic") { 2.0 } else { 1.3 };
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{path}' fill='none' stroke='#fff' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     ))
@@ -324,8 +336,10 @@ pub struct View {
     pub joins: bool,
     /// The targeted folder action and its pulse strength.
     pub drop_glow: Option<(Action, u8)>,
-    /// The text on it, and whether it takes keys.
-    pub text: Option<(TextBox, bool)>,
+    /// A text that can be written on, large or small.
+    pub sheet: Option<text::SheetFace>,
+    /// It has a button to open it, which may be pointed at.
+    pub expand: Option<bool>,
     pub save: bool,
     pub save_lit: bool,
     /// A link to a web page: what it is called is its name, and its size the address.
@@ -341,7 +355,7 @@ impl View {
         if self.link {
             return LIVE;
         }
-        if self.face.is_some() || self.text.is_some() || self.mark == Some(Mark::Transient) {
+        if self.face.is_some() || self.mark == Some(Mark::Transient) {
             return BEHIND;
         }
         if self.kind != Kind::Audio {
@@ -371,8 +385,8 @@ impl View {
         if let Some(f) = &self.face {
             return f.sheet();
         }
-        if self.text.is_some() {
-            return SHEET;
+        if let Some(s) = &self.sheet {
+            return text::plan(s.large).size / PX;
         }
         if let Some(s) = &self.strip {
             return s.sheet();
@@ -446,10 +460,11 @@ impl Look {
         let clear = Rect::new(side, 0.0, size.x, size.y);
         let m = MARGIN * PX;
         let mut middle = DisplayList::new([size.x + 2.0 * m.x, size.y + 2.0 * m.y], 2.0);
-        let framed_picture = v.expanded && v.kind == Kind::Image && v.picture.is_some();
+        let large = v.sheet.as_ref().is_some_and(|s| s.large);
+        let framed_picture = v.expanded && v.sheet.is_none() && v.kind == Kind::Image && v.picture.is_some();
         if let Some(page) = &v.page {
             self.folder(page, v.lit, [&mut back.prims, &mut middle.prims, &mut front.prims], [[0.0, 0.0], [m.x, m.y], [side, 0.0]]);
-        } else if v.face.as_ref().is_some_and(|f| f.hex.is_some()) {
+        } else if large || v.face.as_ref().is_some_and(|f| f.hex.is_some()) {
             back.prims.push(plate(sheet, Fill::Solid(SHEET_TOP.with_alpha(0.35)), 1.0, LIVE.with_alpha(0.12)));
         } else if !v.expanded {
             let fill = Fill::Linear { from: [0.8, 0.0], to: [0.2, 1.0], stops: vec![Stop { at: 0.0, color: tone.with_alpha(0.85) }, Stop { at: 1.0, color: tone.with_alpha(0.3) }] };
@@ -477,8 +492,9 @@ impl Look {
         if let Some((color, gain)) = preview && !framed_picture && v.page.is_some() {
             front.prims.push(plate(clear, Fill::None, 2.2, color.with_alpha(gain)));
         }
-        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { LIVE } else if v.lit { LIT } else if let Some(mark) = v.mark { mark.color() } else { EDGE.with_alpha(if v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some()) { 0.18 } else { 0.47 }) };
-        let edge_width = if preview.is_some() { 2.2 } else if v.lit || v.joins || v.mark.is_some() { 1.8 } else { 1.0 };
+        let keys = v.sheet.as_ref().is_some_and(|s| s.keys);
+        let edge = if let Some((color, gain)) = preview { color.with_alpha(gain) } else if v.joins { LIVE } else if v.lit || keys { LIT } else if let Some(mark) = v.mark { mark.color() } else { EDGE.with_alpha(if large || v.face.as_ref().is_some_and(|f| f.board.is_some() || f.hex.is_some()) { 0.18 } else { 0.47 }) };
+        let edge_width = if preview.is_some() { 2.2 } else if v.lit || keys || v.joins || v.mark.is_some() { 1.8 } else { 1.0 };
         if framed_picture {
             // The border and image share a surface so the edges stay aligned up close.
             middle.prims.push(plate(inner, Fill::None, edge_width, edge));
@@ -497,6 +513,13 @@ impl Look {
             if !v.link {
                 self.caption(v, Rect::new(side + 10.0, size.y - 32.0, size.x - end, 25.0), &mut front.prims);
             }
+        }
+        if let Some(lit) = v.expand {
+            // On the upper right corner, like the button that makes the open one small again.
+            let (half, at) = (expand_half() / EM * PX, expand_center(v.half_m(), 0.0).truncate() / EM * PX);
+            let r = Rect::new(side + size.x * 0.5 + at.x - half.x, size.y * 0.5 - at.y - half.y, 2.0 * half.x, 2.0 * half.y);
+            front.prims.push(board::rounded(r, 7.0, if lit { LIT.with_alpha(0.2) } else { DARK.with_alpha(0.5) }, None));
+            front.prims.push(Primitive::Image(Image { id: "file:expand".into(), rect: Rect::new(r.x + r.w * 0.5 - 8.0, r.y + r.h * 0.5 - 8.0, 16.0, 16.0), tint: Some(if lit { LIT } else { PALE }) }));
         }
         if let Some(mark) = v.mark {
             // On the upper left corner, with a sign that tells the two apart.
@@ -545,11 +568,10 @@ impl Look {
         } else if let Some(f) = &v.face {
             self.face(f, Vec2::new(sheet.x, sheet.y), out);
             return;
+        } else if let Some(s) = &v.sheet {
+            self.open_text(s, sheet, out);
         } else if let Some(card) = v.card {
             self.card(v, card, sheet, tone, out);
-        } else if let Some((text, open)) = &v.text {
-            out.push(plate(sheet, vertical(&[(0.0, SHEET_TOP.with_alpha(0.94)), (1.0, SHEET_END.with_alpha(0.96))]), if *open { 1.8 } else { 0.8 }, if *open { LIT } else { tone.with_alpha(0.45) }));
-            self.sheet_of_text(text, *open, sheet, out);
         } else if let Some((id, (w, h))) = &v.picture {
             let shape = *w as f32 / (*h).max(1) as f32;
             // It covers the sheet; what sticks out is cut off. The renderer fits images into the
@@ -581,7 +603,7 @@ impl Look {
             }
             out.push(Primitive::Image(Image { id: v.kind.icon().into(), rect: Rect::new(cx - 34.0, cy - 50.0, 68.0, 68.0), tint: Some(if tone == BEHIND { Rgba::new(203, 181, 251, 255) } else { tone }) }));
         }
-        if v.expanded && v.page.is_none() && v.card != Some(player::Card::Sound) {
+        if v.expanded && v.sheet.is_none() && v.page.is_none() && v.card != Some(player::Card::Sound) {
             let mut line = Rect::new(sheet.x + 4.0, sheet.bottom() + 5.0, sheet.w * 0.5 - NODE_SIDE_EM * PX - 16.0, 25.0);
             line.w = line.w.max(40.0);
             self.caption(v, line, out);
@@ -722,7 +744,8 @@ mod tests {
             mark: Some(Mark::Temporary),
             joins: false,
             drop_glow: None,
-            text: None,
+            sheet: None,
+            expand: None,
             save: false,
             save_lit: false,
             link: false,
@@ -827,7 +850,7 @@ mod tests {
         for k in [Kind::Document, Kind::Image, Kind::Video, Kind::Audio, Kind::Archive, Kind::Code, Kind::Folder] {
             assert!(icon_svg(k.icon()).is_some(), "{k:?}");
         }
-        for id in ["extract", "lock", "alert", "link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "folder-full", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "hex", "expand", "shrink", "play", "pause", "again"] {
+        for id in ["blank", "cut", "paste", "select", "mic", "extract", "lock", "alert", "link", "copy", "crop", "crop-tool", "crop-large", "turn-left", "turn-right", "flip", "flop", "move", "open", "folder-small", "folder-new", "folder-full", "empty", "graph", "away", "trash", "more", "rename", "no", "dots", "sliders", "check", "video-large", "hex", "expand", "shrink", "play", "pause", "again"] {
             assert!(icon_svg(&format!("file:{id}")).is_some(), "{id}");
         }
     }

@@ -134,6 +134,9 @@ const IFACE_XML = `
     <method name="SetClipboard">
       <arg type="s" direction="in" name="text"/>
     </method>
+    <method name="GetClipboard">
+      <arg type="s" direction="out" name="text"/>
+    </method>
     <signal name="ItemsChanged"/>
     <signal name="LayoutChanged">
       <arg type="s" name="layout_json"/>
@@ -175,6 +178,7 @@ const LAYOUT_RESTORE_TRIES = 10;
 // TypeText: longest text accepted, and the pause between characters.
 const TYPE_MAX_CHARS = 4000;
 const CLIPBOARD_MAX_CHARS = 65536;
+const PASTE_MAX_CHARS = 2 << 20;
 const TYPE_PENDING_MAX = 4100; // typed-but-not-sent keys allowed in the queue at once
 const TYPE_INTERVAL_MS = 4;
 const RESTORE_SETTLE_MS = 150;
@@ -1223,6 +1227,18 @@ export default class HalcyonExtension extends Extension {
                     `text is ${text.length} characters; the limit is ${CLIPBOARD_MAX_CHARS}`);
             }
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+        }, {owner: true});
+    }
+
+    // The copied text, for a paste into Halcyon's own text editor. Empty: there is none.
+    GetClipboardAsync(_params, invocation) {
+        this._guard(invocation, async () => {
+            const text = await new Promise(resolve => {
+                St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_, t) => resolve(t ?? ''));
+            });
+            if (text.length > PASTE_MAX_CHARS)
+                throw bridgeError(`${ERR}.TooLong`, 'the copied text is too long');
+            return new GLib.Variant('(s)', [text]);
         }, {owner: true});
     }
 

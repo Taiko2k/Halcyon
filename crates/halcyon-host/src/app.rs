@@ -2556,6 +2556,7 @@ fn run_inner(
             let (t, wid, label) = capture_dictation(1);
             v.aim(t, wid, label);
         }
+        files.set_hears(voice.as_ref().and_then(|v| v.hears()));
         files.set_words_due(voice.as_ref().map(|v| v.sheets()).unwrap_or_default());
         let mut actions: Vec<(usize, Action)> = Vec::new();
         for (hand, a) in dev_actions.drain(..) {
@@ -2638,6 +2639,9 @@ fn run_inner(
                     let down = a != Action::RightUp;
                     match target {
                         Target::Sheet { object, .. } if a == Action::RightClick && visible && focused => {
+                            if files.close_clip() {
+                                continue;
+                            }
                             files.dismiss_with_back(hand, object);
                         }
                         Target::Window { x, y } if pointer_tx.is_some() => {
@@ -2888,6 +2892,12 @@ fn run_inner(
                 None => files.copied(id, false),
             }
         }
+        while let Some(id) = files.take_ask() {
+            match &cmd_tx {
+                Some(tx) => drop(tx.send(CommandReq { module: halcyon_proto::ModuleId(u32::MAX), id: halcyon_proto::CommandId(id.into()), method: "GetClipboard".into(), args_json: "[]".into() })),
+                None => files.pasted(id, Err("there is no desktop".into())),
+            }
+        }
         // A download goes on while Halcyon is hidden.
         let pulled = local_pulls.poll();
         if pulled {
@@ -3043,9 +3053,16 @@ fn run_inner(
         }
         if let Some(rx) = &cmd_rx {
             while let Ok(d) = rx.try_recv() {
+                if d.module == halcyon_proto::ModuleId(u32::MAX) && d.method == "GetClipboard" {
+                    if let Err(e) = &d.result {
+                        log::warn!("[files] the clipboard was not read: {e}");
+                    }
+                    files.pasted(d.id.0 as u32, d.result);
+                    continue;
+                }
                 if d.module == halcyon_proto::ModuleId(u32::MAX) && d.method == "SetClipboard" {
                     if let Err(e) = &d.result {
-                        log::warn!("[files] a link was not copied: {e}");
+                        log::warn!("[files] nothing was copied: {e}");
                     }
                     files.copied(d.id.0 as u32, d.result.is_ok());
                     continue;
@@ -3120,13 +3137,15 @@ fn run_inner(
                                 CommandResult::Ok(String::new())
                             }
                             CommandKind::Bridge { .. } if !modules.granted(module, &Capability::Bridge) => CommandResult::Denied(Capability::Bridge),
+                            // What was copied is only for a paste by the user.
+                            CommandKind::Bridge { method, .. } if method == "GetClipboard" => CommandResult::Denied(Capability::Bridge),
                             CommandKind::Bridge { method, .. } if method == "SetDashboardScale"
                                 && (modules.name(module) != "dashboard" || !modules.granted(module, &Capability::Settings)) =>
                             {
                                 CommandResult::Denied(Capability::Settings)
                             }
                             CommandKind::Bridge { method, args_json } if method == "KeyCode"
-                                && match serde_json::from_str::<(u32, bool)>(args_json).map(|(code, pressed)| name_keys.key(code, pressed, files.text_box().is_some())) {
+                                && match serde_json::from_str::<(u32, bool)>(args_json).map(|(code, pressed)| name_keys.key(code, pressed, files.text_box().is_some(), files.on_sheet())) {
                                     Ok(Route::Box(key)) => {
                                         files.typed(&key);
                                         true
