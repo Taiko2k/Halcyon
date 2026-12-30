@@ -162,6 +162,7 @@ dependencies = [
  "cosmic-text",
  "halcyon-proto",
  "log",
+ "serde",
  "taffy",
  "toml",
 ]
