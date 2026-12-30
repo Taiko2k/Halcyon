@@ -1290,8 +1290,10 @@ fn run_inner(
         if !(focused && windows_shown) {
             win_grab.cancel();
         }
-        // ---- file objects: they follow the hands; a hand that holds one has the stick for it
-        if visible && focused {
+        // ---- records: at home they stay without the dashboard, as they lie in the room
+        let records_on = visible || !over_game;
+        if records_on && focused {
+            files.records.dashboard(anchor, main_slot_size.x);
             files.records.frame(now, dt as f32, frames.hands, head, env.params().grid.floor_y);
             for c in files.records.take_changes() {
                 match c {
@@ -1310,6 +1312,11 @@ fn run_inner(
                     log::warn!("[records] no thread: {e}");
                 }
             }
+        } else {
+            files.records.let_go();
+        }
+        // ---- file objects: they follow the hands; a hand that holds one has the stick for it
+        if visible && focused {
             files.frame(now, dt as f32, frames.hands, head.map(|h| h.0), (!over_game).then(|| env.params().grid.floor_y));
             for h in 0..2 {
                 if swing.is_none_or(|s| s.hand != h) && !win_grab.holding(h) && files.stick(h, hands[h].stick) {
@@ -1537,7 +1544,7 @@ fn run_inner(
             }
             // A hand that holds a file object points at nothing else.
             if let Some(ahead) = files.held_ahead(h).filter(|_| !files.solo(h)) {
-                let page = files_page.and_then(|k| mpanels.hit_panel(k, origin, dir));
+                let page = files_page.filter(|_| visible).and_then(|k| mpanels.hit_panel(k, origin, dir));
                 let front = [
                     placement::hit(shown_panels, origin, dir).map(|hit| (hit.1, Some(app_surface(hit.0)))),
                     mpanels.hit(origin, dir).filter(|hit| Some(hit.0) != files_page).map(|hit| (hit.1, None)),
@@ -1631,9 +1638,11 @@ fn run_inner(
             // Only the keyboard and the large preview are moved with a grip. On another panel it means
             // nothing, and a hand often squeezes a little while it points.
             let moves_panel = grip_panel[h].is_some_and(|k| Some(k) == keyboard_panel || Some(k) == preview_panel);
-            if visible && focused && !dragging && !moves_panel {
-                if let Some(p) = files.point(h, (origin, to_quat(aim.orientation)), len) {
-                    len = p.distance;
+            if records_on && focused && !dragging && !moves_panel {
+                let at = (origin, to_quat(aim.orientation));
+                let met = if visible { files.point(h, at, len).map(|p| p.distance) } else { files.records.point(h, at, len) };
+                if let Some(d) = met {
+                    len = d;
                     (raw[h], mhit[h], orb_hit[h], bhit[h], control_hit[h]) = (None, None, None, None, None);
                     on_file = true;
                 }
@@ -1959,7 +1968,7 @@ fn run_inner(
                 files.drop_handle(hand);
             }
             if src != Some(Source::Trigger) {
-                let free = visible && focused && pressed_by != Some(hand) && right_down_by != Some(hand) && grip_panel[hand].is_none() && !win_grab.holding(hand) && resizer.dragging_hand() != Some(hand);
+                let free = records_on && focused && pressed_by != Some(hand) && right_down_by != Some(hand) && grip_panel[hand].is_none() && !win_grab.holding(hand) && resizer.dragging_hand() != Some(hand);
                 if files.owns_grip(hand) {
                     if src.is_some() && !pressed {
                         files.release_behind_shoulder(hand, head);
@@ -2601,7 +2610,7 @@ fn run_inner(
                 // Wait for a tap before dismissing an aimed editor so a hold can dictate into it.
                 // A gripped object takes priority.
                 let can_dictate = hand == 1 && (aimed_text[hand].is_some() || files.input_box().is_some()) && !files.holding(hand);
-                if visible && focused && !can_dictate && !voice.as_ref().is_some_and(|v| v.active()) && files.dismiss(hand) {
+                if records_on && focused && !can_dictate && !voice.as_ref().is_some_and(|v| v.active()) && files.dismiss(hand) {
                     dismiss_pressed[hand] = true;
                     gestures[hand].cancel(&mut out);
                     actions.extend(out.into_iter().map(|a| (hand, a)));
@@ -3643,7 +3652,7 @@ fn run_inner(
                 let eyes = [to_vec3(views[0].pose.position), to_vec3(views[1].pose.position)];
                 let objects = if visible { mpanels.objects(layers::eye_midpoint(&views)) } else { Vec::new() };
                 let models = if visible { files.models() } else { Vec::new() };
-                let records = if visible { files.records.drawn() } else { Vec::new() };
+                let records = if records_on { files.records.drawn() } else { Vec::new() };
                 record_layer.prepare(&vkc, cmd)?;
                 lasers.prepare_objects(cmd, &objects);
                 orb_faces.clear();
@@ -3721,7 +3730,7 @@ fn run_inner(
                         lasers.update_uniforms(&u);
                         let objects = if visible { mpanels.objects(pos) } else { Vec::new() };
                         let models = if visible { files.models() } else { Vec::new() };
-                        let records = if visible { files.records.drawn() } else { Vec::new() };
+                        let records = if records_on { files.records.drawn() } else { Vec::new() };
                         lasers.prepare_objects(cmd, &objects);
                         rig.record_passes(
                             &device,

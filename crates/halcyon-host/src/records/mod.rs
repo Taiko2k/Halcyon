@@ -6,38 +6,44 @@
 pub mod cover;
 pub mod tauon;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use halcyon_ui::render::Picture;
-use halcyon_records::{HALF, HALF_THICK, Runner, Seen};
+use halcyon_records::{HALF, HALF_THICK, Runner, STEP, Seen, World};
 
 use crate::files::object::{Body, State, facing};
 use crate::gfx::records::Drawn;
 use cover::Cover;
-use tauon::{Album, Key, Link, Now, Tauon, Told};
+use tauon::{Album, Key, Link, Now, Tauon, Told, Which};
 
 type Pose = (Vec3, Quat);
 
 /// So many can be there; the oldest go when more come.
 pub const MOST: usize = 1000;
+/// And so many can wait to fall.
+const QUEUE: usize = 10_000;
 /// The side of a cover in the pile, and in the hand, px.
 pub const SMALL: u32 = 256;
 const LARGE: u32 = 1024;
 
 /// They fall from this far above the floor, m, already this fast, m/s.
-const SKY: f32 = 4.2;
+const SKY: f32 = 7.0;
 const FALLS: f32 = 1.0;
 /// One comes after the other in this time, s, while no more than `FEW` wait; the more wait, the
 /// faster they come, down to `LEAST`.
 const PAUSE: f64 = 0.09;
 const FEW: f64 = 100.0;
 const LEAST: f64 = 0.012;
-/// Where the pile is, seen from the user: ahead and to the right, m. A larger one spreads, and its
+/// Where the pile is: so far out from the left edge of the dashboard, and so far from there towards
+/// the user, m.
+const OUT: f32 = 0.5;
+const NEARER: f32 = 0.5;
+/// Without a dashboard, seen from the user: ahead and to the left, m. A larger one spreads, and its
 /// edge stays this far from the user, m.
 const AHEAD: f32 = 1.25;
-const RIGHT: f32 = 1.35;
+const LEFT: f32 = 1.35;
 const CLEAR: f32 = 0.75;
 /// How far from its middle they fall: at least this, m, and more by the root of how many there are.
 const SPREAD: f32 = 0.22;
@@ -114,6 +120,8 @@ pub struct Records {
     due: f64,
     /// The middle of the pile on the floor.
     pile: Option<Vec3>,
+    /// Where it is to be beside the dashboard, if that is there.
+    beside: Option<Vec3>,
     floor: f32,
     eye: Vec3,
     look: Quat,
@@ -152,6 +160,7 @@ impl Records {
             dropped: 0,
             due: 0.0,
             pile: None,
+            beside: None,
             floor: 0.0,
             eye: Vec3::new(0.0, 1.6, 0.0),
             look: Quat::IDENTITY,
@@ -238,12 +247,17 @@ impl Records {
 
     /// Random ones, of this playlist or of all.
     pub fn summon(&mut self, count: usize, playlist: Option<String>) {
-        let room = MOST.saturating_sub(self.waiting.len());
+        let room = QUEUE.saturating_sub(self.waiting.len());
         if let (Some(t), Link::Here(_)) = (&self.tauon, &self.link) {
             self.drawing += 1;
-            t.draw(count.min(room), playlist);
+            t.draw(count.min(room), playlist, self.there());
         }
         self.place_pile();
+    }
+
+    /// The albums that lie there or wait.
+    fn there(&self) -> HashSet<Which> {
+        self.all.values().filter(|r| r.body.real()).map(|r| &r.album).chain(&self.waiting).map(Album::key).collect()
     }
 
     /// The album that these words mean; [`Self::answer`] says whether there is one.
@@ -275,13 +289,20 @@ impl Records {
         }
     }
 
+    /// Where the dashboard is, and how wide its main window is, m.
+    pub fn dashboard(&mut self, anchor: Option<Pose>, width: f32) {
+        let spot = halcyon_layout::spec::MAIN_AREA_OFFSET + Vec3::new(-width * 0.5 - OUT, 0.0, NEARER);
+        self.beside = anchor.map(|(pos, rot)| pos + rot * spot);
+    }
+
     fn place_pile(&mut self) {
         // While some lie there or are on their way, it stays where it is.
         if self.pile.is_some() && !(self.all.is_empty() && self.waiting.is_empty() && self.drawing <= 1) {
             return;
         }
         let ahead = (self.look * Vec3::NEG_Z).with_y(0.0).normalize_or(Vec3::NEG_Z);
-        self.pile = Some((self.eye + ahead * AHEAD + ahead.cross(Vec3::Y) * RIGHT).with_y(self.floor));
+        let spot = self.beside.unwrap_or(self.eye + ahead * AHEAD - ahead.cross(Vec3::Y) * LEFT);
+        self.pile = Some(spot.with_y(self.floor));
     }
 
     // ---- once per frame
@@ -383,7 +404,9 @@ impl Records {
                 if all.is_empty() {
                     self.problem = Some(("There are no albums there".into(), self.now + 5.0));
                 }
-                self.waiting.extend(all);
+                // Another request can have brought one meanwhile.
+                let there = self.there();
+                self.waiting.extend(all.into_iter().filter(|a| !there.contains(&a.key())));
             }
             Told::Found { number, album } => {
                 let Some((_, words)) = self.asked.take_if(|a| a.0 == number) else { return };
@@ -434,6 +457,7 @@ impl Records {
     fn fall(&mut self, album: Album) {
         let Some(pile) = self.pile else { return };
         let (at, rot, turn) = start(self.next, self.all.len() + self.waiting.len(), pile, self.eye);
+        let at = at - glide(at, rot, turn, self.floor);
         let id = self.add(album, at, rot);
         self.simulate(id, at, rot, Vec3::NEG_Y * FALLS, turn);
     }
@@ -579,7 +603,7 @@ impl Records {
         true
     }
 
-    /// Nothing stays in a hand: the dashboard closes.
+    /// Nothing stays in a hand: the records can't be seen.
     pub fn let_go(&mut self) {
         for hand in 0..2 {
             self.release(hand);
@@ -631,6 +655,22 @@ fn start(n: u32, there: usize, pile: Vec3, user: Vec3) -> (Vec3, Quat, Vec3) {
     let rot = Quat::from_rotation_y(part(0.324_718) * std::f32::consts::TAU) * Quat::from_rotation_x(tilt);
     let turn = Vec3::new(part(0.71) - 0.5, part(0.29) - 0.5, part(0.53) - 0.5) * 3.0;
     (at, rot, turn)
+}
+
+/// How far one goes to the side while it falls from there, as a tilted one glides on the air.
+fn glide(at: Vec3, rot: Quat, turn: Vec3, floor: f32) -> Vec3 {
+    let mut alone = World::new(floor);
+    alone.put(0, at, rot, Vec3::NEG_Y * FALLS, turn);
+    let mut now = at;
+    // It falls for little more than a second.
+    for _ in 0..(4.0 / STEP) as usize {
+        alone.step();
+        now = alone.places().next().map_or(now, |p| p.1);
+        if now.y < floor + HALF {
+            break;
+        }
+    }
+    (now - at).with_y(0.0)
 }
 
 /// How far along the ray it is met; 0 if the start is as good as on it.
@@ -709,14 +749,29 @@ mod tests {
     }
 
     #[test]
+    fn the_pile_is_left_of_the_dashboard_wherever_the_user_looks() {
+        let mut g = Rig::new(8);
+        // The dashboard is to the user's right, and they look ahead.
+        let turned = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+        let anchor = (HEAD.0 + turned * Vec3::new(0.0, 0.0, -1.2), turned);
+        g.r.dashboard(Some(anchor), 1.6);
+        g.r.place_pile();
+        let pile = g.r.pile.unwrap();
+        let seen = turned.inverse() * (pile - anchor.0);
+        let edge = halcyon_layout::spec::MAIN_AREA_OFFSET + Vec3::new(-0.8, 0.0, 0.0);
+        assert!((seen.x - (edge.x - OUT)).abs() < 1e-4 && (seen.z - (edge.z + NEARER)).abs() < 1e-4 && pile.y == 0.0, "{seen}");
+        assert!((pile - HEAD.0).with_y(0.0).length() > CLEAR + SPREAD, "not on the user");
+    }
+
+    #[test]
     fn records_fall_and_are_taken_played_and_thrown() {
         let mut g = Rig::new(8);
         g.r.summon(5, None);
         assert!(g.r.shown().drawing);
         g.until(Rig::lies);
         assert_eq!(g.r.shown().there, 5);
-        // In front of the user and to the right.
-        assert!(g.r.all.values().all(|r| r.body.pos.x > 0.3 && r.body.pos.z < -0.2), "{:?}", g.r.all.values().map(|r| r.body.pos).collect::<Vec<_>>());
+        // In front of the user and to the left.
+        assert!(g.r.all.values().all(|r| r.body.pos.x < -0.3 && r.body.pos.z < -0.2), "{:?}", g.r.all.values().map(|r| r.body.pos).collect::<Vec<_>>());
 
         let id = *g.r.all.keys().last().unwrap();
         assert!(g.aim_at(id).is_some());
@@ -783,7 +838,7 @@ mod tests {
 
     #[test]
     fn stop_and_the_limit_hold() {
-        let mut g = Rig::new(150);
+        let mut g = Rig::new(1300);
         g.r.summon(100, None);
         g.r.stop();
         assert!(!g.r.shown().drawing);
@@ -796,6 +851,39 @@ mod tests {
         g.until(|r| r.all.values().filter(|r| r.body.real()).count() <= MOST);
         // The oldest went.
         assert!(!g.r.all.contains_key(&1) || !g.r.all[&1].body.real());
+    }
+
+    #[test]
+    fn no_album_is_there_twice_and_when_all_are_none_comes() {
+        let mut g = Rig::new(12);
+        for _ in 0..4 {
+            g.r.summon(5, None);
+        }
+        g.until(|r| r.drawing == 0 && r.waiting.is_empty());
+        assert_eq!((g.r.all.len(), g.r.there().len()), (12, 12));
+        g.r.summon(5, None);
+        g.until(|r| r.shown().problem.is_some());
+        assert!(g.r.waiting.is_empty() && g.r.all.len() == 12);
+        // Dismissed ones can be summoned again.
+        g.r.clear();
+        g.until(|r| r.all.is_empty());
+        g.r.summon(100, None);
+        g.until(|r| r.all.len() == 12 && r.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_record_that_glides_still_comes_down_on_the_pile() {
+        let (pile, user) = (Vec3::new(-1.3, 0.0, -1.0), HEAD.0);
+        let (mut most, mut before) = (0.0f32, 0.0f32);
+        let began = Instant::now();
+        for n in 0..300 {
+            let (at, rot, turn) = start(n, 5, pile, user);
+            let from = at - glide(at, rot, turn, 0.0);
+            most = most.max((from + glide(from, rot, turn, 0.0) - at).with_y(0.0).length());
+            before = before.max(glide(at, rot, turn, 0.0).length());
+        }
+        println!("{before:.2} m to the side, {most:.4} m left, {:.3} ms each", began.elapsed().as_secs_f64() * 1e3 / 900.0);
+        assert!(before > 0.5 && most < 0.01, "{before} {most}");
     }
 
     #[test]

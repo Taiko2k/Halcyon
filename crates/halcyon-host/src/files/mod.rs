@@ -858,7 +858,14 @@ impl Files {
     }
 
     pub fn take_feel(&mut self) -> Vec<Feel> {
-        std::mem::take(&mut self.feel)
+        use crate::records::Feel as Record;
+        let records = std::mem::take(&mut self.records.feel).into_iter().map(|f| match f {
+            Record::Hover(h) => Feel::Hover(h),
+            Record::Click(h) => Feel::Click(h),
+            Record::Refuse(h) => Feel::Refuse(h),
+            Record::Dismiss(h) => Feel::Dismiss { hand: Some(h), pulse: true },
+        });
+        std::mem::take(&mut self.feel).into_iter().chain(records).collect()
     }
 
     // ---- desktop drags
@@ -2571,7 +2578,6 @@ impl Files {
 
     /// The dashboard was hidden or lost the controllers: nothing stays in a hand.
     pub fn let_go(&mut self, now: f64) {
-        self.records.let_go();
         for hand in 0..2 {
             self.gripping[hand] = false;
             self.release_bar(hand);

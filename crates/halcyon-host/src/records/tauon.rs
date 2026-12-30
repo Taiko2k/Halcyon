@@ -23,6 +23,9 @@ const MOST_BYTES: u64 = 256 << 20;
 const COVER_BYTES: u64 = 12 << 20;
 const COVER_THREADS: usize = 2;
 
+/// Artist and title, in small letters.
+pub type Which = (String, String);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Album {
     pub title: String,
@@ -35,7 +38,7 @@ pub struct Album {
 
 impl Album {
     /// The same album in another playlist is the same.
-    fn key(&self) -> (String, String) {
+    pub fn key(&self) -> Which {
         (self.artist.to_lowercase(), self.title.to_lowercase())
     }
 
@@ -86,7 +89,7 @@ enum Do {
     Seek(u32),
     Start(Album),
     /// Out of this playlist, or all.
-    Draw(usize, Option<String>),
+    Draw(usize, Option<String>, HashSet<Which>),
     Find { number: u64, words: String },
 }
 
@@ -159,9 +162,10 @@ impl Tauon {
         self.order(Do::Start(album));
     }
 
-    /// So many random albums, of this playlist or of all; none comes twice before all have.
-    pub fn draw(&self, count: usize, playlist: Option<String>) {
-        self.order(Do::Draw(count, playlist));
+    /// So many random albums, of this playlist or of all, but none of these, which are there already.
+    /// Those that were never drawn come first.
+    pub fn draw(&self, count: usize, playlist: Option<String>, there: HashSet<Which>) {
+        self.order(Do::Draw(count, playlist, there));
     }
 
     /// The album that these words describe best.
@@ -419,10 +423,14 @@ impl Worker {
             }),
             Do::Seek(ms) => self.web.tell(&format!("seek/{ms}")),
             Do::Start(a) => self.start(a),
-            Do::Draw(count, playlist) => {
-                let drawn = self.draw(count, playlist, inc);
+            Do::Draw(count, playlist, there) => {
+                let drawn = self.draw(count, playlist, &there, inc);
+                let none_left = !there.is_empty() && drawn.as_ref().is_ok_and(Vec::is_empty);
                 let ok = drawn.as_ref().map(|_| ()).map_err(|_| Fault::Odd);
                 self.tell(Told::Drawn(drawn.unwrap_or_default()));
+                if none_left {
+                    self.tell(Told::Problem("No more albums to come".into()));
+                }
                 ok
             }
             Do::Find { number, words } => {
@@ -462,12 +470,17 @@ impl Worker {
         Ok(&self.library.as_ref().unwrap().1)
     }
 
-    fn draw(&mut self, count: usize, playlist: Option<String>, inc: i64) -> Result<Vec<Album>, Fault> {
+    fn draw(&mut self, count: usize, playlist: Option<String>, there: &HashSet<Which>, inc: i64) -> Result<Vec<Album>, Fault> {
         self.albums(inc)?;
         let all = &self.library.as_ref().unwrap().1;
         let mut known = HashSet::new();
-        let full: Vec<usize> = (0..all.len()).filter(|i| playlist.as_ref().is_none_or(|p| all[*i].playlist == *p) && known.insert(all[*i].key())).collect();
+        let full: Vec<usize> = (0..all.len()).filter(|i| playlist.as_ref().is_none_or(|p| all[*i].playlist == *p)).filter(|i| {
+            let key = all[*i].key();
+            !there.contains(&key) && known.insert(key)
+        }).collect();
         let bag = self.bags.entry(playlist).or_default();
+        // One can have come in another way since.
+        bag.retain(|i| !there.contains(&all[*i].key()));
         let mut out: Vec<usize> = Vec::new();
         // Never the same one twice at once: a small playlist gives fewer.
         while out.len() < count.min(full.len()) {
@@ -679,17 +692,25 @@ mod tests {
         let fake = fake::start(7);
         let t = fake::connect(&fake);
         assert_eq!(until(&t, |s| if let Told::Playlists(p) = s { Some(p) } else { None }), [("11", "One"), ("22", "Two")].map(|(a, b)| (a.to_string(), b.to_string())));
-        t.draw(7, None);
+        t.draw(7, None, HashSet::new());
         let drawn = until(&t, |s| if let Told::Drawn(a) = s { Some(a) } else { None });
         // Each once, though they are in two playlists.
         assert_eq!(drawn.iter().map(|a| a.track).collect::<HashSet<_>>().len(), 7);
         // No more than there are at once; and only of the playlist that was chosen.
         for (of, all) in [(None, 7), (Some("22".to_string()), 7), (Some("33".into()), 0)] {
-            t.draw(9, of.clone());
+            t.draw(9, of.clone(), HashSet::new());
             let got = until(&t, |s| if let Told::Drawn(a) = s { Some(a) } else { None });
             assert_eq!(got.iter().map(|a| a.track).collect::<HashSet<_>>().len(), all);
             assert!(got.len() == all && of.is_none_or(|p| got.iter().all(|a| a.playlist == p)));
         }
+
+        // None that is there already, in whatever playlist; and when all are, none.
+        for there in [5, 7] {
+            t.draw(9, Some("22".into()), drawn[..there].iter().map(Album::key).collect());
+            let got = until(&t, |s| if let Told::Drawn(a) = s { Some(a) } else { None });
+            assert!(got.len() == 7 - there && got.iter().all(|a| drawn[there..].iter().any(|d| d.key() == a.key())));
+        }
+        until(&t, |s| matches!(s, Told::Problem(_)).then_some(()));
 
         t.start(drawn[0].clone());
         let playing = until(&t, |s| if let Told::Link(Link::Here(n)) = s { n.playing.then_some(n) } else { None });

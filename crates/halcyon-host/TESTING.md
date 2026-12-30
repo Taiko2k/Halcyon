@@ -473,7 +473,9 @@ With Tauon Music Box running and its remote control on. `halcyonctl aim record:N
 - [ ] Settings > Experiments > Tauon records: the gizmo is in the drawer only while it is on.
 - [ ] The gizmo says what is missing without Tauon and with its remote control off, and connects by itself once it is on.
 - [ ] Play, pause, back, next and the bar work, and the cover and times follow.
-- [ ] Summon 1, 5 and 100: records land in front and to the right, none on the user. Press Summon 100 several times: they come faster, and the frame rate holds.
+- [ ] Summon 1, 5 and 100: records land to the left of the dashboard, a little out from its edge and nearer to the user, and none on the user. Press Summon 100 several times: they come faster, and the frame rate holds.
+- [ ] The cover is on both sides of a record. No album is there twice: once all are, summoning says that no more come, and after Clear all they can come again.
+- [ ] At home, hide the dashboard with records in the room and one in the hand: they stay, more keep falling, and they are still taken, played, thrown and dismissed (B). Over a game they hide with the dashboard and come back with it. The controller buzzes as for other objects.
 - [ ] The From button lists all playlists; after choosing one only its albums come, and All playlists brings back the rest.
 - [ ] Grip brings an aimed record to the hand; trigger or A plays it, again pauses it. Let go it falls, thrown it flies and pushes others.
 - [ ] B dismisses the held or the aimed one, and what lay on it falls. Clear all and Stop work.

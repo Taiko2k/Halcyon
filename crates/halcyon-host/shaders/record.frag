@@ -1,6 +1,6 @@
 #version 460
 #include "common.glsl"
-// A record in its sleeve: matt card with the cover on the front. pc.color: aimed at (0..1), playing
+// A record in its sleeve: matt card with the cover on both sides. pc.color: aimed at (0..1), playing
 // (0..1), it has a cover, and a number of its own (0..1).
 layout(set = 1, binding = 0) uniform sampler2D cover;
 
@@ -43,13 +43,8 @@ void main() {
     float lit = pc.color.x, playing = pc.color.y, own = pc.color.w;
     vec3 mean = has ? textureLod(cover, vec2(0.5), 16.0).rgb : CARD * 2.0;
     vec3 c;
-    if (v_part == FRONT) {
+    if (v_part == FRONT || v_part == BACK) {
         c = has ? texture(cover, v_uv).rgb : blank(v_uv, own);
-    } else if (v_part == BACK) {
-        // The colours of the front, dark, with a small picture of it.
-        c = mix(mean * 0.35, CARD, 0.45);
-        vec2 at = (v_uv - vec2(0.09)) / 0.36;
-        if (has && all(greaterThan(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)))) c = textureGrad(cover, at, dFdx(v_uv) / 0.36, dFdy(v_uv) / 0.36).rgb;
     } else if (v_part == SPINE) {
         c = mean * 0.55 + 0.01;
     } else {
