@@ -177,7 +177,9 @@ impl Files {
     /// The dashboard is out of sight, and with it their controls.
     pub fn pause_all(&mut self) {
         self.objects.values_mut().filter_map(|o| o.show.as_mut()).for_each(|s| s.pause());
-        self.stop_preview_film();
+        if !self.centered_video() {
+            self.stop_preview_film();
+        }
     }
 
     pub(super) fn press_player(&mut self, hand: usize, id: u32, button: Button) {

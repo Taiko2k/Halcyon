@@ -1061,7 +1061,9 @@ impl Module for Dashboard {
                             self.games.hidden();
                             self.gizmos.hidden();
                             self.media.hidden();
-                            self.pages.close();
+                            if self.pages.current() != Some(pages::Page::Files) {
+                                self.pages.close();
+                            }
                             self.preview.hidden();
                             self.status.hidden();
                             self.ui.pointer_leave();
@@ -1222,6 +1224,7 @@ impl Module for Dashboard {
         let beside_rail = rail::drawer_anchor(&frame, self.rail.ui.theme());
         self.gizmos.output(beside_rail, &mut out);
         self.preview.follow(&frame, u.poses.as_ref(), u.time_ns, &mut out);
+        self.preview.dashboard(self.st.visible);
         self.preview.output(&frame, &mut out);
         self.extra.page.output(&frame, &mut out);
         self.pages.output(&self.frame, &mut out);
@@ -1916,6 +1919,15 @@ mod tests {
         assert_eq!(keycodes(&out), ["[30,true]"]);
         let out = d.update(&ev(vec![Event::OverlayVisible(false)])).unwrap();
         assert_eq!(keycodes(&out), ["[30,false]"]);
+    }
+
+    #[test]
+    fn watching_a_video_keeps_the_files_page_open() {
+        let (mut d, _) = Dashboard::init(&Init::default());
+        d.pages.open(pages::Page::Files);
+        d.update(&ev(vec![Event::OverlayVisible(false)]));
+        d.update(&ev(vec![Event::OverlayVisible(true)]));
+        assert_eq!(d.pages.current(), Some(pages::Page::Files));
     }
 
     #[test]

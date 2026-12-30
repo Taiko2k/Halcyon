@@ -561,6 +561,7 @@ fn run_inner(
     let mut layout_seen = (None, Arc::new(serde_json::Value::Null));
     let mut game_since: Option<Instant> = None;
     let mut sky_retry = Instant::now();
+    let mut cinema_fade = 0.0_f32;
     let mut visible = !steamvr;
     let mut running = rt.is_none();
     let mut focused = rt.is_none();
@@ -1125,6 +1126,8 @@ fn run_inner(
             }
         }
         let over_game = env.mode() == EnvMode::OverGame;
+        let cinema = !visible && !over_game && files.centered_video();
+        let panels_on = visible || cinema;
         priority.update(visible, now);
 
         // ---- hidden for a while: the desktop need not send pictures that nobody sees
@@ -1281,7 +1284,7 @@ fn run_inner(
             win_panels.retain(|p| window_controls.stays(p));
         }
         // Windows are there: all of them with the dashboard, else the pinned ones.
-        let windows_on = visible || !win_panels.is_empty();
+        let windows_on = panels_on || !win_panels.is_empty();
         if !windows_on && (pressed_by.is_some() || right_down_by.is_some()) {
             // The last pinned window went away under a held button.
             release_buttons(pointer_tx.as_ref(), &mut pressed_by, &mut unpressed, &mut right_down_by, &mut gestures);
@@ -1325,6 +1328,13 @@ fn run_inner(
             }
         } else {
             files.let_go(now);
+            if cinema && focused {
+                for (hand, input) in hands.iter_mut().enumerate() {
+                    if grip_panel[hand].is_none() && files.video_stick(hand, input.stick, now) {
+                        input.stick = (0.0, 0.0);
+                    }
+                }
+            }
         }
         // Give the dashboard mover first use of the grabbing hand's stick.
         for h in 0..2 {
@@ -1489,8 +1499,8 @@ fn run_inner(
         let mut keyboard_rays = [None; 2];
         let files_page = dashboard_module.map(|m| (m, crate::files::browser::PANEL));
         let preview_panel = dashboard_module.map(|m| (m, crate::files::browser::PREVIEW));
-        files.show_large(visible && focused);
-        files.show_page(visible && focused && files_page.is_some_and(|k| retained.panels.contains_key(&k)));
+        files.show_large(panels_on && focused);
+        files.show_page(cinema || visible && focused && files_page.is_some_and(|k| retained.panels.contains_key(&k)));
         for h in 0..2 {
             let Some(aim) = hands[h].aim else { continue };
             let origin = to_vec3(aim.position);
@@ -1577,7 +1587,7 @@ fn run_inner(
                 len = t;
                 raw[h] = Some((Hit { px, world: p }, i));
             }
-            if visible {
+            if panels_on {
                 let capture = mod_pressed[h].or(grip_panel[h]).filter(|k| {
                     Some(k.0) == dashboard_module && (k.1.0 == 21 || (k.1.0 == 5 && mod_pressed[h].is_some()) || k.1 == crate::files::browser::PREVIEW)
                 });
@@ -2127,7 +2137,7 @@ fn run_inner(
                     }
                 }
                 // Grip on a module panel: the module decides what it means (the keyboard moves).
-                InputEvent::Grip { hand, pressed: true } if visible && grip_panel[hand].is_none() => {
+                InputEvent::Grip { hand, pressed: true } if (visible || cinema && mhit[hand].is_some_and(|m| Some(m.0) == preview_panel)) && grip_panel[hand].is_none() => {
                     if let Some((k, xy, _, _)) = mhit[hand] {
                         if is_keyboard(k) && (anchor.is_none() || was_dragging.contains(&true) || grip_panel.contains(&Some(k))) {
                             continue;
@@ -3439,6 +3449,9 @@ fn run_inner(
         // OverGame: nothing but pinned windows while hidden.
         let render = (windows_on || !over_game) && should_render && anchor.is_some();
         let step = dt as f32 / BACKDROP_FADE_S;
+        let target = if cinema { 1.0 } else { 0.0 };
+        cinema_fade += (target - cinema_fade).clamp(-step, step);
+        let light = 1.0 - 0.18 * cinema_fade;
         backdrop = if visible { (backdrop + step).min(1.0) } else { (backdrop - step).max(0.0) };
         let backdrop_model = anchor.filter(|_| backdrop > 0.0).map(|(pos, rot)| {
             let centre = halcyon_layout::spec::MAIN_AREA_OFFSET - Vec3::Z * BACKDROP_BEHIND_M;
@@ -3509,6 +3522,7 @@ fn run_inner(
             }
         }
         mpanels.only_window_controls = !visible;
+        mpanels.show_video = cinema;
         mpanels.enlarged = files.enlarged();
         mpanels.page_gives_way = files.page_gives_way();
         files.set_curve(curve_radius);
@@ -3637,7 +3651,7 @@ fn run_inner(
                     pass(color, depth, use_depth, &|| {
                         let ev: Vec<halcyon_env::View> =
                             views.iter().zip(vps).map(|(v, vp)| halcyon_env::View { view_proj: vp, eye: to_vec3(v.pose.position) }).collect();
-                        env.record_draw(cmd, eye_extent, &ev);
+                        env.record_draw_dimmed(cmd, eye_extent, &ev, light);
                         if let Some(model) = backdrop_model {
                             lasers.record_backdrop(cmd, eye_extent, model, backdrop * BACKDROP_OPACITY);
                         }
@@ -3749,7 +3763,7 @@ fn run_inner(
                             cmd,
                             &|| {
                                 if !over_game {
-                                    env.record_draw(cmd, ext, &[halcyon_env::View { view_proj: vp, eye: pos }; 2]);
+                                    env.record_draw_dimmed(cmd, ext, &[halcyon_env::View { view_proj: vp, eye: pos }; 2], light);
                                     if let Some(model) = backdrop_model {
                                         lasers.record_backdrop(cmd, ext, model, backdrop * BACKDROP_OPACITY);
                                     }

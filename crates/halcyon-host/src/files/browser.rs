@@ -556,8 +556,14 @@ impl Browser {
 
     /// The file before or after the selected one in the list: folders are not among them.
     fn beside(&self, back: bool) -> Option<&Path> {
+        self.neighbor(back, false)
+    }
+
+    fn neighbor(&self, back: bool, videos_only: bool) -> Option<&Path> {
         let on = self.selected.as_ref()?;
-        let mut files = self.rows.iter().filter(|r| r.entry.kind != Kind::Folder).map(|r| r.entry.path.as_path());
+        let mut files = self.rows.iter()
+            .filter(|r| if videos_only { r.entry.kind == Kind::Video } else { r.entry.kind != Kind::Folder })
+            .map(|r| r.entry.path.as_path());
         if back { files.take_while(|p| *p != on).last() } else { files.find(|p| *p == on).and_then(|_| files.next()) }
     }
 
@@ -1050,6 +1056,11 @@ impl Files {
         !self.enlarged() && (self.clicked != other || self.browser.spots[other].is_none() || self.carries(other))
     }
 
+    /// Only a selected video stays when the dashboard goes away.
+    pub fn centered_video(&self) -> bool {
+        self.browser.selected.as_deref().is_some_and(|path| preview::kind(path) == Kind::Video)
+    }
+
     /// The large preview is in the middle, and the page behind it is to be dim.
     pub fn enlarged(&self) -> bool {
         self.browser.selected.is_some()
@@ -1073,7 +1084,7 @@ impl Files {
     /// held there it goes on. Back and forward of the right one turn the pages of a document in the
     /// same way.
     /// True: the stick is ours.
-    pub(super) fn preview_stick(&mut self, hand: usize, was: (i8, i8), now: (i8, i8)) -> bool {
+    pub(super) fn preview_stick(&mut self, hand: usize, was: (i8, i8), now: (i8, i8), videos_only: bool) -> bool {
         if !self.enlarged() {
             return false;
         }
@@ -1091,7 +1102,7 @@ impl Files {
                     self.browser.news[1] = true;
                     self.feel.push(Feel::Hover(hand));
                 }
-            } else if let Some(to) = self.browser.beside(now < 0).map(Path::to_path_buf) {
+            } else if let Some(to) = self.browser.neighbor(now < 0, videos_only).map(Path::to_path_buf) {
                 self.browser.select(to, self.now);
                 self.feel.push(Feel::Hover(hand));
             }
@@ -1746,6 +1757,19 @@ mod tests {
     fn row(name: &str, kind: Kind, changed: u64) -> Row {
         let entry = Entry { path: name.into(), name: name.into(), kind };
         Row { entry, bytes: None, changed: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(changed)), picture: Picture::None }
+    }
+
+    #[test]
+    fn either_stick_can_skip_videos_with_the_dashboard_hidden() {
+        let mut r = Rig::new("video-stick");
+        let files = &mut r.files;
+        files.browser.rows = vec![row("one.mp4", Kind::Video, 3), row("two.png", Kind::Image, 2), row("three.mp4", Kind::Video, 1)];
+        files.browser.select("one.mp4".into(), 0.0);
+        assert!(files.centered_video());
+        assert!(files.video_stick(0, (1.0, 0.0), 1.0));
+        assert_eq!(files.browser.selected.as_deref(), Some(Path::new("three.mp4")));
+        assert!(files.video_stick(1, (-1.0, 0.0), 2.0));
+        assert_eq!(files.browser.selected.as_deref(), Some(Path::new("one.mp4")));
     }
 
     #[test]

@@ -42,5 +42,5 @@ void main() {
     } else if (dp.dither.x > 1.5) {
         c = max(c + n / dp.dither.y, 0.0);
     }
-    o_color = vec4(c, 1.0);
+    o_color = vec4(c * pc.eye[gl_ViewIndex].w, 1.0);
 }

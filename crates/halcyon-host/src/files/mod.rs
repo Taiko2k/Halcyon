@@ -1820,14 +1820,7 @@ impl Files {
         self.objects.values().find(|o| o.body.holder() == Some(hand)).map(|o| o.body.ahead()).or_else(|| self.records.held(hand).map(|_| 0.0))
     }
 
-    /// The thumbstick of a hand (x right, y forward). A flick back brings a file that is dragged with
-    /// the laser into the hand. Holding an object, a flick forward sends a file to the surface that it
-    /// is aimed at; else each flick forward or back moves it by a notch. Held back for longer, it starts a drag with this hand alone, and
-    /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
-    /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
-    /// shows scrolls it. With a preview in the middle, right and left go through the files, and
-    /// back and forward of the right one turn the pages of a document. True: the stick is ours.
-    pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
+    fn stick_axes(&mut self, hand: usize, stick: (f32, f32)) -> ((i8, i8), (i8, i8)) {
         let axis = |v: f32, was: i8| match v {
             v if v.abs() >= FLICK[0] => v.signum() as i8,
             v if v.abs() < FLICK[1] => 0,
@@ -1836,6 +1829,26 @@ impl Files {
         let was = self.flicked[hand];
         let now = (axis(stick.0, was.0), axis(stick.1, was.1));
         self.flicked[hand] = now;
+        (was, now)
+    }
+
+    /// Only the preview receives stick input while watching a video at home.
+    pub fn video_stick(&mut self, hand: usize, stick: (f32, f32), time: f64) -> bool {
+        self.now = time;
+        let (was, now) = self.stick_axes(hand, stick);
+        let x = if stick.0.abs() > stick.1.abs() { now.0 } else { 0 };
+        self.preview_stick(hand, was, (x, 0), true)
+    }
+
+    /// The thumbstick of a hand (x right, y forward). A flick back brings a file that is dragged with
+    /// the laser into the hand. Holding an object, a flick forward sends a file to the surface that it
+    /// is aimed at; else each flick forward or back moves it by a notch. Held back for longer, it starts a drag with this hand alone, and
+    /// then chooses the node (right, left) or cancels (forward). Right opens the menu, or the settings
+    /// of a gizmo that has some, and that then has the stick. An empty hand that points at an open folder with more files than it
+    /// shows scrolls it. With a preview in the middle, right and left go through the files, and
+    /// back and forward of the right one turn the pages of a document. True: the stick is ours.
+    pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
+        let (was, now) = self.stick_axes(hand, stick);
         if self.laser_stick(hand, now.1 == -1 && was.1 != -1 && stick.1.abs() >= stick.0.abs()) {
             return true;
         }
@@ -1902,7 +1915,7 @@ impl Files {
             }
             return true;
         }
-        if held.is_none() && self.preview_stick(hand, was, if level { (now.0, 0) } else { (0, now.1) }) {
+        if held.is_none() && self.preview_stick(hand, was, if level { (now.0, 0) } else { (0, now.1) }, false) {
             self.back[hand] = None;
             return true;
         }

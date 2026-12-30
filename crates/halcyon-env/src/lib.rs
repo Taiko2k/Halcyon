@@ -368,6 +368,12 @@ impl Env {
     /// Sets viewport/scissor to `extent`. Draws nothing in `EnvMode::OverGame`, nor while the sky is
     /// freed.
     pub fn record_draw(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, views: &[View]) {
+        self.record_draw_dimmed(cmd, extent, views, 1.0);
+    }
+
+    /// Scale the linear light of the sky and floor together. The spare eye component
+    /// keeps this per draw, without changing the user's environment settings.
+    pub fn record_draw_dimmed(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, views: &[View], light: f32) {
         if self.mode == EnvMode::OverGame || views.is_empty() {
             return;
         }
@@ -375,7 +381,7 @@ impl Env {
         let v1 = views.get(1).unwrap_or(&views[0]);
         let push = Push {
             view_proj: [views[0].view_proj.to_cols_array(), v1.view_proj.to_cols_array()],
-            eye: [views[0].eye.extend(1.0).to_array(), v1.eye.extend(1.0).to_array()],
+            eye: [views[0].eye.extend(light).to_array(), v1.eye.extend(light).to_array()],
         };
         let d = &self.gpu.device;
         unsafe {

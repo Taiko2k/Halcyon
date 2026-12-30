@@ -854,6 +854,8 @@ struct Parts {
 
 /// The large preview: the picture of a file, or its icon, and what is known about it.
 pub struct Preview {
+    dashboard_hidden: bool,
+    picture_only: bool,
     ui: Ui,
     file: Option<File>,
     text: Option<Written>,
@@ -892,7 +894,7 @@ impl Default for Preview {
     fn default() -> Self {
         let ui = Ui::new(Theme::default(), Fonts::embedded(), PanelSize::Fit);
         Self {
-            ui, file: None, text: None, moved_text: false, rush: (0.0, 0.0, 0.0), rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
+            ui, dashboard_hidden: false, picture_only: false, file: None, text: None, moved_text: false, rush: (0.0, 0.0, 0.0), rebuild: true, sent: None, way: 0.0, offset: glam::Vec2::ZERO, offset_to: glam::Vec2::ZERO, parts: Parts::default(), width: 0.0, solid: false,
             size: 1.0, size_light: 0.0, size_shown: None, pointer: None, held: None, grab: None, moved: None, behind: false,
         }
     }
@@ -1057,6 +1059,10 @@ impl Preview {
             let part = (t.scroll / (t.doc.about() - view)).clamp(0.0, 1.0);
             out.extend([bar(top, room, 0.06), bar(top + (room - long) * part, long, 0.38)]);
         }
+    }
+
+    pub fn dashboard(&mut self, visible: bool) {
+        self.dashboard_hidden = !visible;
     }
 
     /// The dashboard is hidden: nothing is held any more.
@@ -1545,11 +1551,22 @@ impl Preview {
         let placement = Placement::Anchor(pose);
         let (width_m, solid) = (LARGE[0] * self.px_m(), self.centered());
         let new = self.sent.is_none() || self.width != width_m || self.solid != solid;
-        let moved = std::mem::take(&mut self.moved_text);
+        // Keep the input regions even while the controls are invisible.
+        let over_controls = self.pointer.is_some_and(|(_, x, y)| {
+            [self.parts.controls, self.parts.text, self.size_rect()].into_iter().flatten().any(|r| r.contains(x, y))
+        });
+        let picture_only = self.dashboard_hidden && self.held.is_none() && !over_controls
+            && self.file.as_ref().is_some_and(|f| f.center && f.film && f.icon != "file:audio");
+        let changed = std::mem::replace(&mut self.picture_only, picture_only) != picture_only;
+        let moved = std::mem::take(&mut self.moved_text) || changed;
         let display = self.ui.update().cloned().or_else(|| (new || moved).then(|| self.ui.current().cloned()).flatten());
         let regions = [self.parts.picture, self.parts.controls, self.parts.text, self.size_rect()].into_iter().flatten().filter(|_| solid);
         let display = display.map(|mut d| {
             self.draw_text(&mut d.prims);
+            if picture_only && let Some(rect) = self.parts.picture {
+                d.prims.insert(0, Primitive::PushClip { rect, radii: Radii::all(0.0) });
+                d.prims.push(Primitive::PopClip);
+            }
             d.prims.extend(regions.map(Primitive::InputRegion));
             d
         });
@@ -1949,6 +1966,24 @@ mod tests {
             let [PanelUpdate::Set { desc, .. }] = &out.panels[..] else { panic!() };
             std::fs::write(to.join(format!("{name}.json")), serde_json::to_string(&desc.display).unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn video_controls_return_when_pointed_at_with_the_dashboard_hidden() {
+        let mut p = centered(film());
+        p.dashboard(false);
+        settle(&mut p);
+        assert!(p.picture_only);
+        let at = middle(p.parts.controls.unwrap());
+        point(&mut p, at, PointerKind::Enter, None);
+        settle(&mut p);
+        assert!(!p.picture_only);
+        point(&mut p, at, PointerKind::Leave, None);
+        settle(&mut p);
+        assert!(p.picture_only);
+        p.dashboard(true);
+        settle(&mut p);
+        assert!(!p.picture_only);
     }
 
     #[test]

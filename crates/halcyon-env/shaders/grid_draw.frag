@@ -36,5 +36,5 @@ void main() {
     float t = clamp((dist - dp.grid_fade.x) / max(dp.grid_fade.y - dp.grid_fade.x, 1e-3), 0.0, 1.0);
     float a = cov * dp.grid_color.a * pow(1.0 - t, dp.grid_fade.z);
     if (a < 1.0 / 1024.0) discard; // only line pixels write depth
-    o_color = vec4(dp.grid_color.rgb * a, a); // premultiplied
+    o_color = vec4(dp.grid_color.rgb * a * pc.eye[gl_ViewIndex].w, a); // premultiplied
 }

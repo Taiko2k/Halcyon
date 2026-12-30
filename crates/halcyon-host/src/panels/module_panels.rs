@@ -282,6 +282,7 @@ pub struct ModulePanels {
     pub window_control_families: Vec<u64>,
     /// The dashboard is hidden and pinned windows are not: only their controls are there.
     pub only_window_controls: bool,
+    pub show_video: bool,
     /// Panels of file objects that are not opaque.
     pub file_opacity: std::collections::HashMap<PanelId, f32>,
     /// Those that are not in their own size.
@@ -366,6 +367,7 @@ impl ModulePanels {
             prompt: None,
             window_control_families: Vec::new(),
             only_window_controls: false,
+            show_video: false,
             file_opacity: Default::default(),
             file_scale: Default::default(),
             map: BTreeMap::new(),
@@ -525,7 +527,7 @@ impl ModulePanels {
                 }
                 s.interactive = p.desc.interactive;
             }
-            if !draw || !has_size || self.only_window_controls && k.0 != super::window_controls::MODULE {
+            if !draw || !has_size || !self.allowed(*k) {
                 continue;
             }
             if let Err(e) = validate(dl, self.font_hash) {
@@ -716,9 +718,14 @@ impl ModulePanels {
         self.films.release()
     }
 
+    fn allowed(&self, key: Key) -> bool {
+        !self.only_window_controls || key.0 == super::window_controls::MODULE
+            || self.show_video && self.dashboard_curve.is_some_and(|(module, _)| key == (module, PREVIEW))
+    }
+
     fn visible(&self) -> impl Iterator<Item = (&Key, &Surface)> {
         self.map.iter().filter(|(_, s)| (s.ready || s.chain.acquired.is_some()) && s.size_m.0 > 0.0)
-            .filter(|(k, _)| !self.only_window_controls || k.0 == super::window_controls::MODULE)
+            .filter(|(k, _)| self.allowed(**k))
     }
 
     pub fn layers<'a>(&'a self, out: &mut Vec<Layer<'a>>, main_window: Option<&super::placement::WinPanel>) {
