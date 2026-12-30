@@ -2216,7 +2216,7 @@ mod tests {
                     let body = match name.as_str() {
                         "audio.graph" => graph.to_string(),
                         "system.batteries" => r#"[{"role":"head","percent":82},{"role":"left","percent":64},{"role":"right","percent":18},{"role":"waist","percent":90},{"role":"foot","percent":76},{"role":"foot","percent":88}]"#.into(),
-                        "system.gpu" => r#"{"vram_used":9663676416,"vram_total":17179869184}"#.into(),
+                        "system.gpu" => r#"{"vram_used":9663676416,"vram_total":17179869184,"mem_used":15032385536,"mem_total":34359738368}"#.into(),
                         "system.stats" => serde_json::json!({ "cpu": wave(0.3), "mem_used": 14e9, "mem_total": 34e9, "gpu": { "busy": wave(0.7), "vram_used": 9.6e9, "vram_total": 17.1e9 }, "temps": [{ "name": "k10temp", "c": 61.0 }, { "name": "amdgpu", "c": 55.0 }, { "name": "nvme", "c": 41.0 }] }).to_string(),
                         _ => continue,
                     };

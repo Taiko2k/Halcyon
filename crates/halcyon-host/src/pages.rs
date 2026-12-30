@@ -4,7 +4,7 @@
 //! - `audio.graph`, `audio.connect {out, in}`, `audio.disconnect {out, in}`: the PipeWire
 //!   graph at node level (`pw-dump`) and linking two nodes port by port by channel (`pw-link`)
 //!   for the patch bay. External commands run on threads; calls return the last result at once.
-//! - `system.gpu`: only the graphics card's part of that, for the status row's memory bar.
+//! - `system.gpu`: only the graphics card's part of that, with the system memory, for the status row and its card.
 //! - `system.stats`: CPU and memory (`/proc`), GPU load and VRAM (amdgpu sysfs) and
 //!   temperatures (hwmon) for the system monitor.
 //!
@@ -168,6 +168,19 @@ fn gpu() -> Value {
     Value::Null
 }
 
+fn system_memory() -> Option<(u64, u64)> {
+    read(Path::new("/proc/meminfo")).and_then(|s| memory(&s))
+}
+
+/// [`gpu`] with the system memory added; that one is there without a graphics card's figures too.
+fn memories(mut gpu: Value, mem: Option<(u64, u64)>) -> Value {
+    if let Some((used, total)) = mem {
+        gpu["mem_used"] = json!(used);
+        gpu["mem_total"] = json!(total);
+    }
+    gpu
+}
+
 #[derive(Default)]
 pub struct Stats {
     last_cpu: Option<(u64, u64)>,
@@ -181,7 +194,7 @@ impl Stats {
             _ => None,
         };
         self.last_cpu = cpu;
-        let mem = read(Path::new("/proc/meminfo")).and_then(|s| memory(&s));
+        let mem = system_memory();
         let gpu = gpu();
         let mut temps = Vec::new();
         if let Ok(rd) = std::fs::read_dir("/sys/class/hwmon") {
@@ -292,7 +305,7 @@ impl Pages {
             name if halcyon_audio::patchbay::Audio::handles(name) => self.audio.call(name, args),
             "system.stats" => Ok(self.stats.sample()),
             // Apart from the stats, whose CPU load is measured since the last call.
-            "system.gpu" => Ok(gpu().to_string()),
+            "system.gpu" => Ok(memories(gpu(), system_memory()).to_string()),
             _ => Err(format!("unknown page call {name}")),
         }
     }
@@ -314,5 +327,7 @@ mod tests {
     fn proc_parsers() {
         assert_eq!(cpu_times("cpu  10 0 10 70 10 0 0 0 0 0\ncpu0 1 2"), Some((20, 100)));
         assert_eq!(memory("MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 250 kB\n"), Some((750 * 1024, 1000 * 1024)));
+        assert_eq!(memories(Value::Null, Some((1, 2))), json!({"mem_used": 1, "mem_total": 2}));
+        assert_eq!(memories(json!({"vram_used": 3}), None), json!({"vram_used": 3}));
     }
 }

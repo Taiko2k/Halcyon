@@ -6,7 +6,7 @@
 //! Batteries come from the host (`system.batteries`, read through libmonado or SteamVR); a device
 //! that reports none is left out. A charge of 20% or less turns amber and shows its number. The
 //! memory (`system.gpu`) turns amber when it gets tight and red when nearly full, and is left out
-//! when the host has no figures.
+//! when the host has no figures. The system memory is only in the card.
 
 use halcyon_l10n::{FluentArgs, Language};
 use halcyon_proto::display::{Primitive, Rect};
@@ -36,7 +36,7 @@ const TIGHT_PERCENT: u64 = 80;
 const FULL_PERCENT: u64 = 92;
 const GIB: u64 = 1 << 30;
 
-/// Graphics memory as it is shown, so that the row is only drawn anew when that changes.
+/// Graphics or system memory as it is shown, so that it is only drawn anew when that changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Memory {
     percent: u64,
@@ -45,9 +45,14 @@ pub struct Memory {
 }
 
 impl Memory {
-    fn parse(json: &str) -> Option<Self> {
-        let v: serde_json::Value = serde_json::from_str(json).ok()?;
-        let (used, total) = (v["vram_used"].as_u64()?, v["vram_total"].as_u64().filter(|t| *t > 0)?);
+    /// The graphics memory and the system memory in the host's answer.
+    fn parse(json: &str) -> (Option<Self>, Option<Self>) {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        (Self::of(&v["vram_used"], &v["vram_total"]), Self::of(&v["mem_used"], &v["mem_total"]))
+    }
+
+    fn of(used: &serde_json::Value, total: &serde_json::Value) -> Option<Self> {
+        let (used, total) = (used.as_u64()?, total.as_u64().filter(|t| *t > 0)?);
         let gb = |b: u64| (b + GIB / 2) / GIB;
         Some(Memory { percent: (used.min(total) as u128 * 100 / total as u128) as u64, used_gb: gb(used), total_gb: gb(total) })
     }
@@ -133,6 +138,8 @@ pub struct Status {
     next_poll: u64,
     pending: Option<CommandId>,
     memory: Option<Memory>,
+    /// The system memory, only in the card.
+    ram: Option<Memory>,
     next_memory: u64,
     pending_memory: Option<CommandId>,
 }
@@ -156,6 +163,7 @@ impl Status {
             next_poll: 0,
             pending: None,
             memory: None,
+            ram: None,
             next_memory: 0,
             pending_memory: None,
         }
@@ -235,10 +243,14 @@ impl Status {
     pub fn result(&mut self, id: CommandId, body: Option<&str>) -> bool {
         if self.pending_memory == Some(id) {
             self.pending_memory = None;
-            let new = body.and_then(Memory::parse);
-            if new != self.memory {
-                self.memory = new;
+            let (vram, ram) = body.map(Memory::parse).unwrap_or_default();
+            if vram != self.memory {
+                self.memory = vram;
                 (self.rebuild, self.card_rebuild) = (true, true);
+            }
+            if ram != self.ram {
+                self.ram = ram;
+                self.card_rebuild = true;
             }
             return true;
         }
@@ -335,7 +347,7 @@ impl Status {
         ui.label_styled(right, number, style, 0.0, false);
     }
 
-    /// The date, every device with its charge, and the graphics memory in numbers.
+    /// The date, every device with its charge, and the graphics and system memory in numbers.
     fn build_card(&mut self) {
         self.card_rebuild = false;
         let ui = &mut self.card;
@@ -361,17 +373,18 @@ impl Status {
             };
             Self::card_line(ui, card, &name, b.percent.into(), &format!("{}%", b.percent), b.look());
         }
-        if let Some(m) = &self.memory {
-            if !self.batteries.is_empty() {
-                let rule = ui.fill("card_rule");
-                ui.add(card, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
-            }
-            Self::card_line(ui, card, "VRAM", m.percent, &format!("{} / {} GB", m.used_gb, m.total_gb), m.look());
+        let memories = [("VRAM", &self.memory), ("RAM", &self.ram)];
+        if !self.batteries.is_empty() && memories.iter().any(|(_, m)| m.is_some()) {
+            let rule = ui.fill("card_rule");
+            ui.add(card, Div::new().h(ui.dim("border.hair")).w_pct(1.0).fill(rule).no_shrink());
+        }
+        for (name, m) in memories.into_iter().filter_map(|(name, m)| Some((name, m.as_ref()?))) {
+            Self::card_line(ui, card, name, m.percent, &format!("{} / {} GB", m.used_gb, m.total_gb), m.look());
         }
     }
 
     fn output_card(&mut self, frame: &crate::model::MainFrame, row_top: f32, visible: bool, out: &mut Output) {
-        if !visible || !self.pointed || self.batteries.is_empty() && self.memory.is_none() {
+        if !visible || !self.pointed || self.batteries.is_empty() && self.memory.is_none() && self.ram.is_none() {
             if self.card_sent.take().is_some() {
                 out.panels.push(PanelUpdate::Remove { id: CARD });
             }
@@ -487,10 +500,11 @@ mod tests {
         assert!(s.result(CommandId(7), Some(r#"[{"role":"left","percent":90}]"#)));
         assert_eq!(s.batteries().len(), 1);
         assert!(!s.poll(1_000, CommandId(9), true, &mut out), "next poll in 20 s");
-        assert!(s.result(CommandId(8), Some(r#"{"busy":3,"vram_used":21474836480,"vram_total":25753026560}"#)));
+        assert!(s.result(CommandId(8), Some(r#"{"busy":3,"vram_used":21474836480,"vram_total":25753026560,"mem_used":17179869184,"mem_total":68719476736}"#)));
         assert_eq!(s.memory, Some(Memory { percent: 83, used_gb: 20, total_gb: 24 }));
+        assert_eq!(s.ram, Some(Memory { percent: 25, used_gb: 16, total_gb: 64 }));
         assert!(!s.poll(MEMORY_POLL_NS, CommandId(9), true, &mut out) && s.poll(MEMORY_POLL_NS + 1, CommandId(9), true, &mut out));
-        assert!(s.result(CommandId(9), Some("null")) && s.memory.is_none(), "no figures, no bar");
+        assert!(s.result(CommandId(9), Some("null")) && s.memory.is_none() && s.ram.is_none(), "no figures, no bar");
         let frame = crate::model::MainFrame::default();
         s.output(&frame, true, &mut out);
         assert!(out.panels.iter().any(|p| matches!(p, PanelUpdate::Set { id: PANEL, .. })));
@@ -505,7 +519,7 @@ mod tests {
         s.output(&frame, true, &mut out);
         assert!(out.panels.iter().all(|p| !matches!(p, PanelUpdate::Set { id: CARD, .. })), "nothing to tell");
         s.batteries = parse_batteries(r#"[{"role":"head","percent":82},{"role":"left","percent":64},{"role":"right","percent":18},{"role":"waist","percent":90}]"#);
-        s.memory = Memory::parse(r#"{"vram_used":50,"vram_total":100}"#);
+        (s.memory, s.ram) = Memory::parse(r#"{"vram_used":50,"vram_total":100,"mem_used":30,"mem_total":100}"#);
         s.resend();
         let mut out = Output::default();
         s.output(&frame, true, &mut out);
@@ -528,10 +542,43 @@ mod tests {
     }
 
     #[test]
+    fn the_system_memory_is_only_in_the_card() {
+        let frame = crate::model::MainFrame::default();
+        let mut s = Status::new();
+        s.pointer(PointerKind::Enter);
+        let send = |s: &mut Status, at: u64, body: &str| {
+            assert!(s.poll_batteries(at, CommandId(1), &mut Output::default()) == (at == 0));
+            assert!(s.result(CommandId(1), Some("[]")) == (at == 0));
+            assert!(s.poll(at, CommandId(2), true, &mut Output::default()) && s.result(CommandId(2), Some(body)));
+            let mut out = Output::default();
+            s.output(&frame, true, &mut out);
+            out.panels.iter().map(|p| match p {
+                PanelUpdate::Set { id, .. } | PanelUpdate::Display { id, .. } | PanelUpdate::Place { id, .. } | PanelUpdate::Remove { id } => *id,
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(send(&mut s, 0, r#"{"mem_used":20,"mem_total":100}"#), [PANEL, CARD], "also without a graphics card's figures");
+        assert_eq!(send(&mut s, MEMORY_POLL_NS, r#"{"mem_used":60,"mem_total":100}"#), [CARD], "the row stays as it is");
+    }
+
+    #[test]
+    fn a_three_digit_memory_size_fits_in_the_card() {
+        let mut s = Status::new();
+        s.ram = Some(Memory { percent: 79, used_gb: 102, total_gb: 128 });
+        s.build_card();
+        s.card.update();
+        let prims = &s.card.current().unwrap().prims;
+        let (Some(Primitive::Rect { rect: card, .. }), Some(Primitive::Text(number))) = (prims.first(), prims.last()) else { panic!() };
+        // Where the B of GB starts, and most of its width.
+        let end = number.origin[0] + number.glyphs.last().unwrap().x + number.size * 0.5;
+        let edge = card.x + card.w - s.card.dim("space.lg");
+        assert!(end <= edge, "{end} within {edge}");
+    }
+
+    #[test]
     fn the_memory_bar_turns_amber_then_red() {
-        let look = |used: u64| Memory::parse(&format!(r#"{{"vram_used":{used},"vram_total":100}}"#)).unwrap().look().0;
+        let look = |used: u64| Memory::parse(&format!(r#"{{"vram_used":{used},"vram_total":100}}"#)).0.unwrap().look().0;
         assert_eq!([0, 79, 80, 91, 92, 100, 130].map(look), ["rail_icon", "rail_icon", "battery_low", "battery_low", "danger", "danger", "danger"]);
-        assert_eq!(Memory::parse(r#"{"vram_used":null,"vram_total":null}"#), None);
-        assert_eq!(Memory::parse(r#"{"vram_used":0,"vram_total":0}"#), None);
+        assert_eq!(Memory::parse(r#"{"vram_used":null,"vram_total":null}"#), (None, None));
+        assert_eq!(Memory::parse(r#"{"vram_used":0,"vram_total":0}"#), (None, None));
     }
 }
