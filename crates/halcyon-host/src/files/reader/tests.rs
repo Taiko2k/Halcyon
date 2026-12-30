@@ -231,3 +231,28 @@ fn real_documents() {
         }
     }
 }
+
+#[test]
+fn comic_pages_follow_numeric_order_and_share_the_layout_toggle() {
+    let dir = Folder::new("comic");
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, width) in [("a/10.png", 3), ("a/2.PNG", 2), ("a/1.png", 1), ("a/._1.png", 1)] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        let mut data = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, 4).write_to(&mut data, image::ImageFormat::Png).unwrap();
+        zip.write_all(data.get_ref()).unwrap();
+    }
+    let file = dir.put("pages.CBZ", &zip.finish().unwrap().into_inner());
+    assert!(reads(&file));
+    let icons = Icons::default();
+    let mut r = Reader::open(&file, 0, true);
+    settle(&mut r, &icons);
+    assert_eq!(r.two(), Some(true));
+    assert_eq!(r.shown().len(), 1);
+    assert!(r.turn(true));
+    settle(&mut r, &icons);
+    assert_eq!(r.shown().iter().map(|p| p.1).collect::<Vec<_>>(), [(768, 1536), (1152, 1536)]);
+    r.set_two(false);
+    settle(&mut r, &icons);
+    assert_eq!(r.shown().len(), 1);
+}

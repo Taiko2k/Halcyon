@@ -1,4 +1,4 @@
-//! PDF files and EPUB books in the large preview: page by page, as pictures. Each open one has a
+//! PDF, EPUB and CBZ files in the large preview: page by page, as pictures. Each open one has a
 //! thread of its own, so that a file that takes long, or never ends, holds up nothing else. Files are
 //! only read, nothing in them is run or fetched, and what is in them is never logged.
 
@@ -33,7 +33,7 @@ const LOCKED: &str = "This file is locked";
 
 /// A file that this can show, by its name.
 pub fn reads(file: &Path) -> bool {
-    matches!(&extension(file)[..], "pdf" | "epub")
+    matches!(&extension(file)[..], "pdf" | "epub" | "cbz")
 }
 
 /// Upright RGBA8, opaque.
@@ -99,7 +99,10 @@ impl Desk {
                 continue;
             };
             // A page that can't be drawn is an empty one, and the others can still be read.
-            let (w, h, px) = catch_unwind(AssertUnwindSafe(|| doc.draw(n))).unwrap_or_else(|_| (1086, LONG, vec![255; 1086 * LONG * 4]));
+            let (w, h, px) = catch_unwind(AssertUnwindSafe(|| doc.draw(n)))
+                .ok()
+                .filter(|(_, _, px)| !px.is_empty())
+                .unwrap_or_else(|| (1086, LONG, vec![255; 1086 * LONG * 4]));
             if let Some(picture) = Picture::new(w, h, px)
                 && self.tx.send(News::Page(n, picture, (w as u32, h as u32))).is_err()
             {
@@ -114,6 +117,10 @@ fn open(file: &Path, desk: &Desk) -> Result<(), &'static str> {
     let (mut from, about) = super::hex::source::open(file).map_err(|_| DAMAGED)?;
     if about.size > MOST_BYTES {
         return Err("This file is too large to show");
+    }
+    if extension(file) == "cbz" {
+        desk.serve(&mut book::Comic::open(from)?);
+        return Ok(());
     }
     if extension(file) == "epub" {
         let mut book = book::Book::open(from)?;

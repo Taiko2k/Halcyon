@@ -220,11 +220,7 @@ impl Book {
 
     fn picture(&mut self, name: &str, w: usize, h: usize) -> Option<Vec<u8>> {
         let bytes = bytes(&mut self.zip, name)?;
-        let mut reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
-        let mut limits = image::Limits::default();
-        (limits.max_image_width, limits.max_image_height) = (Some(MOST_SIDE), Some(MOST_SIDE));
-        reader.limits(limits);
-        let picture = reader.decode().ok()?;
+        let picture = decode(&bytes)?;
         Some(picture.resize_exact(w as u32, h as u32, image::imageops::FilterType::Triangle).into_rgba8().into_raw())
     }
 
@@ -338,4 +334,71 @@ fn beside(file: &str, address: &str) -> String {
         }
     }
     way.join("/")
+}
+
+fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height) = (Some(MOST_SIDE), Some(MOST_SIDE));
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+pub struct Comic {
+    zip: ZipArchive<BufReader<File>>,
+    pages: Vec<String>,
+}
+
+impl Comic {
+    pub fn open(file: File) -> Result<Self, &'static str> {
+        let zip = ZipArchive::new(BufReader::new(file)).map_err(|_| DAMAGED)?;
+        let mut pages: Vec<_> = zip.file_names().flatten()
+            .filter(|name| (picture_name(name) || name.to_lowercase().ends_with(".bmp"))
+                && !name.split('/').any(|part| part.starts_with('.') || part == "__MACOSX"))
+            .map(|name| name.into_owned()).collect();
+        if pages.is_empty() {
+            return Err(DAMAGED);
+        }
+        pages.sort_by_cached_key(|name| page_key(name));
+        Ok(Self { zip, pages })
+    }
+}
+
+// Compare digit runs by significant length then digits, even for very long numbers.
+fn page_key(name: &str) -> Vec<(usize, String)> {
+    name.as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .map(|run| {
+            // ASCII digits always start and end at UTF-8 boundaries.
+            let part = std::str::from_utf8(run).unwrap();
+            if run[0].is_ascii_digit() {
+                let digits = part.trim_start_matches('0');
+                (digits.len() + 1, digits.to_owned())
+            } else {
+                (0, part.to_lowercase())
+            }
+        })
+        .collect()
+}
+
+impl Document for Comic {
+    fn pages(&self) -> (usize, bool) {
+        (self.pages.len(), true)
+    }
+
+    fn draw(&mut self, page: usize) -> Pixels {
+        let Some(image) = bytes(&mut self.zip, &self.pages[page]).and_then(|data| decode(&data)) else {
+            return Pixels::default();
+        };
+        let side = LONG as u32;
+        let mut rgba = image.resize(side, side, image::imageops::FilterType::Triangle).into_rgba8();
+        for pixel in rgba.pixels_mut() {
+            let alpha = pixel[3] as u16;
+            for channel in &mut pixel.0[..3] {
+                *channel = (255 - (255 - *channel as u16) * alpha / 255) as u8;
+            }
+            pixel[3] = 255;
+        }
+        (rgba.width() as usize, rgba.height() as usize, rgba.into_raw())
+    }
 }
