@@ -9,11 +9,12 @@ Halcyon Dashboard acts as a shell and window manager to use your computer as a V
 ## Features
 
  - View your apps in high resolution with proper UI scaling.
- - Launch desktop and Steam VR games from the dashboard.
+ - Launch desktop apps and Steam VR games.
  - Desktop apps go back to your desktop when you close VR.
  - Drag and drop files between windows and place them in 3D space.
  - Preview and manage files with the built in file manager.
- - Read PDFs and EPUBs in the file preview, one or two pages at a time.
+ - Watch videos and other media in VR with the built in video player.
+ - Read PDFs, EPUB, CBZ and txt files.
  - Organise files with the help of your local LLM.
  - Playspace move support.
  - Dictation support.
