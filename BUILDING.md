@@ -17,7 +17,7 @@ It always builds into `target/host`, even if you have set `CARGO_TARGET_DIR` for
 
 ## If it doesn't start
 
-The launcher shows the reason. The full log is `$XDG_RUNTIME_DIR/halcyon-host.log` (usually `/run/user/1000/halcyon-host.log`); it is deleted when you log out, so copy it first if you want to report a problem. The logs of Monado and of plugins, when the launcher started them, are in `$XDG_STATE_HOME/halcyon` (usually `~/.local/state/halcyon`). When you start `tools/halcyon-host-run.sh` in a terminal, the log is shown there, too.
+The launcher shows the reason. The full log is `$XDG_RUNTIME_DIR/halcyon-host.log` (usually `/run/user/1000/halcyon-host.log`); it is deleted when you log out, so copy it first if you want to report a problem. It doesn't have what you type or dictate, but it can name your apps, folders and devices: look through it before you share it. The logs of Monado and of plugins, when the launcher started them, are in `$XDG_STATE_HOME/halcyon` (usually `~/.local/state/halcyon`). When you start `tools/halcyon-host-run.sh` in a terminal, the log is shown there, too.
 
 ## Optional programs
 
@@ -33,7 +33,7 @@ Speech models are offered for download in the headset the first time you use dic
 All agents are off at first. In Halcyon's settings, turn on **Local agents** or **Cloud agents** under **Experiments**, then choose the ones you want in the **Agents** tab that appears. Turning a kind off again turns off its agents, too.
 
 - **Local** uses a model in Ollama on your computer.
-- **Codex, Claude, Gemini and Qwen** use the command line program of that name and your account with it. What you say to them, and the names of the windows and controls you point at, go to that service. They work in this folder and can change Halcyon's own files without asking. Other actions, such as most commands, show an Allow/Deny bubble first, but some are allowed in advance: Codex runs commands in its sandbox, and Claude may run `cargo`. Use `git diff` to see what they changed.
+- **Codex, Claude, Gemini and Qwen** use the command line program of that name and your account with it. What you say to them goes to that service, with the titles of the windows on the dashboard, what you point and look at, and your last few clicks. What you type or dictate elsewhere doesn't. They work in this folder and can change Halcyon's own files without asking. Other actions, such as most commands, show an Allow/Deny bubble first, but some are allowed in advance: Codex runs commands in its sandbox, and Claude may run `cargo`. Use `git diff` to see what they changed.
 
 ## The launcher
 

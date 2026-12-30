@@ -166,10 +166,25 @@ fn clip(s: &str) -> String {
     if s.len() > 400 { format!("{}... ({} bytes)", &s[..400], s.len()) } else { s.to_string() }
 }
 
+/// Whether the arguments of this method are what the user types or copies, passwords too. They are
+/// never logged and never told to an agent.
+pub fn types(method: &str) -> bool {
+    matches!(method, "Key" | "KeyCode" | "TypeText" | "SetClipboard" | "GetClipboard")
+}
+
 /// Logs the outcome of one D-Bus call (loudly on error) and passes the result on.
 fn logged<T: std::fmt::Debug>(call: &str, r: zbus::Result<T>) -> zbus::Result<T> {
     match &r {
         Ok(v) => log::info!("[dbus] {call} -> ok {}", clip(&format!("{v:?}"))),
+        Err(e) => log::error!("[dbus] {call} FAILED: {e}"),
+    }
+    r
+}
+
+/// The same for an answer with window titles, of which only the length is logged.
+fn listed(call: &str, r: zbus::Result<String>) -> zbus::Result<String> {
+    match &r {
+        Ok(v) => log::info!("[dbus] {call} -> ok, {} bytes", v.len()),
         Err(e) => log::error!("[dbus] {call} FAILED: {e}"),
     }
     r
@@ -183,7 +198,7 @@ fn missing_method(error: &zbus::Error) -> bool {
 /// Summarises a layout JSON and records the window count.
 pub fn note_layout(state: &DashState, json: &str, origin: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
-        log::error!("[dbus] {origin}: layout is not JSON: {}", clip(json));
+        log::error!("[dbus] {origin}: layout is not JSON ({} bytes)", json.len());
         return;
     };
     let n = |k: &str| v[k].as_array().map(|a| a.len()).unwrap_or(0);
@@ -359,6 +374,16 @@ impl Bridge {
             "ListItems" | "GetLayout" => p.call(method, &()),
             other => bail!("{other} is not available to modules"),
         };
+        if types(method) {
+            if let Err(e) = &r {
+                log::error!("[dbus] {method} FAILED: {e}");
+            }
+            return r.with_context(|| method.to_string());
+        }
+        if matches!(method, "ListItems" | "GetLayout") {
+            // They have the titles of all windows.
+            return listed(method, r).with_context(|| method.to_string());
+        }
         logged(&format!("{method}({args_json})"), r).with_context(|| format!("{method}"))
     }
 
@@ -509,7 +534,7 @@ impl Bridge {
 
     pub fn list_items(&self) -> Result<Vec<serde_json::Value>> {
         let r: zbus::Result<String> = self.proxy()?.call("ListItems", &());
-        let json = logged("ListItems()", r).context("ListItems")?;
+        let json = listed("ListItems", r).context("ListItems")?;
         Ok(serde_json::from_str(&json)?)
     }
 

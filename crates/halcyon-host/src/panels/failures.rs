@@ -14,7 +14,7 @@ pub fn dashboard_notice(st: &ModuleStatus) -> Option<Notice> {
         return None;
     }
     let missing = !std::path::Path::new(&st.path).is_file();
-    (missing || st.last_error.is_some()).then(|| Notice::new("Dashboard not built", "Run tools/build-host.sh, then restart Halcyon."))
+    (missing || st.last_error.is_some()).then(|| Notice::new("Dashboard not built", "In Halcyon's folder, run tools/build-host.sh, then restart Halcyon."))
 }
 
 /// Window capture failed; `reason` is the first line of the error, cut short.

@@ -2,7 +2,7 @@
 
 (Instructions for coding agents.)
 
-Halcyon is an app-centric VR dashboard for GNOME on Monado.
+Halcyon is an app-centric VR dashboard for GNOME and KDE Plasma, on Monado or SteamVR.
 
 ## Independence rule
 All code is original. Never copy or paraphrase source code from other projects whose licences don't allow it (for example copyleft code).

@@ -98,5 +98,9 @@ On Touch controllers, the left `A` and `B` are `X` and `Y`.
  - Pull thumb stick ⬇ to pull file to your hand
  - Release to free object in 3D space (it is a reference to a file location)
  - Grab object again using grip
- - Push thumb stick ⬆ to move file another surface
+ - Push thumb stick ⬆ to move the file to another surface
  - **OR** drag copy node to target location to copy
+
+## Licence
+
+Halcyon is free software under the [GNU GPL, version 3 or later](LICENSE). The bundled fonts and OpenVR bindings have their own licences, which are beside them.

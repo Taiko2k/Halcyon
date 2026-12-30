@@ -2905,8 +2905,9 @@ fn run_inner(
                 (Mode::Dictate, Target::Panel { .. }) => "Not typed: the laser was not on a window".into(),
                 (Mode::Dictate, Target::Nothing) => "Not typed: the laser pointed at nothing".into(),
             };
-            log::info!("[voice] {:?}: {text:?} -> {note}", job.mode);
-            ctx.interaction(now, "voice", serde_json::json!({ "mode": format!("{:?}", job.mode), "text": text, "result": note }));
+            // Not what was said: people share the log, and other agents are told of the interactions.
+            log::info!("[voice] {:?}: {} characters -> {note}", job.mode, text.chars().count());
+            ctx.interaction(now, "voice", serde_json::json!({ "mode": format!("{:?}", job.mode), "result": note }));
             if let Some(v) = voice.as_mut() {
                 v.note(&note);
             }
@@ -3226,8 +3227,10 @@ fn run_inner(
                             }
                             CommandKind::Bridge { method, args_json } => match &cmd_tx {
                                 Some(tx) => {
-                                    log::info!("[modules] {}: {method}({args_json})", modules.name(module));
-                                    ctx.interaction(now, "command", serde_json::json!({ "module": modules.name(module), "method": method, "args": args_json }));
+                                    if !crate::bridge::types(method) {
+                                        log::info!("[modules] {}: {method}({args_json})", modules.name(module));
+                                        ctx.interaction(now, "command", serde_json::json!({ "module": modules.name(module), "method": method, "args": args_json }));
+                                    }
                                     stage.note_command(now, method, args_json);
                                     let _ = tx.send(CommandReq { module, id: c.id, method: method.clone(), args_json: args_json.clone() });
                                     continue; // the result arrives from the command worker
@@ -3328,7 +3331,8 @@ fn run_inner(
                                     host_call(name, args_json, &mut team)
                                 };
                                 if !matches!(name.as_str(), "audio.graph" | "files.view" | "files.preview" | "system.gpu" | "system.batteries") {
-                                    log::info!("[modules] {}: {name}({args_json}) -> {r:?}", modules.name(module));
+                                    let done = r.as_ref().map(|v| format!("{} bytes", v.len()));
+                                    log::info!("[modules] {}: {name}({args_json}) -> {done:?}", modules.name(module));
                                 }
                                 if c.id.0 == 0 {
                                     continue;
@@ -4468,7 +4472,7 @@ fn voice_config(args: &Args, size: halcyon_voice::models::ModelSize) -> Option<h
                 cfg.model_path = p;
             }
             None => {
-                log::error!("[voice] model {} not found: voice is OFF (Halcyon offers to download it, see the README)", cfg.model_path.display());
+                log::error!("[voice] model {} not found: voice is OFF (Halcyon offers to download it)", cfg.model_path.display());
                 return None;
             }
         }
@@ -4753,6 +4757,14 @@ mod tests {
         assert_eq!(parse_aim("win:1,500.5,300"), Ok(Aim::Win(1, 500.5, 300.0)));
         assert_eq!((parse_aim("dots:0"), parse_aim("answer:0,1")), (Ok(Aim::Menu(0, false, None)), Ok(Aim::Menu(0, true, Some(1)))));
         assert!(parse_aim("win:1,2").is_err() && parse_aim("x").is_err());
+    }
+
+    #[test]
+    fn what_is_typed_is_not_recorded() {
+        for method in ["Key", "KeyCode", "TypeText", "SetClipboard", "GetClipboard"] {
+            assert!(crate::bridge::types(method), "{method}");
+        }
+        assert!(!crate::bridge::types("ActivateItem"));
     }
 
     #[test]

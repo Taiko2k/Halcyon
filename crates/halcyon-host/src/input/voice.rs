@@ -34,7 +34,7 @@ pub fn error_notice(e: &str) -> Option<Notice> {
     } else if l.starts_with("pipewire") || l.starts_with("capture") {
         Some(Notice::new("Microphone unavailable", "Check that a microphone is connected and not muted."))
     } else if l.starts_with("model load") {
-        Some(Notice::new("Speech model failed to load", "The model file may be damaged or incomplete. Download it again (see the README)."))
+        Some(Notice::new("Speech model failed to load", "The model file may be damaged or incomplete. Choose Data folder in the launcher's menu, delete the file in the models folder and restart Halcyon. It offers the download again when you next dictate."))
     } else if l.starts_with("model not loaded") {
         Some(Notice::new("Speech model not ready", "It is still loading. Try again in a moment."))
     } else {
@@ -55,7 +55,7 @@ pub fn info_notice(n: &str) -> Notice {
 pub fn no_model_notice(model: &std::path::Path) -> Notice {
     let name = model.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| halcyon_voice::MODEL_FILE.into());
     let dir = model.parent().map(|d| d.display().to_string()).unwrap_or_default();
-    Notice::new("Speech model not found", format!("Dictation needs {name} in {dir}. See the README for where to get it."))
+    Notice::new("Speech model not found", format!("Dictation needs {name} in {dir}. Put it there, then restart Halcyon."))
 }
 
 /// Where the laser pointed when the gesture started.

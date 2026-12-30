@@ -116,7 +116,7 @@ impl Recorder {
 
     /// The compact, names-only text for an agent request ("Context for every
     /// request"): what each laser and the gaze point at, the windows, modules, the orb, the
-    /// environment and the last interactions. No images, no window contents.
+    /// environment and the last interactions. No images, no window contents, nothing typed or said.
     pub fn compact_snapshot(&self, id: u64) -> Option<String> {
         let g = self.0.lock().unwrap();
         let s = if id == 0 { g.snapshots.back() } else { g.snapshots.iter().find(|s| s.0 == id) }?;
