@@ -10,7 +10,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use anyhow::{Context, Result, ensure};
 use ash::vk;
 
-use super::dmabuf::Importer;
+use super::dmabuf::import_timeline;
 
 #[repr(C)]
 #[derive(Default)]
@@ -109,11 +109,26 @@ pub fn render_node(instance: &ash::Instance, pdev: vk::PhysicalDevice) -> Result
 }
 
 /// Fails if a point signalled on a syncobj isn't seen by the semaphore imported from it.
-pub fn check(importer: &Importer, card: &File, device: &ash::Device) -> Result<()> {
+///
+/// On a device of its own: NVIDIA's driver (seen with 620.85.02) refuses the import, and every
+/// memory allocation on that device then fails with ERROR_OUT_OF_DEVICE_MEMORY.
+pub fn check(instance: &ash::Instance, pdev: vk::PhysicalDevice, card: &File) -> Result<()> {
+    let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(0).queue_priorities(&[1.0])];
+    let exts = [ash::khr::external_semaphore_fd::NAME.as_ptr()];
+    let mut timeline = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
+    let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&exts).push_next(&mut timeline);
+    let device = unsafe { instance.create_device(pdev, &info, None) }.context("creating a device for the check")?;
+    let result = check_on(instance, &device, card);
+    unsafe { device.destroy_device(None) };
+    result
+}
+
+fn check_on(instance: &ash::Instance, device: &ash::Device, card: &File) -> Result<()> {
+    let ext_sem_fd = ash::khr::external_semaphore_fd::Device::new(instance, device);
     let obj = Syncobj::new(card)?;
-    let sem = importer.import_timeline(obj.fd()?.as_raw_fd())?;
+    let sem = import_timeline(device, &ext_sem_fd, obj.fd()?.as_raw_fd())?;
     let seen = signal(card, obj.fd()?.as_raw_fd(), 7).and_then(|()| Ok(unsafe { device.get_semaphore_counter_value(sem) }?));
-    importer.destroy_semaphore(sem);
+    unsafe { device.destroy_semaphore(sem, None) };
     let seen = seen?;
     ensure!(seen == 7, "the imported semaphore is at {seen}, not at the 7 that was signalled");
     Ok(())
@@ -122,7 +137,9 @@ pub fn check(importer: &Importer, card: &File, device: &ash::Device) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::dmabuf::Importer;
     use crate::gfx::device::VkContext;
+    use crate::gfx::image::GpuImage;
 
     #[test]
     fn the_ioctl_numbers_are_those_of_drm_h() {
@@ -137,8 +154,22 @@ mod tests {
     fn a_shared_syncobj_passes_and_another_fd_fails() {
         let vkc = VkContext::standalone().unwrap();
         let importer = Importer::new(&vkc);
-        check(&importer, &render_node(&vkc.instance, vkc.physical_device).unwrap(), &vkc.device).unwrap();
+        check(&vkc.instance, vkc.physical_device, &render_node(&vkc.instance, vkc.physical_device).unwrap()).unwrap();
         let other = File::open("/dev/null").unwrap();
         assert!(importer.import_timeline(other.as_raw_fd()).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn the_device_still_allocates_whatever_the_check_says() {
+        let mut vkc = VkContext::standalone().unwrap();
+        let importer = Importer::new(&vkc);
+        println!("explicit sync: {}", importer.card.is_some());
+        let extent = vk::Extent2D { width: 3840, height: 2160 };
+        let img = GpuImage::new(&vkc, vk::Format::B8G8R8A8_UNORM, extent, vk::ImageUsageFlags::TRANSFER_DST).unwrap();
+        unsafe {
+            img.destroy(&vkc.device);
+            vkc.destroy();
+        }
     }
 }
