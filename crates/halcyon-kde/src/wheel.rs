@@ -29,7 +29,7 @@ const BUS_VIRTUAL: u16 = 0x06;
 
 /// `PointerScroll`'s units in one notch of the wheel. More than the usual 10: apps scroll several
 /// lines per notch, and a fully tilted stick (200 units a second) would race through 20 of them.
-const NOTCH: f64 = 25.0;
+const NOTCH: f64 = 20.0;
 /// The kernel's high-resolution units in one.
 const HI_RES: i32 = 120;
 
