@@ -27,8 +27,9 @@ const REL_HWHEEL_HI_RES: u16 = 0x0c;
 const BTN_LEFT: u16 = 0x110;
 const BUS_VIRTUAL: u16 = 0x06;
 
-/// `PointerScroll`'s units in one notch of a wheel.
-const NOTCH: f64 = 10.0;
+/// `PointerScroll`'s units in one notch of the wheel. More than the usual 10: apps scroll several
+/// lines per notch, and a fully tilted stick (200 units a second) would race through 20 of them.
+const NOTCH: f64 = 25.0;
 /// The kernel's high-resolution units in one.
 const HI_RES: i32 = 120;
 
@@ -182,7 +183,7 @@ mod tests {
         let mut s = Steps::default();
         let (mut fine, mut notches) = (0, 0);
         for _ in 0..90 {
-            let (f, n) = s.add(1.0 / 3.0 + 1e-9);
+            let (f, n) = s.add(NOTCH / 30.0 + 1e-9);
             fine += f;
             notches += n;
         }
@@ -192,10 +193,10 @@ mod tests {
     #[test]
     fn a_turn_back_starts_a_new_notch() {
         let mut s = Steps::default();
-        assert_eq!(s.add(9.0), (108, 0));
-        assert_eq!(s.add(-9.0), (-108, 0));
-        assert_eq!(s.add(-1.0), (-12, -1));
-        assert_eq!(s.add(25.0), (300, 2));
+        assert_eq!(s.add(0.9 * NOTCH), (108, 0));
+        assert_eq!(s.add(-0.9 * NOTCH), (-108, 0));
+        assert_eq!(s.add(-0.1 * NOTCH), (-12, -1));
+        assert_eq!(s.add(2.5 * NOTCH), (300, 2));
     }
 
     #[test]
