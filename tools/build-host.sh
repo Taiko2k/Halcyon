@@ -70,6 +70,12 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 
+# shaderc-sys looks in /usr/lib64 only on x86-64, so on Fedora or openSUSE for ARM it misses the
+# system shaderc and builds its own copy, which newer CMake refuses. Point it there.
+if [ -z "${SHADERC_LIB_DIR:-}" ] && [ -e /usr/lib64/libshaderc_shared.so ]; then
+  export SHADERC_LIB_DIR=/usr/lib64
+fi
+
 case "$backend" in
   hip)
     if [ -z "$rocm" ] && ! find_rocm; then
