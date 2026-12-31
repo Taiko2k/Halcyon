@@ -114,7 +114,18 @@ impl Importer {
         log::info!(
             "semaphore import: SYNC_FD binary={sync_file_import_ok}, OPAQUE_FD timeline={opaque_fd_timeline_ok}"
         );
-        let mut importer = Self {
+        let mut card = None;
+        if std::env::var_os("HALCYON_NO_EXPLICIT_SYNC").is_some_and(|v| !v.is_empty() && v != "0") {
+            log::info!("explicit sync with the desktop is off (HALCYON_NO_EXPLICIT_SYNC)");
+        } else if opaque_fd_timeline_ok {
+            let checked = super::syncobj::render_node(&vkc.instance, pdev)
+                .and_then(|card| super::syncobj::check(&vkc.instance, pdev, &card).map(|()| card));
+            match checked {
+                Ok(c) => card = Some(Arc::new(c)),
+                Err(e) => log::warn!("no explicit sync with the desktop, using implicit sync: {e:#}"),
+            }
+        }
+        Self {
             mem_props: vkc.memory_props,
             instance,
             pdev,
@@ -123,19 +134,8 @@ impl Importer {
             ext_mem_fd,
             ext_sem_fd,
             sync_file_import_ok,
-            card: None,
-        };
-        if std::env::var_os("HALCYON_NO_EXPLICIT_SYNC").is_some_and(|v| !v.is_empty() && v != "0") {
-            log::info!("explicit sync with the desktop is off (HALCYON_NO_EXPLICIT_SYNC)");
-        } else if opaque_fd_timeline_ok {
-            let checked = super::syncobj::render_node(&vkc.instance, pdev)
-                .and_then(|card| super::syncobj::check(&importer, &card, &vkc.device).map(|()| card));
-            match checked {
-                Ok(card) => importer.card = Some(Arc::new(card)),
-                Err(e) => log::warn!("no explicit sync with the desktop, using implicit sync: {e:#}"),
-            }
+            card,
         }
-        importer
     }
 
     /// DRM modifiers for `fmt` that we can import from a DMA-BUF and use as a
@@ -354,30 +354,9 @@ impl Importer {
         }
     }
 
-    /// Timeline semaphore aliasing a DRM syncobj (RADV/ANV: OPAQUE_FD == syncobj fd).
+    /// Only for the syncobjs of a stream that asked for explicit sync: `syncobj::check` passed.
     pub fn import_timeline(&self, fd: RawFd) -> Result<vk::Semaphore> {
-        unsafe {
-            let mut tci = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-            let sem = self
-                .device
-                .create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut tci), None)?;
-            let dup = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0);
-            if dup < 0 {
-                self.device.destroy_semaphore(sem, None);
-                bail!("dup failed: {}", std::io::Error::last_os_error());
-            }
-            if let Err(e) = self.ext_sem_fd.import_semaphore_fd(
-                &vk::ImportSemaphoreFdInfoKHR::default()
-                    .semaphore(sem)
-                    .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD)
-                    .fd(dup),
-            ) {
-                libc::close(dup);
-                self.device.destroy_semaphore(sem, None);
-                return Err(e).context("import syncobj timeline");
-            }
-            Ok(sem)
-        }
+        import_timeline(&self.device, &self.ext_sem_fd, fd)
     }
 
     /// Implicit sync: a binary semaphore (temporary SYNC_FD payload) that signals when the
@@ -493,6 +472,30 @@ impl Importer {
             );
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&after));
         }
+    }
+}
+
+/// Timeline semaphore aliasing a DRM syncobj (RADV/ANV: OPAQUE_FD == syncobj fd).
+pub fn import_timeline(device: &ash::Device, ext_sem_fd: &khr::external_semaphore_fd::Device, fd: RawFd) -> Result<vk::Semaphore> {
+    unsafe {
+        let mut tci = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let sem = device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut tci), None)?;
+        let dup = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0);
+        if dup < 0 {
+            device.destroy_semaphore(sem, None);
+            bail!("dup failed: {}", std::io::Error::last_os_error());
+        }
+        if let Err(e) = ext_sem_fd.import_semaphore_fd(
+            &vk::ImportSemaphoreFdInfoKHR::default()
+                .semaphore(sem)
+                .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD)
+                .fd(dup),
+        ) {
+            libc::close(dup);
+            device.destroy_semaphore(sem, None);
+            return Err(e).context("import syncobj timeline");
+        }
+        Ok(sem)
     }
 }
 
