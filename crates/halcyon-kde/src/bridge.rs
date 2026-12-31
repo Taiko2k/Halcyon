@@ -22,6 +22,7 @@ use crate::access::{Approvals, exe_of, test_trust};
 use crate::apps::Apps;
 use crate::geometry::{Rect, desktop_rect, fits_desktop, limits, monitor_size, near_size, settled};
 use crate::tray::{Choice, Tray};
+use crate::wheel::Wheel;
 use crate::wl::{self, Kwin, Output, Stream};
 
 pub const BUS: &str = "org.halcyon.Bridge";
@@ -403,6 +404,10 @@ pub struct Bridge {
     streams: HashMap<u32, WindowStream>,
     next_stream: u64,
 
+    /// For scrolling, where the system allows one.
+    wheel: Option<Wheel>,
+    /// KWin has found it.
+    wheel_known: bool,
     held: HashSet<Held>,
     typing: VecDeque<u32>,
     pointer: Option<VrPointer>,
@@ -450,6 +455,11 @@ impl Bridge {
         let now = Instant::now();
         let apps = Apps::load();
         let locked = lock_state(&bus);
+        // Now, so that KWin knows it by the time VR scrolls.
+        let wheel = Wheel::new()
+            .inspect(|w| log::info!("scrolling goes through a virtual wheel ({})", w.event()))
+            .inspect_err(|e| log::info!("no virtual wheel, so some apps may not scroll: {e:#}"))
+            .ok();
         Self {
             favourites: apps.favourites(),
             approvals: Approvals::new(&crate::access::config_dir()),
@@ -470,6 +480,7 @@ impl Bridge {
             saved: HashMap::new(), desktop: HashMap::new(), natural: HashMap::new(), keep: HashMap::new(), keep_until: now, restoring: HashMap::new(),
             last_shown: vec![], last_locked: vec![], pending_apps: HashMap::new(), opened_from: HashMap::new(), games: HashSet::new(),
             streams: HashMap::new(), next_stream: 1,
+            wheel, wheel_known: false,
             held: HashSet::new(), typing: VecDeque::new(), pointer: None, drag_up: false, pointer_waits: None, desk: None, desk_mouse: None,
             vr_input: None, vr_press: None, desk_input: None, desk_busy: false, quiet_until: now,
             text_sent: None, last_layout: String::new(), unused_since: now, quit: false,
@@ -950,7 +961,7 @@ impl Bridge {
                 }
                 if self.input_allowed() && self.pointer_waits.is_none() && self.pointer.is_some() && dx.is_finite() && dy.is_finite() {
                     self.note_vr_input(false);
-                    self.kwin.scroll(dx, dy);
+                    self.scroll(dx, dy);
                 }
             }
             "Key" => {
@@ -2312,6 +2323,23 @@ impl Bridge {
         allowed && self.held.insert(what)
     }
 
+    /// On the virtual wheel if KWin listens to it, else on KWin's fake input.
+    fn scroll(&mut self, dx: f64, dy: f64) {
+        if let Some(wheel) = &mut self.wheel {
+            self.wheel_known = self.wheel_known || input_devices(&self.bus).iter().any(|d| d == wheel.event());
+            if self.wheel_known {
+                match wheel.scroll(dx, dy) {
+                    Ok(()) => return,
+                    Err(e) => {
+                        log::warn!("the virtual wheel failed: {e}");
+                        self.wheel = None;
+                    }
+                }
+            }
+        }
+        self.kwin.scroll(dx, dy);
+    }
+
     fn release_held(&mut self) {
         for what in std::mem::take(&mut self.held) {
             match what {
@@ -2543,6 +2571,16 @@ pub fn name_owner(bus: &Connection, name: &str) -> Option<String> {
 fn caller_pid(bus: &Connection, name: &str) -> Result<u32> {
     let name = zbus::names::BusName::try_from(name)?;
     Ok(DBusProxy::new(bus)?.get_connection_unix_process_id(name)?)
+}
+
+/// The input devices KWin uses, by their names in /dev/input.
+fn input_devices(bus: &Connection) -> Vec<String> {
+    let get = || -> zbus::Result<Vec<String>> {
+        let reply = bus.call_method(Some("org.kde.KWin"), "/org/kde/KWin/InputDevice", Some("org.freedesktop.DBus.Properties"), "Get", &("org.kde.KWin.InputDeviceManager", "devicesSysNames"))?;
+        let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
+        Ok(value.try_into()?)
+    };
+    get().unwrap_or_default()
 }
 
 const LOCKER: &str = "org.freedesktop.ScreenSaver";
