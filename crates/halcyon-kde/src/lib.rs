@@ -6,5 +6,6 @@ pub mod apps;
 pub mod bridge;
 pub mod geometry;
 pub mod tray;
+pub mod wheel;
 pub mod wl;
 pub mod x11;
