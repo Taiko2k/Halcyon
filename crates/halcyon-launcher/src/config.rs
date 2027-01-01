@@ -11,17 +11,26 @@ use crate::parts::{read, write};
 pub enum Runtime {
     #[default]
     Monado,
+    /// Monado's streaming server, for a Quest or another standalone headset.
+    Wivrn,
     SteamVr,
 }
 
 impl Runtime {
-    pub const ALL: [Runtime; 2] = [Runtime::Monado, Runtime::SteamVr];
+    pub const ALL: [Runtime; 3] = [Runtime::Monado, Runtime::Wivrn, Runtime::SteamVr];
 
     pub fn name(self) -> &'static str {
         match self {
             Runtime::Monado => "Monado",
+            Runtime::Wivrn => "WiVRn",
             Runtime::SteamVr => "SteamVR",
         }
+    }
+
+    /// An OpenXR runtime of Monado's kind: it starts Envision's plugins, and xrizer or
+    /// OpenComposite run the SteamVR games.
+    pub fn openxr(self) -> bool {
+        matches!(self, Runtime::Monado | Runtime::Wivrn)
     }
 }
 

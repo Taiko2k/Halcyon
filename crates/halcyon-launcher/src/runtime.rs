@@ -1,4 +1,4 @@
-//! Starting and ending VR itself: Monado or SteamVR, and the plugins with it. While Monado runs, the
+//! Starting and ending VR itself: Monado, WiVRn or SteamVR, and the plugins with it. While Monado runs, the
 //! user's OpenXR and OpenVR settings lead to it; afterwards they are put back as they were, also
 //! when the launcher itself has ended in between: what was changed is noted in a file.
 
@@ -22,6 +22,8 @@ use crate::plugins::Plugin;
 const STARTS: Duration = Duration::from_secs(60);
 /// Steam may have to start, too.
 const STEAM: Duration = Duration::from_secs(120);
+/// WiVRn is ready when the headset has connected: the user puts it on and opens WiVRn there.
+const HEADSET: Duration = Duration::from_secs(300);
 /// It puts devices to sleep.
 const ENDS: Duration = Duration::from_secs(15);
 const PLUGIN_ENDS: Duration = Duration::from_secs(5);
@@ -31,7 +33,13 @@ const PRINT: &str = "XRT_COMPOSITOR_PRINT_MODES";
 /// The runtime that is up, the one that Halcyon would choose first.
 pub fn running() -> Option<Runtime> {
     let up = |name| !processes(name).is_empty();
-    if up("monado-service") { Some(Runtime::Monado) } else { up("vrserver").then_some(Runtime::SteamVr) }
+    if up("monado-service") {
+        Some(Runtime::Monado)
+    } else if up("wivrn-server") {
+        Some(Runtime::Wivrn)
+    } else {
+        up("vrserver").then_some(Runtime::SteamVr)
+    }
 }
 
 /// Where Monado is.
@@ -55,6 +63,26 @@ pub fn monado(data: &Path) -> Option<Monado> {
         let prefix = bin.parent()?;
         let manifest = [prefix, Path::new("/usr/local"), Path::new("/usr")].iter().map(|p| p.join("share/openxr/1/openxr_monado.json")).find(|m| m.is_file())?;
         service.is_file().then_some(Monado { service, manifest })
+    })
+}
+
+/// Where WiVRn's server is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wivrn {
+    pub server: PathBuf,
+    pub manifest: PathBuf,
+}
+
+/// The system's.
+pub fn wivrn() -> Option<Wivrn> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut places: Vec<_> = std::env::split_paths(&path).collect();
+    places.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    places.iter().find_map(|bin| {
+        let server = bin.join("wivrn-server");
+        let prefix = bin.parent()?;
+        let manifest = [prefix, Path::new("/usr/local"), Path::new("/usr")].iter().map(|p| p.join("share/openxr/1/openxr_wivrn.json")).find(|m| m.is_file())?;
+        server.is_file().then_some(Wivrn { server, manifest })
     })
 }
 
@@ -246,7 +274,16 @@ impl Session {
     }
 
     pub fn log(&self) -> PathBuf {
-        self.state.join("monado.log")
+        self.log_of(self.runtime())
+    }
+
+    fn log_of(&self, runtime: Runtime) -> PathBuf {
+        self.state.join(if runtime == Runtime::Wivrn { "wivrn.log" } else { "monado.log" })
+    }
+
+    /// Where WiVRn waits for OpenXR programs once a headset has connected.
+    fn wivrn_socket(&self) -> PathBuf {
+        self.socket.with_file_name("wivrn/comp_ipc")
     }
 
     fn main(&self) -> Option<Proc> {
@@ -290,7 +327,7 @@ impl Session {
 
     /// What was started here last.
     pub fn runtime(&self) -> Runtime {
-        if self.note["runtime"] == Runtime::SteamVr.name() { Runtime::SteamVr } else { Runtime::Monado }
+        Runtime::ALL.into_iter().find(|r| self.note["runtime"] == r.name()).unwrap_or_default()
     }
 
     fn changed(&self) -> bool {
@@ -305,9 +342,9 @@ impl Session {
         self.config.join("openvr/openvrpaths.vrpath")
     }
 
-    fn point_openxr(&mut self, monado: &Monado) -> Result<(), String> {
+    fn point_openxr(&mut self, runtime: Runtime, to: &Path) -> Result<(), String> {
         let file = self.openxr_file();
-        let ours = manifest(&monado.manifest).ok_or("Monado's OpenXR manifest can't be read")?;
+        let ours = manifest(to).ok_or_else(|| format!("{}'s OpenXR manifest can't be read", runtime.name()))?;
         let before = match (fs::read_link(&file), fs::read_to_string(&file)) {
             (Ok(to), _) => json!({"link": to}),
             (_, Ok(text)) => json!({"text": text}),
@@ -378,6 +415,7 @@ impl Session {
         self.stop(&[]);
         let done = match config.runtime {
             Runtime::Monado => self.launch_monado(config, child),
+            Runtime::Wivrn => self.launch_wivrn(config, child),
             Runtime::SteamVr => self.launch_steamvr(child),
         };
         if done.is_err() {
@@ -395,7 +433,7 @@ impl Session {
         let _ = fs::remove_file(&self.socket);
         let there = OpenVr::ALL.map(|o| openvr(o, &self.data));
         let which = chosen(config, [there[0].is_some(), there[1].is_some()]);
-        self.point_openxr(&monado)?;
+        self.point_openxr(Runtime::Monado, &monado.manifest)?;
         self.point_openvr(there[OpenVr::ALL.iter().position(|o| *o == which).unwrap_or(0)].as_deref())?;
 
         let with = config.environment();
@@ -428,6 +466,42 @@ impl Session {
             }
             if Instant::now() > end {
                 return Err(format!("Monado doesn't get ready\nLog: {}", self.log().display()));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    fn launch_wivrn(&mut self, config: &Config, child: impl Fn(Child)) -> Result<(), String> {
+        let wivrn = wivrn().ok_or("WiVRn isn't installed")?;
+        let socket = self.wivrn_socket();
+        if listened(&socket) {
+            return Err("Another WiVRn runs already, perhaps systemd's wivrn.service".into());
+        }
+        let there = OpenVr::ALL.map(|o| openvr(o, &self.data));
+        let which = chosen(config, [there[0].is_some(), there[1].is_some()]);
+        // The launcher sets it, and puts it back afterwards, so WiVRn must leave it alone.
+        self.point_openxr(Runtime::Wivrn, &wivrn.manifest)?;
+        self.point_openvr(there[OpenVr::ALL.iter().position(|o| *o == which).unwrap_or(0)].as_deref())?;
+
+        let mut c = Command::new(&wivrn.server);
+        c.arg("--no-manage-active-runtime").env_remove("GSK_RENDERER");
+        self.note["runtime"] = Runtime::Wivrn.name().into();
+        let started = self.spawn(&mut c, &self.log()).map_err(|e| format!("WiVRn can't be started: {e}"))?;
+        let process = Proc::of(started.id() as i32);
+        self.note["process"] = process.map_or(Value::Null, Proc::to_json);
+        child(started);
+        self.keep()?;
+        let end = Instant::now() + HEADSET;
+        while !listened(&socket) {
+            if !process.is_some_and(Proc::lives) {
+                return Err(self.why());
+            }
+            if STOP.load(Ordering::SeqCst) {
+                return Err(STOPPED.into());
+            }
+            if Instant::now() > end {
+                return Err(format!("No headset has connected to WiVRn. Open WiVRn on the headset and choose this computer.\nLog: {}", self.log().display()));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -478,13 +552,19 @@ impl Session {
         c.process_group(0).stdin(Stdio::null()).stdout(to.try_clone()?).stderr(to).spawn()
     }
 
-    /// Why Monado has ended, for the user.
+    /// Why Monado or WiVRn has ended, for the user.
     pub fn why(&self) -> String {
-        let log = fs::read(self.log()).unwrap_or_default();
+        self.why_of(self.runtime())
+    }
+
+    /// The same, after what was noted about it is gone.
+    pub fn why_of(&self, runtime: Runtime) -> String {
+        let (name, file) = (runtime.name(), self.log_of(runtime));
+        let log = fs::read(&file).unwrap_or_default();
         let log = String::from_utf8_lossy(&log);
         let said = log.lines().rev().find_map(|l| Some(l.trim_start().strip_prefix("ERROR")?.trim())).filter(|l| !l.is_empty());
-        let what = said.map_or("Monado stopped unexpectedly".into(), |l| format!("Monado stopped: {}", l.chars().take(200).collect::<String>()));
-        format!("{what}\nLog: {}", self.log().display())
+        let what = said.map_or(format!("{name} stopped unexpectedly"), |l| format!("{name} stopped: {}", l.chars().take(200).collect::<String>()));
+        format!("{what}\nLog: {}", file.display())
     }
 
     pub fn start_plugin(&mut self, plugin: &Plugin, child: impl Fn(Child)) -> Result<(), String> {
@@ -525,7 +605,8 @@ impl Session {
                     m.end(false, ENDS);
                 }
             }
-            p.end(false, ENDS);
+            // WiVRn serves each headset connection from a process of its own.
+            p.end(self.runtime() == Runtime::Wivrn, ENDS);
         }
         if main.is_none() && !self.changed() {
             return;
@@ -575,21 +656,21 @@ mod tests {
         let (dir, mut s) = session("openxr");
         let (m, file) = (a_monado(&dir), s.openxr_file());
         // There was none.
-        s.point_openxr(&m).unwrap();
+        s.point_openxr(Runtime::Monado, &m.manifest).unwrap();
         assert_eq!(read(&file).unwrap()["runtime"]["library_path"], json!(dir.join("usr/lib/libopenxr_monado.so")));
         s.stop(&[]);
         assert!(!file.exists());
         // A link stays a link, and what it leads to stays as it is, also over a crash.
         fs::write(dir.join("other.json"), "other").unwrap();
         symlink(dir.join("other.json"), &file).unwrap();
-        s.point_openxr(&m).unwrap();
+        s.point_openxr(Runtime::Monado, &m.manifest).unwrap();
         assert!(fs::read_link(&file).is_err());
         let mut s = again(&dir);
         assert_eq!(s.tidy(&[]), None, "nothing of ours has ended");
         assert_eq!(fs::read_link(&file).unwrap(), dir.join("other.json"));
         assert_eq!(fs::read_to_string(&file).unwrap(), "other");
         // What somebody else has written since is theirs.
-        s.point_openxr(&m).unwrap();
+        s.point_openxr(Runtime::Monado, &m.manifest).unwrap();
         fs::write(&file, "theirs").unwrap();
         s.stop(&[]);
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");

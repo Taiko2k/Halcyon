@@ -27,11 +27,12 @@ if [ ! -f "$AGENT" ]; then
     say "note: the agent module is not built, so no transcript widget or bubbles (run $ROOT/tools/build-host.sh)"
 fi
 # Which OpenXR runtime, unless the caller said: the user's active one if that is Monado (one that
-# Envision built is only found that way), then the system's Monado. Else the OpenXR loader decides.
+# Envision built is only found that way) or WiVRn, then the system's Monado. Else the OpenXR loader
+# decides.
 if [ -z "${XR_RUNTIME_JSON:-}" ]; then
     unset XR_RUNTIME_JSON
     ACTIVE="${XDG_CONFIG_HOME:-$HOME/.config}/openxr/1/active_runtime.json"
-    if grep -qi monado "$ACTIVE" 2>/dev/null; then
+    if grep -qiE 'monado|wivrn' "$ACTIVE" 2>/dev/null; then
         export XR_RUNTIME_JSON="$ACTIVE"
     else
         for f in /usr/share/openxr/1/openxr_monado.json /usr/local/share/openxr/1/openxr_monado.json; do
