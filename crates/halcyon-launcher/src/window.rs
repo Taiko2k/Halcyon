@@ -855,7 +855,7 @@ mod tests {
         View {
             vr,
             config: Config::default(),
-            there: There { monado: true, steamvr: true, openvr: [true; 2] },
+            there: There { monado: true, wivrn: true, steamvr: true, openvr: [true; 2] },
             notice: None,
             deviceless: false,
             devices: vec![],

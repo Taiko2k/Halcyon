@@ -166,6 +166,7 @@ impl View {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct There {
     pub monado: bool,
+    pub wivrn: bool,
     pub steamvr: bool,
     /// As in [`OpenVr::ALL`].
     pub openvr: [bool; 2],
@@ -175,6 +176,7 @@ impl There {
     pub fn has(self, runtime: Runtime) -> bool {
         match runtime {
             Runtime::Monado => self.monado,
+            Runtime::Wivrn => self.wivrn,
             Runtime::SteamVr => self.steamvr,
         }
     }
@@ -464,6 +466,7 @@ impl App {
         let all = parts::all().into_iter().map(|p| (p, parts.look(p))).collect();
         let there = There {
             monado: runtime::monado(&self.shared).is_some(),
+            wivrn: runtime::wivrn().is_some(),
             steamvr: runtime::steamvr(&self.home, &self.shared),
             openvr: OpenVr::ALL.map(|o| runtime::openvr(o, &self.shared).is_some()),
         };
@@ -547,7 +550,7 @@ impl App {
         let ended = s.tidy(&self.after(s));
         s.learn();
         // SteamVR has its own ways to say so, and to be ended.
-        let why = (ended == Some(Runtime::Monado)).then(|| s.why());
+        let why = ended.filter(|r| r.openxr()).map(|r| s.why_of(r));
         self.publish(s);
         if why.is_some() {
             self.set(|n| n.trouble = why.filter(|_| n.runtime.is_none()));
@@ -637,7 +640,7 @@ impl App {
             let bridge = n.parts.get(&parts::bridge()).map_or(State::None, |l| l.state);
             // SteamVR starts Halcyon by itself then, or is not to; and its overlays.
             let own = config.runtime == Runtime::SteamVr && n.registered().is_some();
-            (bridge, own, if config.runtime == Runtime::Monado { n.plugins.clone() } else { Vec::new() })
+            (bridge, own, if config.runtime.openxr() { n.plugins.clone() } else { Vec::new() })
         };
         for p in found.iter().filter(|p| p.there && !p.after && config.has(&p.id)) {
             if let Err(why) = s.start_plugin(p, wait_for) {
@@ -653,7 +656,7 @@ impl App {
 
     /// What starts when VR has ended.
     fn after(&self, s: &Session) -> Vec<Plugin> {
-        if s.runtime() != Runtime::Monado {
+        if !s.runtime().openxr() {
             return Vec::new();
         }
         let n = self.now.lock().unwrap();
@@ -719,7 +722,7 @@ impl App {
         let Some(p) = n.plugins.into_iter().find(|p| p.id == id && p.there) else { return };
         if !on {
             self.work(None, move |_, s| { s.stop_plugin(&id); Ok(()) });
-        } else if n.runtime == Some(Runtime::Monado) && !p.after {
+        } else if n.runtime.is_some_and(Runtime::openxr) && !p.after {
             self.work(None, move |me, s| {
                 if let Err(why) = s.start_plugin(&p, wait_for) {
                     me.set(|n| drop(n.troubles.insert(p.id.clone(), why)));
@@ -795,7 +798,7 @@ pub fn act(what: Act) {
         }
         Act::OpenVr(o) => {
             app.choose(|c| c.openvr = Some(o));
-            let ours = app.now.lock().unwrap().started.as_ref().is_some_and(|s| s.runtime == Runtime::Monado);
+            let ours = app.now.lock().unwrap().started.as_ref().is_some_and(|s| s.runtime.openxr());
             // Games look at it when they start, so it is right for the next one.
             if ours {
                 app.work(None, move |me, s| s.point_openvr(runtime::openvr(o, &me.shared).as_deref()));
@@ -1094,7 +1097,7 @@ pub fn run(hidden: bool, places: Places, socket: &std::path::Path, token: Option
 mod tests {
     use super::*;
 
-    const ALL: There = There { monado: true, steamvr: true, openvr: [true; 2] };
+    const ALL: There = There { monado: true, wivrn: true, steamvr: true, openvr: [true; 2] };
 
     fn now(bridge: State, runtime: Option<Runtime>) -> Now {
         Now { runtime, there: ALL, parts: [(parts::bridge(), Look { state: bridge, ..Look::default() })].into(), ..Now::default() }
