@@ -563,6 +563,7 @@ fn run_inner(
     let mut sky_retry = Instant::now();
     let mut cinema_fade = 0.0_f32;
     let mut visible = !steamvr;
+    let mut was_visible = visible;
     let mut running = rt.is_none();
     let mut focused = rt.is_none();
     let mut exit_requested = false;
@@ -1077,7 +1078,8 @@ fn run_inner(
         if !focused {
             sys_button.cancel();
         }
-        let shortcut_on = settings.effective().screenshot_shortcut;
+        // Hidden, there is nothing to take a picture of: the press shows the dashboard at once.
+        let shortcut_on = visible && settings.effective().screenshot_shortcut;
         for ev in &input_events {
             if let InputEvent::Menu { hand, pressed } = *ev {
                 let out = if pressed { sys_button.press(hand, now_i, shortcut_on) } else { sys_button.release(hand) };
@@ -2458,7 +2460,7 @@ fn run_inner(
             }
             for h in 0..2 {
                 // The right one scrolls the preview in the middle wherever it points.
-                let preview = preview_panel.filter(|_| h == 1 && files.enlarged() && grip_panel[h].is_none() && files.held_ahead(h).is_none());
+                let preview = preview_panel.filter(|_| h == 1 && panels_on && files.enlarged() && grip_panel[h].is_none() && files.held_ahead(h).is_none());
                 let Some((k, xy)) = mhit[h].map(|m| (m.0, m.1)).or(preview.map(|k| (k, (-1.0, -1.0)))) else { continue };
                 if win_grab.holding(h) || swing.is_some_and(|s| s.hand == h) {
                     continue;
@@ -2654,6 +2656,11 @@ fn run_inner(
                 let (t, wid, label) = if hand == 1 { capture_dictation(hand) } else { capture_press(hand) };
                 press_target[hand] = t;
                 let on_window = windows_on && pressed_by.is_none() && !matches!(press_target[hand], Target::Nothing);
+                // With the dashboard hidden the buttons are the game's, except on what is still there
+                // (a pinned window, the video in the middle).
+                if !visible && !on_window {
+                    continue;
+                }
                 if hand == 1 {
                     // The voice gesture may follow: freeze what the user is looking/pointing at.
                     let id = ctx.snapshot("B press");
@@ -2666,11 +2673,13 @@ fn run_inner(
             }
             actions.extend(out.into_iter().map(|a| (hand, a)));
         }
+        // Hiding the dashboard ends what a button is held for: a recording, the play-space grab.
+        let just_hidden = std::mem::replace(&mut was_visible, visible) && !visible;
         for (h, g) in gestures.iter_mut().enumerate() {
             let mut out = Vec::new();
-            // The agent voice shortcut (double-tap and hold B) only works with the dashboard open.
-            g.set_agent_enabled(visible);
-            if !focused || dragging_keyboard[h] {
+            // Dictation and the agent only listen with the dashboard open.
+            g.set_voice_enabled(visible);
+            if !focused || just_hidden || dragging_keyboard[h] {
                 g.cancel(&mut out);
             } else {
                 g.update(now_i, &mut out);

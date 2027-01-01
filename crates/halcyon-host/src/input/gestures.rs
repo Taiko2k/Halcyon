@@ -6,8 +6,9 @@
 //! Right hand (B):
 //! - tap: right click, fired [`DOUBLE_TAP`] after release once no second tap followed;
 //! - hold (longer than [`HOLD`]): dictate start / stop on release;
-//! - double-tap and hold: talk to the active agent, start / stop on release (only while the
-//!   dashboard is open: otherwise the hold is ignored, see [`Recogniser::set_agent_enabled`]);
+//! - double-tap and hold: talk to the active agent, start / stop on release;
+//! - both holds only record while the dashboard is open: otherwise they are ignored, see
+//!   [`Recogniser::set_voice_enabled`];
 //! - a quick double tap is an action of its own: it chooses the agent whose orb is under the laser,
 //!   and counts as one right click anywhere else.
 //!
@@ -47,7 +48,7 @@ enum St {
     Pressed2(Instant),
     Dictating,
     Agent,
-    /// A double-tap-and-hold while the agent gesture is off: nothing until release.
+    /// A hold while the voice gestures are off: nothing until release.
     Ignored,
     RightHeld,
     Grabbing,
@@ -57,21 +58,21 @@ enum St {
 #[derive(Debug, Clone, Copy)]
 pub struct Recogniser {
     right_hand: bool,
-    agent_enabled: bool,
+    voice_enabled: bool,
     st: St,
 }
 
 impl Recogniser {
     /// `hand`: 0 = left (Y), 1 = right (B).
     pub fn new(hand: usize) -> Self {
-        Self { right_hand: hand == 1, agent_enabled: true, st: St::Idle }
+        Self { right_hand: hand == 1, voice_enabled: true, st: St::Idle }
     }
 
-    /// Whether double-tap-and-hold starts the agent (the app turns it off while the dashboard
-    /// is closed). Only affects holds that complete while it is off; a running agent recording
-    /// still stops on release.
-    pub fn set_agent_enabled(&mut self, enabled: bool) {
-        self.agent_enabled = enabled;
+    /// Whether the holds start dictation and the agent (the app turns them off while the
+    /// dashboard is hidden). Only affects holds that complete while they are off; a running
+    /// recording still stops on release.
+    pub fn set_voice_enabled(&mut self, enabled: bool) {
+        self.voice_enabled = enabled;
     }
 
     pub fn press(&mut self, now: Instant, on_window: bool, out: &mut Vec<Action>) {
@@ -127,11 +128,15 @@ impl Recogniser {
     pub fn update(&mut self, now: Instant, out: &mut Vec<Action>) {
         self.st = match self.st {
             St::Pressed1(t) if self.right_hand && now.duration_since(t) > HOLD => {
-                out.push(Action::DictateStart);
-                St::Dictating
+                if self.voice_enabled {
+                    out.push(Action::DictateStart);
+                    St::Dictating
+                } else {
+                    St::Ignored
+                }
             }
             St::Pressed2(t) if now.duration_since(t) > HOLD => {
-                if self.agent_enabled {
+                if self.voice_enabled {
                     out.push(Action::AgentStart);
                     St::Agent
                 } else {
@@ -208,11 +213,11 @@ mod tests {
     }
 
     #[test]
-    fn agent_hold_is_ignored_while_disabled_and_dictation_still_works() {
+    fn voice_holds_are_ignored_while_disabled_and_taps_still_work() {
         let t0 = Instant::now();
         let mut out = Vec::new();
         let mut r = Recogniser::new(1);
-        r.set_agent_enabled(false);
+        r.set_voice_enabled(false);
         // Double tap and hold: nothing at all, not even a right click.
         r.press(t0, false, &mut out);
         r.release(ms(t0, 80), &mut out);
@@ -221,7 +226,7 @@ mod tests {
         r.release(ms(t0, 2000), &mut out);
         r.update(ms(t0, 3000), &mut out);
         assert!(out.is_empty(), "{out:?}");
-        // A single hold still dictates; a quick double tap is still one right click.
+        // A single hold: nothing either. A quick double tap is still one right click.
         r.press(ms(t0, 4000), false, &mut out);
         r.update(ms(t0, 4400), &mut out);
         r.release(ms(t0, 5000), &mut out);
@@ -229,16 +234,19 @@ mod tests {
         r.release(ms(t0, 6080), &mut out);
         r.press(ms(t0, 6200), false, &mut out);
         r.release(ms(t0, 6280), &mut out);
-        assert_eq!(out, [Action::DictateStart, Action::DictateStop, Action::DoubleTap]);
+        assert_eq!(out, [Action::DoubleTap]);
         out.clear();
-        // Enabled again (dashboard opened): the agent gesture works.
-        r.set_agent_enabled(true);
+        // Enabled again (dashboard opened): both work.
+        r.set_voice_enabled(true);
         r.press(ms(t0, 8000), false, &mut out);
         r.release(ms(t0, 8080), &mut out);
         r.press(ms(t0, 8200), false, &mut out);
         r.update(ms(t0, 8600), &mut out);
         r.release(ms(t0, 9000), &mut out);
-        assert_eq!(out, [Action::AgentStart, Action::AgentStop]);
+        r.press(ms(t0, 10000), false, &mut out);
+        r.update(ms(t0, 10400), &mut out);
+        r.release(ms(t0, 11000), &mut out);
+        assert_eq!(out, [Action::AgentStart, Action::AgentStop, Action::DictateStart, Action::DictateStop]);
     }
 
     #[test]

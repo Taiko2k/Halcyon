@@ -138,6 +138,9 @@ Real run: `tools/halcyon-host-run.sh` (add `--fake-agent` to avoid spending usag
   on the window. The game keeps its controls all the while, also with "Block game input" on: is that right, or
   does a click in the window do too much in the game? With the dashboard shown nothing changes. Press the pin again:
   hidden, the window is gone. Also on SteamVR. (`tools/window-test.py pin` does this without a headset.)
+- [ ] **Shortcuts while hidden.** Hide the dashboard, at home and in a game: holding B, double-tap and hold B, double-tap
+  and hold Y do nothing, also on a pinned window, where a tap of B is still a right click. The system button shows the
+  dashboard as it goes down. Hide it while dictating: the recording ends there.
 - [ ] **Microphone boost.** Settings, Audio, VR profile: the three dots on a microphone open a Boost slider, 0 to +30 dB.
   The voice gets louder in a recorder or a game, only from that microphone. It is gone after Halcyon exits
   (`pw-dump`: the node's `volume` is 1.0 again) and back after the next start, and also after unplugging the
