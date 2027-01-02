@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn what_is_told_fits_beside_the_buttons() {
         let mut look = Look::new();
-        for line in ["Summoning, 1000 to go", "Choosing albums", "1000 records here", "No more albums to come", "Tauon didn't do that"] {
+        for line in ["Summoning, 1000 to go", "Choosing albums", "1000 records here", "No more albums to come", "1000 is the most", "Tauon didn't do that"] {
             assert!(look.width(line, 13.5, 600) < 166.0, "{line}: {}", look.width(line, 13.5, 600));
         }
     }

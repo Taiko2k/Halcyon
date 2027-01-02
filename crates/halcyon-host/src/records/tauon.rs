@@ -25,13 +25,15 @@ const COVER_THREADS: usize = 2;
 /// An album with more tracks ends there.
 const MOST_SONGS: usize = 300;
 
-/// Artist and title, in small letters.
-pub type Which = (String, String);
+/// Artist, title and the name of its folder, in small letters.
+pub type Which = (String, String, String);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Album {
     pub title: String,
     pub artist: String,
+    /// The name of the one its first track is in, if it is a file.
+    pub folder: String,
     pub playlist: String,
     /// Of its first track in the playlist, and that track.
     pub position: i64,
@@ -41,11 +43,11 @@ pub struct Album {
 impl Album {
     /// The same album in another playlist is the same.
     pub fn key(&self) -> Which {
-        (self.artist.to_lowercase(), self.title.to_lowercase())
+        (self.artist.to_lowercase(), self.title.to_lowercase(), self.folder.to_lowercase())
     }
 
     pub fn is(&self, artist: &str, title: &str) -> bool {
-        self.key() == (artist.to_lowercase(), title.to_lowercase())
+        self.artist.to_lowercase() == artist.to_lowercase() && self.title.to_lowercase() == title.to_lowercase()
     }
 }
 
@@ -296,6 +298,8 @@ struct Track {
     album_id: i64,
     #[serde(deserialize_with = "lenient")]
     track_number: String,
+    #[serde(deserialize_with = "lenient")]
+    path: String,
 }
 
 impl Track {
@@ -305,7 +309,8 @@ impl Track {
 
     fn album(&self, playlist: &str) -> Album {
         let artist = if self.album_artist.is_empty() { &self.artist } else { &self.album_artist };
-        Album { title: self.album.clone(), artist: artist.clone(), playlist: playlist.into(), position: self.position, track: self.id }
+        let folder = self.path.rsplit(['/', '\\']).nth(1).unwrap_or_default();
+        Album { title: self.album.clone(), artist: artist.clone(), folder: folder.into(), playlist: playlist.into(), position: self.position, track: self.id }
     }
 }
 
@@ -693,7 +698,7 @@ pub(crate) mod fake {
     fn track(id: i64, position: i64) -> String {
         let (n, k) = (id % 10000, id / 10000);
         let title = if k == 0 { format!("Track {n}") } else { format!("Track {n}, part {}", k + 1) };
-        format!(r#"{{"title":"{title}","artist":"Someone {n}","album":"Album {n}","album_artist":"Artist {n}","duration":200000,"id":{id},"position":{position},"album_id":{n},"track_number":"{}","can_download":true,"has_lyrics":false}}"#, k + 1)
+        format!(r#"{{"title":"{title}","artist":"Someone {n}","album":"Album {n}","album_artist":"Artist {n}","duration":200000,"id":{id},"position":{position},"album_id":{n},"path":"/music/Artist {n}/Album {n}/{k}.flac","track_number":"{}","can_download":true,"has_lyrics":false}}"#, k + 1)
     }
 
     fn id_at(position: i64) -> i64 {
@@ -836,6 +841,19 @@ mod tests {
             (got.len() == 2).then_some(())
         });
         assert_eq!(got, HashMap::from([(5, Some(64)), (6, None)]));
+    }
+
+    #[test]
+    fn an_album_is_the_same_by_artist_title_and_folder() {
+        let a = |album_artist: &str, artist: &str, path: &str, playlist: &str| {
+            Track { album_artist: album_artist.into(), artist: artist.into(), album: "Night".into(), path: path.into(), ..Default::default() }.album(playlist)
+        };
+        let one = a("Otto Vale", "", "/music/Night/01.flac", "11");
+        // In another playlist, where it begins with another track.
+        assert_eq!(one.key(), a("otto vale", "Someone", "/music/Night/04.flac", "22").key());
+        assert_ne!(one.key(), a("Otto Vale", "", "/music/Night (live)/01.flac", "11").key());
+        assert_ne!(one.key(), a("Another", "", "/music/Night/01.flac", "11").key());
+        assert_eq!((a("x", "", r"C:\music\Night\1.mp3", "1").folder, a("x", "", "", "1").folder), ("Night".into(), String::new()));
     }
 
     #[test]

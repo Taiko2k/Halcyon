@@ -245,7 +245,7 @@ mod tests {
         let told = r.files.agent_call("describe", &json!({ "id": id }), head).unwrap();
         assert!(told.contains("found: Album 7") && told.contains("Summon a record"), "{told}");
         // A record is aimed at, gripped, and let go like anything else.
-        let to = r.files.records.aim_point(5).unwrap();
+        let to = r.files.records.sent_for().unwrap();
         let from = to + Vec3::new(0.1, 0.0, 0.5);
         let at = (from, Quat::from_rotation_arc(Vec3::NEG_Z, (to - from).normalize()));
         assert!(r.files.point(1, at, 5.0).is_some_and(|p| (0.3..0.7).contains(&p.distance)));

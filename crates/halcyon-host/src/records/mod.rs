@@ -24,10 +24,8 @@ use tauon::{Album, Key, Link, Now, Tauon, Told, Which};
 
 type Pose = (Vec3, Quat);
 
-/// So many can be there; the oldest go when more come.
+/// So many can be there. Then no more can be summoned.
 pub const MOST: usize = 1000;
-/// And so many can wait to fall.
-const QUEUE: usize = 10_000;
 /// The side of a cover in the pile, and in the hand, px.
 pub const SMALL: u32 = 256;
 const LARGE: u32 = 1024;
@@ -35,8 +33,8 @@ const LARGE: u32 = 1024;
 /// They fall from this far above the floor, m, already this fast, m/s.
 const SKY: f32 = 7.0;
 const FALLS: f32 = 1.0;
-/// One comes after the other in this time, s, while no more than `FEW` wait; the more wait, the
-/// faster they come, down to `LEAST`.
+/// One comes after the other in this time, s, when no more than `FEW` are to come; the more there
+/// were to begin with, the faster all of them come, down to `LEAST`.
 const PAUSE: f64 = 0.09;
 const FEW: f64 = 100.0;
 const LEAST: f64 = 0.012;
@@ -122,6 +120,8 @@ pub struct Records {
     all: BTreeMap<u32, Record>,
     next: u32,
     waiting: VecDeque<Album>,
+    /// The most that waited since there were none: they set the pace up to the last one.
+    most: usize,
     /// Requests that Tauon has not answered.
     drawing: usize,
     /// So many of their answers are not wanted any more.
@@ -169,6 +169,7 @@ impl Records {
             all: BTreeMap::new(),
             next: 1,
             waiting: VecDeque::new(),
+            most: 0,
             drawing: 0,
             dropped: 0,
             due: 0.0,
@@ -262,12 +263,22 @@ impl Records {
 
     /// Random ones, of this playlist or of all.
     pub fn summon(&mut self, count: usize, playlist: Option<String>) {
-        let room = QUEUE.saturating_sub(self.waiting.len());
+        let room = self.room();
         if let (Some(t), Link::Here(_)) = (&self.tauon, &self.link) {
+            // None goes to make room: it could come again, and that would never end.
+            if room == 0 {
+                self.problem = Some((format!("{MOST} is the most"), self.now + 5.0));
+                return;
+            }
             self.drawing += 1;
             t.draw(count.min(room), playlist, self.there());
         }
         self.place_pile();
+    }
+
+    /// So many more can come.
+    fn room(&self) -> usize {
+        MOST.saturating_sub(self.all.values().filter(|r| r.body.real()).count() + self.waiting.len())
     }
 
     /// The albums that lie there or wait.
@@ -485,8 +496,8 @@ impl Records {
                     self.problem = Some(("There are no albums there".into(), self.now + 5.0));
                 }
                 // Another request can have brought one meanwhile.
-                let there = self.there();
-                self.waiting.extend(all.into_iter().filter(|a| !there.contains(&a.key())));
+                let (there, room) = (self.there(), self.room());
+                self.waiting.extend(all.into_iter().filter(|a| !there.contains(&a.key())).take(room));
             }
             Told::Found { number, album } => {
                 let Some((_, words)) = self.asked.take_if(|a| a.0 == number) else { return };
@@ -531,8 +542,9 @@ impl Records {
     fn drop_waiting(&mut self) {
         // After a pause it doesn't make up for the time.
         self.due = self.due.max(self.now - 0.1);
+        self.most = if self.waiting.is_empty() { 0 } else { self.most.max(self.waiting.len()) };
         while self.now >= self.due && !self.waiting.is_empty() {
-            self.due += pause(self.waiting.len());
+            self.due += pause(self.most);
             let album = self.waiting.pop_front().unwrap();
             self.fall(album);
         }
@@ -543,9 +555,21 @@ impl Records {
         self.all.values_mut().filter(|r| r.waits.is_some()).for_each(|r| r.waits = Some(self.now));
         let ahead = (self.look * Vec3::NEG_Z).with_y(0.0).normalize_or(Vec3::NEG_Z);
         let to = self.eye + ahead * 0.8 + ahead.cross(Vec3::Y) * 0.44 - Vec3::Y * 0.2;
-        let id = self.add(album, to + Vec3::Y * 1.5, facing(to, self.eye));
+        // One that is there already comes itself.
+        self.waiting.retain(|a| a.key() != album.key());
+        let there = self.all.iter().find(|(_, r)| r.body.real() && r.album.key() == album.key()).map(|(id, r)| (*id, r.body.holder()));
+        let id = match there {
+            Some((_, Some(_))) => return,
+            Some((id, None)) => {
+                if let Some(run) = &mut self.runner {
+                    run.hold(id);
+                }
+                id
+            }
+            None => self.add(album, to + Vec3::Y * 1.5, facing(to, self.eye)),
+        };
         let r = self.all.get_mut(&id).unwrap();
-        (r.body.state, r.waits) = (State::Arriving { to }, Some(self.now + WAITS));
+        (r.body.state, r.waits, r.ring) = (State::Arriving { to }, Some(self.now + WAITS), None);
     }
 
     /// One comes from the sky.
@@ -586,6 +610,12 @@ impl Records {
     }
 
     // ---- the tracks of a held one
+
+    /// Where the one is that an agent has sent for.
+    #[cfg(test)]
+    pub fn sent_for(&self) -> Option<Vec3> {
+        self.all.values().find(|r| r.waits.is_some()).map(|r| r.body.pos)
+    }
 
     /// What plays, or pauses.
     fn track(&self) -> Option<i64> {
@@ -843,7 +873,7 @@ fn plays(n: &Now, a: &Album) -> bool {
     a.is(&n.album_artist, &n.album)
 }
 
-/// How long until the next one, with so many to come, s.
+/// From one to the next, of so many, s.
 fn pause(waiting: usize) -> f64 {
     (PAUSE * (FEW / waiting.max(1) as f64).min(1.0)).max(LEAST)
 }
@@ -1153,6 +1183,12 @@ mod tests {
         g.until(|r| r.asked.is_none());
         assert!(g.r.answer().starts_with("no album like nothing"));
         assert_eq!(g.r.all.len(), 1);
+        // Asked for again, the same record comes back.
+        g.r.summon_album("Album 17 by Artist 17").unwrap();
+        g.until(|r| r.asked.is_none());
+        (0..200).for_each(|_| g.frame());
+        let r = g.r.all.values().next().unwrap();
+        assert!(g.r.all.len() == 1 && r.body.pos.y > 1.3 && r.waits.is_some(), "{}", r.body.pos);
     }
 
     #[test]
@@ -1167,9 +1203,13 @@ mod tests {
             g.r.summon(100, None);
         }
         g.until(|r| r.waiting.is_empty() && r.drawing == 0 && r.all.len() >= MOST);
-        g.until(|r| r.all.values().filter(|r| r.body.real()).count() <= MOST);
-        // The oldest went.
-        assert!(!g.r.all.contains_key(&1) || !g.r.all[&1].body.real());
+        // No more come, and none goes for another one.
+        let all = g.r.there();
+        assert!(g.r.all.len() == MOST && all.len() == MOST);
+        g.r.summon(100, None);
+        assert!(g.r.drawing == 0 && g.r.shown().problem.is_some());
+        (0..200).for_each(|_| g.frame());
+        assert!(g.r.there() == all && g.r.all.len() == MOST);
     }
 
     #[test]
@@ -1206,10 +1246,27 @@ mod tests {
     }
 
     #[test]
+    fn they_come_as_fast_to_the_last_one() {
+        let mut g = Rig::new(400);
+        g.r.summon(400, None);
+        g.until(|r| !r.waiting.is_empty());
+        let mut left = Vec::new();
+        while !g.r.waiting.is_empty() {
+            left.push(g.r.waiting.len());
+            g.frame();
+        }
+        // The last hundred take a quarter of the time.
+        let last = left.iter().filter(|n| **n <= 100).count() as f32 / left.len() as f32;
+        assert!((0.23..0.27).contains(&last), "{last}");
+        g.frame();
+        assert_eq!(g.r.most, 0);
+    }
+
+    #[test]
     fn many_come_faster_and_stay_clear_of_the_user() {
-        let time = |n: usize| (1..=n).map(pause).sum::<f64>();
+        let time = |n: usize| n as f64 * pause(n);
         assert!((time(100) - 9.0).abs() < 0.1);
-        assert!(time(500) < 25.0 && time(1000) < 32.0, "{} {}", time(500), time(1000));
+        assert!(time(500) < 10.0 && time(1000) < 13.0, "{} {}", time(500), time(1000));
         let (pile, user) = (Vec3::new(1.35, 0.0, -1.25), HEAD.0);
         for there in [1, 100, 1000] {
             for n in 0..500 {
