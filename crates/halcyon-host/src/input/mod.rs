@@ -9,5 +9,6 @@ pub mod block;
 pub mod gestures;
 pub mod monado;
 pub mod pointer;
+pub mod steady;
 pub mod swing;
 pub mod voice;

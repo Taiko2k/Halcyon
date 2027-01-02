@@ -52,6 +52,7 @@ use crate::input::actions::{HANDS, HandState, InputEvent};
 use crate::input::gestures::{Action, Recogniser};
 use crate::input::monado::PlaySpace;
 use crate::input::pointer::{ClickHold, Hit, HoldCfg, OneEuro, PageHold};
+use crate::input::steady::Steady;
 use crate::haptics::{Haptics, Kind as Haptic};
 use crate::files::Surface;
 use crate::files::gun::Behind;
@@ -600,6 +601,7 @@ fn run_inner(
     let debug_borders = std::env::var_os(border::DEBUG_ENV).is_some();
     let hold_cfg = HoldCfg { after_press: args.hold_press_ms as f64 / 1e3, after_release: args.hold_release_ms as f64 / 1e3, drag_deg: args.drag_deg };
     let mut hold = ClickHold::new(hold_cfg);
+    let mut steady = [Steady::default(); 2];
     let mut agent_lasers = Lasers::default();
     let mut page_holds = [0, 1].map(|_| PageHold::new(hold_cfg));
     let mut euro = OneEuro::new(args.one_euro.0, args.one_euro.1);
@@ -1012,6 +1014,11 @@ fn run_inner(
             Some(x) if focused => x.sync_input(&frame, &mut input_events)?,
             _ => [HandState::default(); 2],
         };
+        for (h, s) in steady.iter_mut().enumerate() {
+            let holds = files.holding(h) || win_grab.holding(h) || orbs.as_ref().is_some_and(|o| o.held(h).is_some());
+            let aim = hands[h].aim.map(|a| (to_vec3(a.position), to_quat(a.orientation)));
+            hands[h].aim = s.step(aim, hands[h].trigger, holds).map(|(p, r)| crate::xr::math::to_posef(p, r));
+        }
         while fake_events.front().is_some_and(|(f, _)| *f <= frame_no) {
             input_events.push(fake_events.pop_front().unwrap().1);
         }

@@ -174,6 +174,8 @@ pub enum InputEvent {
 pub struct HandState {
     pub aim: Option<xr::Posef>,
     pub select: bool,
+    /// How far the trigger is pulled, 0..1.
+    pub trigger: f32,
     pub stick: (f32, f32),
 }
 
@@ -336,6 +338,7 @@ impl Input {
                 events.push(InputEvent::Select { hand: h, pressed: down });
             }
             out[h].select = down;
+            out[h].trigger = trigger_value;
 
             let menu = self.menu.state(session, sub)?;
             if menu.is_active && menu.changed_since_last_sync {

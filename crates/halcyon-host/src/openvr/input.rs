@@ -117,7 +117,7 @@ impl State {
             let (p, r) = math::pose(s.aim.pose.mDeviceToAbsoluteTracking);
             to_posef(p, r)
         });
-        HandState { aim, select, stick }
+        HandState { aim, select, trigger: analog(s.trigger), stick }
     }
 }
 
