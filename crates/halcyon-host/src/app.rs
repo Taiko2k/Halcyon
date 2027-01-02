@@ -100,7 +100,10 @@ const RING_LIFT: f32 = 0.001;
 const RING_RADIUS_MM: f32 = 6.0;
 /// #FFB86B in linear RGB; alpha carries the outer radius in mm.
 const RING_AMBER: Vec4 = Vec4::new(1.0, 0.479, 0.147, RING_RADIUS_MM);
+/// A laser shows this long when it meets nothing, m.
 const LASER_NO_HIT_M: f32 = 3.0;
+/// But what it points at can be this far away, m.
+const LASER_REACH_M: f32 = 30.0;
 /// Laser colour on both hands: the palette accent `#FFB86B`, a lighter tint while it hits something.
 const LASER_AMBER: Vec4 = Vec4::new(1.0, 0.722, 0.42, 1.0);
 /// A held button is looked at this long after it has moved, s: an app may be slow to start its drag.
@@ -1530,7 +1533,7 @@ fn run_inner(
             // The gun's laser is the only one of its hand, and nothing behind hears of a shot.
             if let Some((from, way)) = files.gun_ray(h) {
                 let ground = if !over_game && way.y < 0.0 && from.y >= floor_y { (from.y - floor_y) / -way.y } else { f32::INFINITY };
-                let mut len = LASER_NO_HIT_M.min(ground);
+                let mut len = LASER_REACH_M.min(ground);
                 let mut behind = Behind::Nothing;
                 if let Some((i, t, ..)) = placement::hit(shown_panels, from, way).filter(|hit| hit.1 < len) {
                     (len, behind) = (t, Behind::Window(&shown_panels[i].key));
@@ -1600,7 +1603,7 @@ fn run_inner(
             };
             // The floor only stops a laser that meets nothing (below): a window in a low slot can hang
             // under it, and has to stay in reach.
-            let mut len = LASER_NO_HIT_M;
+            let mut len = LASER_REACH_M;
             if let Some((i, t, px, p)) = placement::hit(shown_panels, origin, dir) {
                 len = t;
                 raw[h] = Some((Hit { px, world: p }, i));
@@ -1718,7 +1721,7 @@ fn run_inner(
             }
             let met = on_file || raw[h].is_some() || mhit[h].is_some() || orb_hit[h].is_some() || bhit[h].is_some() || control_hit[h].is_some();
             if !met && !bar_met {
-                len = len.min(floor_distance);
+                len = len.min(LASER_NO_HIT_M).min(floor_distance);
             }
             wire_ends[h] = Some(origin + dir * len);
             let hit_any = met || bar_reach.is_some();

@@ -348,7 +348,8 @@ impl Files {
             (Some((object, d)), _) => (Spot::Object(object), d),
             (None, Behind::Window(key)) => (Spot::Window(key.into()), len),
             (None, Behind::Panel) => (self.browser_target(hand).map_or(Spot::Panel, Spot::Page), len),
-            (None, Behind::Nothing) => (Spot::Nothing, len),
+            // It reaches further than it shows.
+            (None, Behind::Nothing) => (Spot::Nothing, len.min(3.0)),
         };
         let lands = spot != Spot::Nothing;
         let gun = self.gun(id)?;

@@ -47,8 +47,6 @@ pub enum Round {
 
 /// A hand this close to an object's surface can grip it, m.
 pub const GRIP_REACH: f32 = 0.12;
-/// A laser can grip an object up to this far away, m.
-const LASER_REACH: f32 = 3.0;
 /// How close a hand or a laser has to be to the node, m.
 const NODE_REACH: f32 = 0.04;
 /// A hand this close to the sheet touches it, m.
@@ -649,7 +647,7 @@ pub fn grip_target<'a>(bodies: impl Iterator<Item = (u32, &'a Body)> + Clone, ha
     if let Some(n) = near.min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2))) {
         return Some(n.0);
     }
-    laser_target(free, at, limit.min(LASER_REACH)).map(|t| t.0)
+    laser_target(free, at, limit).map(|t| t.0)
 }
 
 /// The first object on a laser, nearer than `limit`, and its distance.
@@ -683,8 +681,9 @@ pub fn node_on_laser<'a>(bodies: impl Iterator<Item = (u32, &'a Body)> + Clone, 
     let hidden = bodies.clone();
     nodes(bodies, eye)
         .map(|(id, n)| (id, (n - at.0).dot(dir), n))
-        // A little larger further away, where aiming is harder.
-        .filter(|&(_, t, n)| t > 0.0 && t < limit && (at.0 + dir * t).distance(n) <= NODE_HIT * (1.0 + 0.5 * t))
+        // A little larger further away, where aiming is harder, but never so large that it covers
+        // its whole object.
+        .filter(|&(_, t, n)| t > 0.0 && t < limit && (at.0 + dir * t).distance(n) <= NODE_HIT * (1.0 + 0.5 * t.min(3.0)))
         .filter(|((id, _), t, _)| !hidden.clone().any(|(of, b)| of == *id && b.before(at, *t)))
         // Of several on one object the one the laser is closer to, else the first one.
         .min_by(|a, b| {
@@ -918,6 +917,8 @@ mod tests {
         assert_eq!(grip_target(all.into_iter(), 0, hand(0.03, 0.0, -0.5), 9.0), Some(2));
         assert_eq!(grip_target(all.into_iter(), 0, hand(0.0, 0.0, 0.0), 9.0), Some(3), "between the two, on the laser");
         assert_eq!(grip_target(all.into_iter(), 0, hand(0.0, 0.0, 0.0), 1.0), None, "a window is in front of it");
+        let far = Body::new(Vec3::new(0.0, 0.0, -11.0), Quat::IDENTITY, Vec2::splat(0.05), State::Resting);
+        assert_eq!(grip_target([(4, &far)].into_iter(), 0, hand(0.0, 0.0, 0.0), 20.0), Some(4), "however far away");
     }
 
     #[test]
