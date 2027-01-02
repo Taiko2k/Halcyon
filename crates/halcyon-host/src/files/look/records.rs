@@ -26,6 +26,8 @@ pub enum Press {
     Summon(usize),
     /// All go, or no more come.
     Clear,
+    /// All go into rings around the user, or down again.
+    Circle,
     Open,
     /// The list of playlists.
     Playlist,
@@ -34,7 +36,7 @@ pub enum Press {
 }
 
 pub const SEEK: usize = 100;
-const ALL: [Press; 10] = [Press::Back, Press::Toggle, Press::Next, Press::Summon(1), Press::Summon(5), Press::Summon(100), Press::Clear, Press::Open, Press::Playlist, Press::Summon(1000)];
+const ALL: [Press; 11] = [Press::Back, Press::Toggle, Press::Next, Press::Summon(1), Press::Summon(5), Press::Summon(100), Press::Clear, Press::Open, Press::Playlist, Press::Summon(1000), Press::Circle];
 
 impl Press {
     pub fn from_button(i: usize) -> Option<Self> {
@@ -56,6 +58,7 @@ impl Press {
             Self::Summon(100) => Rect::new(158.0, 252.0, 74.0, 32.0),
             Self::Summon(_) => Rect::new(240.0, 252.0, 82.0, 32.0),
             Self::Clear => Rect::new(256.0, 218.0, 66.0, 26.0),
+            Self::Circle => Rect::new(190.0, 218.0, 60.0, 26.0),
             Self::Open => Rect::new(PAD, 100.0, 304.0, 34.0),
             Self::Playlist => Rect::new(PAD, 183.0, 304.0, 30.0),
             Self::Seek(_) => Rect::new(BAR.x, 131.0, BAR.w, 21.0),
@@ -94,6 +97,7 @@ impl Player {
     fn has(&self, p: Press) -> bool {
         match (&self.shown.link, p) {
             (Link::Here(_), Press::Clear) => self.clears(),
+            (Link::Here(_), Press::Circle) => self.shown.there > 0,
             (Link::Here(n), Press::Seek(_)) => n.length > 0.0 && (n.playing || n.paused),
             (Link::Here(_), p) => p != Press::Open,
             (Link::Silent(Some(_)), p) => p == Press::Open,
@@ -121,7 +125,7 @@ fn icon(id: &str, x: f32, y: f32, size: f32, color: Rgba) -> Primitive {
 }
 
 impl Look {
-    pub(super) fn records(&mut self, p: &Player, lit: Option<usize>, origin: Vec2, out: &mut Vec<Primitive>) {
+    pub(in crate::files) fn records(&mut self, p: &Player, lit: Option<usize>, origin: Vec2, out: &mut Vec<Primitive>) {
         let (ox, oy) = (origin.x, origin.y);
         let size = p.size();
         out.push(plate(Rect::new(ox, oy, size.x, size.y), vertical(&[(0.0, SHEET_TOP.with_alpha(0.97)), (1.0, SHEET_END.with_alpha(0.985))]), 1.0, LIVE.with_alpha(0.26)));
@@ -199,7 +203,10 @@ impl Look {
             s if s.there > 0 => (format!("{} here", records(s.there)), PALE),
             _ => ("Random albums, as records".into(), PALE),
         };
-        self.on_line(&line, 13.5, 600, color, ox + PAD, oy + 236.0, if p.clears() { 228.0 } else { 304.0 }, out);
+        self.on_line(&line, 13.5, 600, color, ox + PAD, oy + 236.0, if p.has(Press::Circle) { 166.0 } else if p.clears() { 228.0 } else { 304.0 }, out);
+        if p.has(Press::Circle) {
+            self.record_button(Press::Circle, if p.shown.loose > 0 { "Circle" } else { "Drop" }, 12.5, 600, false, lit, origin, out);
+        }
         if p.clears() {
             self.record_button(Press::Clear, if p.stops() { "Stop" } else { "Clear all" }, 12.5, 600, false, lit, origin, out);
         }
@@ -264,6 +271,7 @@ mod tests {
         assert_eq!(p.button_at(Vec2::new(330.0, 5.0)), None);
         p.shown.there = 0;
         assert_eq!(p.button_center(Press::Clear.button()), None);
+        assert_eq!(p.button_center(Press::Circle.button()), None);
         // Nothing to play or to open without Tauon.
         assert!((0..300).all(|i| player(Link::Missing).button_center(i).is_none()));
         let open = player(Link::Silent(Some("x.desktop".into())));
@@ -279,6 +287,14 @@ mod tests {
             let wide = look.width(&format!("Summon {n}"), 10.5, 700);
             assert!(wide + 6.0 < r.w && r.x > end, "{n}: {wide} of {}", r.w);
             end = r.right();
+        }
+    }
+
+    #[test]
+    fn what_is_told_fits_beside_the_buttons() {
+        let mut look = Look::new();
+        for line in ["Summoning, 1000 to go", "Choosing albums", "1000 records here", "No more albums to come", "Tauon didn't do that"] {
+            assert!(look.width(line, 13.5, 600) < 166.0, "{line}: {}", look.width(line, 13.5, 600));
         }
     }
 

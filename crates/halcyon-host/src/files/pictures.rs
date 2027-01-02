@@ -543,3 +543,21 @@ fn track_list_pictures() {
     }
     save(prims, size, &Rig::new().files.icons, &out.join("tracks.png"));
 }
+
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn records_gizmo_pictures() {
+    use super::record_player::Player;
+    use crate::records::{Shown, tauon::{Link, Now}};
+    let out = from("HALCYON_GIZMO_OUT");
+    let size = Vec2::new(1100.0, 342.0);
+    let mut prims = vec![ground(size)];
+    let now = Now { playing: true, title: "Slow Light".into(), artist: "Vesper Array".into(), album: "Harbour of Slow Light".into(), length: 338.0, at: 61.0, ..Default::default() };
+    let shown = Shown { link: Link::Here(now), there: 100, loose: 100, ..Default::default() };
+    let all = [(shown.clone(), None), (Shown { loose: 0, ..shown.clone() }, Some(10)), (Shown { waiting: 900, ..shown }, None)];
+    let mut look = look::Look::new();
+    for (i, (shown, lit)) in all.into_iter().enumerate() {
+        look.records(&Player { shown, cover: None, playlist: None, spot: false }, lit, Vec2::new(20.0 + 360.0 * i as f32, 20.0), &mut prims);
+    }
+    save(prims, size, &Rig::new().files.icons, &out.join("records.png"));
+}

@@ -5,6 +5,7 @@
 
 pub mod cover;
 mod leaf;
+mod ring;
 pub mod tauon;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -59,9 +60,8 @@ const SPREAD_MORE: f32 = 0.055;
 const HOLD: Vec3 = Vec3::new(0.0, 0.13, -0.13);
 /// It leans back a little, towards the eyes.
 const LEAN: f32 = -0.35;
-/// A hand this close takes one, m; a laser reaches this far, m.
+/// A hand this close takes one, m.
 const TOUCH: f32 = 0.06;
-const REACH: f32 = 6.0;
 /// The light of an aimed one comes and goes in this time, s.
 const LIGHT: f32 = 0.09;
 /// One that an agent has sent for waits this long, s.
@@ -86,6 +86,8 @@ struct Record {
     large: bool,
     /// An agent has sent for it: it waits before the user until then, and falls down.
     waits: Option<f64>,
+    /// Its place in the rings around the user, also while a hand has it.
+    ring: Option<ring::Place>,
 }
 
 /// What the renderer has to do.
@@ -103,6 +105,8 @@ pub struct Shown {
     /// Asked for, but Tauon has not said which yet.
     pub drawing: bool,
     pub there: usize,
+    /// Those that are in no ring around the user.
+    pub loose: usize,
     pub problem: Option<String>,
 }
 
@@ -214,7 +218,7 @@ impl Records {
     }
 
     pub fn shown(&self) -> Shown {
-        Shown { link: self.link.clone(), waiting: self.waiting.len(), drawing: self.drawing > self.dropped, there: self.all.len(), problem: self.problem.as_ref().map(|p| p.0.clone()) }
+        Shown { link: self.link.clone(), waiting: self.waiting.len(), drawing: self.drawing > self.dropped, there: self.all.len(), loose: self.all.values().filter(|r| r.ring.is_none()).count(), problem: self.problem.as_ref().map(|p| p.0.clone()) }
     }
 
     pub fn key(&self, key: Key) {
@@ -300,6 +304,39 @@ impl Records {
         }
     }
 
+    /// All that lie there fly up, go round the user, and stand in rings around them, by artist and
+    /// title. When all of them do already, they fall down.
+    pub fn circle(&mut self) {
+        let free = |r: &Record| r.body.real() && r.body.holder().is_none() && r.waits.is_none();
+        let mut ids: Vec<u32> = self.all.iter().filter(|(_, r)| free(r)).map(|(id, _)| *id).collect();
+        if self.all.values().all(|r| r.ring.is_some()) {
+            self.all.values_mut().for_each(|r| r.ring = None);
+            for id in ids {
+                let (pos, rot) = (self.all[&id].body.pos, self.all[&id].body.rot);
+                // Each a little differently.
+                let turn = Vec3::new((id as f32 * 0.71).fract() - 0.5, (id as f32 * 0.29).fract() - 0.5, (id as f32 * 0.53).fract() - 0.5) * 2.0;
+                self.simulate(id, pos, rot, Vec3::ZERO, turn);
+            }
+            return;
+        }
+        ids.sort_by_cached_key(|id| self.all[id].album.key());
+        // One in a hand has lost its place.
+        self.all.values_mut().for_each(|r| r.ring = None);
+        let places = ring::places(ids.len(), self.eye, self.look);
+        // The upper ones of the pile start first.
+        let mut order = ids.clone();
+        order.sort_by(|a, b| self.all[b].body.pos.y.total_cmp(&self.all[a].body.pos.y));
+        let part: BTreeMap<u32, f32> = order.iter().enumerate().map(|(i, id)| (*id, i as f32 / ids.len().max(2) as f32)).collect();
+        for (id, place) in ids.into_iter().zip(places) {
+            let r = self.all.get_mut(&id).unwrap();
+            r.body.state = State::Resting;
+            r.ring = Some(ring::Place::new((r.body.pos, r.body.rot), part[&id], place, self.eye, self.now));
+            if let Some(run) = &mut self.runner {
+                run.hold(id);
+            }
+        }
+    }
+
     /// Where the dashboard is, and how wide its main window is, m.
     pub fn dashboard(&mut self, anchor: Option<Pose>, width: f32) {
         let spot = halcyon_layout::spec::MAIN_AREA_OFFSET + Vec3::new(-width * 0.5 - OUT, 0.0, NEARER);
@@ -368,7 +405,7 @@ impl Records {
         {
             for s in &self.seen {
                 // One that was just taken may still be on its way out of there.
-                if let Some(r) = self.all.get_mut(&s.id).filter(|r| r.body.holder().is_none()) {
+                if let Some(r) = self.all.get_mut(&s.id).filter(|r| r.body.holder().is_none() && r.ring.is_none()) {
                     (r.body.pos, r.body.rot) = (s.pos, s.rot);
                 }
             }
@@ -384,6 +421,9 @@ impl Records {
         for r in self.all.values_mut() {
             // The simulation moves all others.
             r.body.step(now, dt, hands, None, None);
+            if let Some(p) = r.ring.filter(|_| r.body.real() && r.body.holder().is_none()) {
+                (r.body.pos, r.body.rot) = p.at(now);
+            }
             if r.body.holder().is_none() && r.body.pos.distance_squared(far) > LOST * LOST {
                 r.body.vanish(now);
             }
@@ -541,7 +581,7 @@ impl Records {
             t.cover(id, album.track, SMALL, false);
         }
         let body = Body::new(at, rot, Vec2::splat(HALF), State::Resting);
-        self.all.insert(id, Record { album, body, lit: 0.0, playing: 0.0, large: false, waits: None });
+        self.all.insert(id, Record { album, body, lit: 0.0, playing: 0.0, large: false, waits: None, ring: None });
         id
     }
 
@@ -647,7 +687,7 @@ impl Records {
             if (to - way * along).length_squared() > 0.09 {
                 continue;
             }
-            if let Some(d) = meets(&r.body, at.0, way, TOUCH).filter(|d| *d < best.map_or(limit.min(REACH), |b| b.1)) {
+            if let Some(d) = meets(&r.body, at.0, way, TOUCH).filter(|d| *d < best.map_or(limit, |b| b.1)) {
                 best = Some((*id, d));
             }
         }
@@ -718,6 +758,11 @@ impl Records {
         }
         let b = &mut r.body;
         b.release(None);
+        // Out of a ring and not thrown, it goes back to its place.
+        r.ring = r.ring.take().filter(|_| !matches!(b.state, State::Flying { .. })).map(|p| p.back((b.pos, b.rot), self.now));
+        if r.ring.is_some() {
+            return;
+        }
         let (vel, turn) = if let State::Flying { vel, spin, .. } = b.state { (vel, spin) } else { (Vec3::ZERO, Vec3::ZERO) };
         b.state = State::Resting;
         let (pos, rot) = (b.pos, b.rot);
@@ -1050,6 +1095,43 @@ mod tests {
         g.r.release(1);
         (0..20).for_each(|_| g.frame());
         assert!(g.r.leaf.is_none());
+    }
+
+    #[test]
+    fn records_stand_in_rings_around_the_user() {
+        let mut g = Rig::new(60);
+        g.r.summon(45, None);
+        g.until(Rig::lies);
+        assert_eq!(g.r.shown().loose, 45);
+        g.r.circle();
+        assert_eq!(g.r.shown().loose, 0);
+        (0..600).for_each(|_| g.frame());
+        let all: Vec<&Record> = g.r.all.values().collect();
+        assert!(all.iter().all(|r| r.body.pos.y > HEAD.0.y - 0.01 && (r.body.pos - HEAD.0).with_y(0.0).length() > 4.9));
+        assert!(all.iter().any(|r| r.body.pos.z > 4.0), "also behind the user");
+        // The first by name is straight ahead.
+        let first = g.r.all.iter().min_by_key(|(_, r)| r.album.key()).map(|(id, _)| *id).unwrap();
+        let place = g.r.all[&first].body.pos;
+        assert!(place.x.abs() < 0.01 && place.z < -1.5, "{place}");
+
+        // One is taken, and goes back when it is let go.
+        g.hand = (Vec3::new(0.0, 1.2, 0.0), Quat::from_rotation_arc(Vec3::NEG_Z, (place - Vec3::new(0.0, 1.2, 0.0)).normalize()));
+        assert!(g.r.point(1, g.hand, 10.0).is_some() && g.r.aimed[1] == Some(first) && g.r.grip(1, g.hand));
+        (0..60).for_each(|_| g.frame());
+        assert!(g.r.all[&first].body.pos.distance(place) > 0.5);
+        g.r.release(1);
+        (0..90).for_each(|_| g.frame());
+        assert!(g.r.all[&first].body.pos.distance(place) < 0.001);
+
+        // More come down meanwhile: then all go into the rings. Once more, and they fall.
+        g.r.summon(3, None);
+        g.until(|r| r.shown().loose == 3 && r.waiting.is_empty());
+        g.r.circle();
+        assert_eq!(g.r.shown().loose, 0);
+        (0..600).for_each(|_| g.frame());
+        g.r.circle();
+        assert_eq!(g.r.shown().loose, 48);
+        g.until(|r| r.all.values().all(|r| r.body.pos.y < 1.0));
     }
 
     #[test]

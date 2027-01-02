@@ -126,6 +126,7 @@ impl Files {
                 self.click_node(hand, id, Node::Input(0));
                 return true;
             },
+            (Press::Circle, Link::Here(_)) => self.records.circle(),
             (Press::Clear, Link::Here(_)) if stops => self.records.stop(),
             (Press::Clear, Link::Here(_)) => self.records.clear(),
             _ => {
