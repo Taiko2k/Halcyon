@@ -12,6 +12,8 @@ type Pose = (Vec3, Quat);
 const CELL: f32 = 2.0 * HALF + 0.05;
 /// From the user to the rings, m.
 const RADIUS: f32 = 5.0;
+/// So many rows may be below the height of the eyes.
+const BELOW: i32 = 2;
 /// The way there, s; the last one starts this much after the first.
 const FLIGHT: f32 = 5.0;
 const SPREAD: f64 = 1.1;
@@ -33,18 +35,24 @@ pub struct Place {
     direct: bool,
 }
 
-/// Around `eye`, one for each of so many, as its angle and height: row by row from the height of
-/// the eyes up, and in each row from straight ahead to the right.
-pub fn places(count: usize, eye: Vec3, look: Quat) -> Vec<(f32, f32)> {
+/// Around `eye`, one for each of so many, as its angle and height. The first row is at the
+/// height of the eyes, then one below and one above it in turn, and with no room left below, up.
+/// Each goes from straight ahead to the right.
+pub fn places(count: usize, eye: Vec3, look: Quat, floor: f32) -> Vec<(f32, f32)> {
     let most = (TAU * RADIUS / CELL) as usize;
     let rows = count.div_ceil(most).max(1);
     let ahead = (look * Vec3::NEG_Z).with_y(0.0).normalize_or(Vec3::NEG_Z);
     let start = ahead.x.atan2(-ahead.z);
-    (0..rows)
-        .flat_map(|row| {
+    // Those below stay clear of the floor, also for someone who sits.
+    let low = (((eye.y - floor - HALF - 0.05) / CELL).floor() as i32).clamp(0, BELOW);
+    let levels = (0..).flat_map(|n: i32| [-n, n].into_iter().skip(usize::from(n == 0 || n > low)));
+    levels
+        .take(rows)
+        .enumerate()
+        .flat_map(|(row, level)| {
             // All rows are about as full.
             let here = count / rows + usize::from(row < count % rows);
-            (0..here).map(move |i| (start + TAU * i as f32 / here as f32, eye.y + row as f32 * CELL))
+            (0..here).map(move |i| (start + TAU * i as f32 / here as f32, eye.y + level as f32 * CELL))
         })
         .collect()
 }
@@ -119,17 +127,25 @@ mod tests {
     #[test]
     fn every_record_has_its_own_place_in_sight_and_reach() {
         for n in [1, 5, 31, 32, 100, 400, 1000] {
-            let all: Vec<Pose> = places(n, EYE, Quat::IDENTITY).into_iter().map(|p| Place::new((Vec3::ZERO, Quat::IDENTITY), 0.0, p, EYE, 0.0).end()).collect();
+            let all: Vec<Pose> = places(n, EYE, Quat::IDENTITY, 0.0).into_iter().map(|p| Place::new((Vec3::ZERO, Quat::IDENTITY), 0.0, p, EYE, 0.0).end()).collect();
             assert_eq!(all.len(), n);
             for (i, (pos, rot)) in all.iter().enumerate() {
-                assert!(*pos == all[i].0 && pos.y >= EYE.y - 1e-4 && ((*pos - EYE).with_y(0.0).length() - RADIUS).abs() < 1e-3 && pos.distance(EYE) < 8.0, "{n}: {pos}");
+                assert!(*pos == all[i].0 && pos.y > EYE.y - 2.1 * CELL && ((*pos - EYE).with_y(0.0).length() - RADIUS).abs() < 1e-3 && pos.distance(EYE) < 8.0, "{n}: {pos}");
                 assert!((*rot * Vec3::Z).dot((EYE - *pos).normalize()) > 0.999 && (*rot * Vec3::Y).y > 0.4, "{n}");
                 assert!(all[..i].iter().all(|(p, _)| p.distance(*pos) > 2.0 * HALF + 0.01), "{n}");
             }
         }
-        assert!(places(200, EYE, Quat::IDENTITY).iter().any(|p| p.1 > EYE.y + CELL * 1.5), "three rows");
+        // Two rows below before a third one above; fewer when the eyes are low.
+        let rows = |n, high: f32| {
+            let mut all: Vec<i32> = places(n, EYE.with_y(high), Quat::IDENTITY, 0.0).iter().map(|p| ((p.1 - high) / CELL).round() as i32).collect();
+            all.dedup();
+            all
+        };
+        assert_eq!(rows(500, 1.6), [0, -1, 1, -2, 2, 3]);
+        assert_eq!(rows(300, 0.75), [0, -1, 1, 2]);
+        assert_eq!(rows(200, 0.3), [0, 1, 2]);
         // The first is straight ahead, the next one to the right.
-        let two = places(30, EYE, Quat::IDENTITY);
+        let two = places(30, EYE, Quat::IDENTITY, 0.0);
         assert!(two[0].0.abs() < 1e-5 && around(EYE, RADIUS, two[1].0, 0.0).x > EYE.x + 0.1);
     }
 
@@ -137,7 +153,7 @@ mod tests {
     fn the_way_is_smooth_and_keeps_clear_of_the_user() {
         for (from, place) in [(Vec3::new(-1.2, 0.05, -0.9), 3), (Vec3::new(0.35, 0.05, -0.25), 50), (Vec3::new(1.4, 0.02, 1.0), 77)] {
             let start = (from, Quat::from_rotation_x(-1.5));
-            let p = Place::new(start, 0.5, places(80, EYE, Quat::IDENTITY)[place], EYE, 10.0);
+            let p = Place::new(start, 0.5, places(80, EYE, Quat::IDENTITY, 0.0)[place], EYE, 10.0);
             let (mut was, mut turned) = (p.at(10.0), 0.0);
             assert_eq!(was.0, from);
             for i in 1..=600 {

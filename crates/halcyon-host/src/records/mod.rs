@@ -322,7 +322,7 @@ impl Records {
         ids.sort_by_cached_key(|id| self.all[id].album.key());
         // One in a hand has lost its place.
         self.all.values_mut().for_each(|r| r.ring = None);
-        let places = ring::places(ids.len(), self.eye, self.look);
+        let places = ring::places(ids.len(), self.eye, self.look, self.floor);
         // The upper ones of the pile start first.
         let mut order = ids.clone();
         order.sort_by(|a, b| self.all[b].body.pos.y.total_cmp(&self.all[a].body.pos.y));
