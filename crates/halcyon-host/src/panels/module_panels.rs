@@ -360,6 +360,9 @@ pub fn validate(dl: &DisplayList, font_hash: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// What records have at home also without the dashboard.
+const TRACKS: Key = (crate::files::MODULE, crate::files::TRACKS);
+
 impl ModulePanels {
     pub fn new(format: vk::Format) -> Self {
         Self {
@@ -719,7 +722,7 @@ impl ModulePanels {
     }
 
     fn allowed(&self, key: Key) -> bool {
-        !self.only_window_controls || key.0 == super::window_controls::MODULE
+        !self.only_window_controls || key.0 == super::window_controls::MODULE || key == TRACKS
             || self.show_video && self.dashboard_curve.is_some_and(|(module, _)| key == (module, PREVIEW))
     }
 
@@ -783,7 +786,8 @@ impl ModulePanels {
         }
         let mut sheets: Vec<_> = self
             .visible()
-            .filter(|(_, s)| s.in_scene)
+            // Without the dashboard only the tracks of a record.
+            .filter(|(key, s)| s.in_scene && (!self.only_window_controls || **key == TRACKS))
             .filter_map(|(key, s)| {
                 let i = s.chain.acquired.or(s.chain.last)?;
                 let file = key.0 == crate::files::MODULE;

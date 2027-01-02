@@ -520,3 +520,26 @@ fn text_sheet_pictures() {
     r.until(|f| !f.objects[&file].saving_text);
     shot(&mut r, "file-conflict", large, file);
 }
+
+#[test]
+#[ignore = "needs a GPU, and writes pictures"]
+fn track_list_pictures() {
+    use super::look::tracks::{Line, On, Songs, Tracks};
+    let out = from("HALCYON_GIZMO_OUT");
+    let names = ["Lanterns on the Breakwater", "Slow Light", "Everything the Tide Returned to Us in Autumn", "Cartographer", "Low Sun, Long Wake", "Salt Almanac", "The Ferryman Counts in Sevens", "Glass Buoys", "Half-Remembered Radio", "Morning, Unmoored"];
+    let songs = |n: usize| Songs::Here(std::sync::Arc::new((0..n).map(|i| Line::Song { number: (i + 1).to_string(), title: names[i % 10].into(), artist: (i % 10 == 4).then(|| "Vesper Array & Maren Holt".into()), length: if i == 7 { 0 } else { 166 + 37 * i as u32 }, track: i as i64 }).collect()));
+    let base = Tracks { title: "Harbour of Slow Light".into(), artist: "Vesper Array".into(), songs: songs(10), first: 0, on: Some(On::Line(3)), pressed: false, now: Some((1, true)), waits: Some(5), refused: Some(8) };
+    let all = [
+        base.clone(),
+        Tracks { songs: songs(42), first: 18, on: Some(On::Strip(true)), now: Some((20, false)), ..base.clone() },
+        Tracks { songs: Songs::Waiting, ..base.clone() },
+        Tracks { songs: Songs::Failed, ..base },
+    ];
+    let size = Vec2::new(1350.0, 410.0);
+    let mut prims = vec![ground(size)];
+    let mut look = look::Look::new();
+    for (i, t) in all.iter().enumerate() {
+        prims.extend(look.tracks(t).prims.into_iter().map(|p| moved(p, Vec2::new(20.0 + 332.0 * i as f32, 20.0))));
+    }
+    save(prims, size, &Rig::new().files.icons, &out.join("tracks.png"));
+}

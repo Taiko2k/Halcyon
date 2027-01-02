@@ -63,7 +63,7 @@ impl Press {
     }
 }
 
-fn time(s: f32) -> String {
+pub(super) fn time(s: f32) -> String {
     let s = s.max(0.0) as u32;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }

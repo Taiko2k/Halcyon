@@ -4,6 +4,7 @@
 //! that summons them is in `files/record_player.rs`.
 
 pub mod cover;
+mod leaf;
 pub mod tauon;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -14,8 +15,10 @@ use halcyon_ui::render::Picture;
 use halcyon_records::{HALF, HALF_THICK, Runner, STEP, Seen, World};
 
 use crate::files::object::{Body, State, facing};
+use crate::files::look::tracks::{On, Songs, Tracks};
 use crate::gfx::records::Drawn;
 use cover::Cover;
+use leaf::Leaf;
 use tauon::{Album, Key, Link, Now, Tauon, Told, Which};
 
 type Pose = (Vec3, Quat);
@@ -133,6 +136,8 @@ pub struct Records {
     aimed: [Option<u32>; 2],
     before: [Option<u32>; 2],
     gripping: [bool; 2],
+    /// The tracks of a held one.
+    leaf: Option<Leaf>,
     changes: Vec<Change>,
     /// What an agent looks for: the words, and what came of it.
     asked: Option<(u64, String)>,
@@ -173,6 +178,7 @@ impl Records {
             aimed: [None; 2],
             before: [None; 2],
             gripping: [false; 2],
+            leaf: None,
             changes: Vec::new(),
             asked: None,
             answer: String::new(),
@@ -382,6 +388,7 @@ impl Records {
                 r.body.vanish(now);
             }
         }
+        self.turn_leaf(dt);
         let playing = match &self.link {
             Link::Here(n) if n.playing => Some(n),
             _ => None,
@@ -462,6 +469,21 @@ impl Records {
                     self.changes.push(Change::Cover { id: record, cover, first: side == LARGE });
                 }
             }
+            Told::Songs { record, songs } => {
+                let track = self.track();
+                if let (Some(l), Some(r)) = (self.leaf.as_mut().filter(|l| l.record == record), self.all.get(&record)) {
+                    l.fill(songs.map(|s| leaf::lines(&s, &r.album.artist)), track);
+                }
+            }
+            Told::Refused(track) => {
+                let now = self.now;
+                if let Some(l) = self.leaf.as_mut()
+                    && let Some(holder) = l.hand
+                    && l.refuse(track, now)
+                {
+                    self.feel.push(Feel::Refuse(1 - holder));
+                }
+            }
             Told::Problem(p) => self.problem = Some((p, self.now + 5.0)),
         }
     }
@@ -523,6 +545,95 @@ impl Records {
         id
     }
 
+    // ---- the tracks of a held one
+
+    /// What plays, or pauses.
+    fn track(&self) -> Option<i64> {
+        if let Link::Here(n) = &self.link { (n.playing || n.paused).then_some(n.track) } else { None }
+    }
+
+    fn turn_leaf(&mut self, dt: f32) {
+        let held = |id: u32| self.all.get(&id).filter(|r| r.body.real() && r.body.holder().is_some()).map(|r| (r.body.pos, r.body.rot));
+        let (now, track) = (self.now, self.track());
+        if let Some(l) = &mut self.leaf {
+            let sleeve = l.hand.and_then(|_| held(l.record));
+            let opens = l.step(now, dt, sleeve, (self.eye, self.look), track);
+            let again = opens && l.songs == Songs::Failed;
+            if again {
+                l.songs = Songs::Waiting;
+                let id = l.record;
+                self.ask_songs(id);
+            }
+        }
+        self.leaf.take_if(|l| l.gone());
+        // It begins with the grip, so that the tracks are there when it opens.
+        if self.leaf.is_none()
+            && let Some((id, hand, pose)) = (0..2).find_map(|h| self.held(h).map(|id| (id, h, (self.all[&id].body.pos, self.all[&id].body.rot))))
+        {
+            self.leaf = Some(Leaf::new(id, hand, pose, now));
+            self.ask_songs(id);
+        }
+    }
+
+    fn ask_songs(&self, id: u32) {
+        if let (Some(t), Some(r)) = (&self.tauon, self.all.get(&id)) {
+            t.songs(id, r.album.clone());
+        }
+    }
+
+    /// The list, where it is, and how opaque.
+    pub fn tracks(&self) -> Option<(Tracks, Pose, f32)> {
+        let l = self.leaf.as_ref().filter(|l| l.shows())?;
+        let album = &self.all.get(&l.record)?.album;
+        let (pressed, waits, refused) = l.state(self.now);
+        let now = self.track().map(|t| (t, matches!(&self.link, Link::Here(n) if n.playing)));
+        let view = Tracks { title: album.title.clone(), artist: album.artist.clone(), songs: l.songs.clone(), first: l.first, on: l.on, pressed, now, waits, refused };
+        Some((view, l.pose(), l.opacity()))
+    }
+
+    /// The laser of this hand is on the list.
+    pub fn on_tracks(&self, hand: usize) -> bool {
+        self.leaf.as_ref().is_some_and(|l| l.on.is_some() && l.hand.is_some_and(|h| h != hand))
+    }
+
+    /// The thumbstick scrolls the list that the hand points at. True: it is for that.
+    pub fn stick(&mut self, hand: usize, stick: (f32, f32)) -> bool {
+        let Some(moved) = self.leaf.as_mut().filter(|l| l.hand.is_some_and(|h| h != hand)).and_then(|l| l.stick(hand, stick, self.now)) else { return false };
+        if moved {
+            self.feel.push(Feel::Click(hand));
+        }
+        true
+    }
+
+    /// The trigger on the list: a track plays, and the one that plays pauses, or goes on.
+    pub fn press(&mut self, hand: usize) -> bool {
+        if !self.on_tracks(hand) {
+            return false;
+        }
+        let Some(l) = &mut self.leaf else { return false };
+        let done = match l.on {
+            Some(On::Strip(down)) => l.page(down, self.now),
+            Some(On::Line(i)) => match (l.track(i), &self.tauon, &self.link, self.all.get(&l.record)) {
+                (Some(track), Some(t), Link::Here(n), Some(r)) => {
+                    l.press(self.now);
+                    if n.track == track && n.playing {
+                        t.key(Key::Pause);
+                    } else if n.track == track && n.paused {
+                        t.key(Key::Play);
+                    } else {
+                        l.asked_for(track, self.now);
+                        t.start_song(r.album.clone(), track);
+                    }
+                    true
+                }
+                _ => false,
+            },
+            _ => return true,
+        };
+        self.feel.push(if done { Feel::Click(hand) } else { Feel::Refuse(hand) });
+        true
+    }
+
     // ---- hands
 
     /// What the hand's laser meets nearer than `limit`, or what the hand touches: how far away.
@@ -536,9 +647,26 @@ impl Records {
             if (to - way * along).length_squared() > 0.09 {
                 continue;
             }
-            if let Some(d) = meets(&r.body, at.0, way).filter(|d| *d < best.map_or(limit.min(REACH), |b| b.1)) {
+            if let Some(d) = meets(&r.body, at.0, way, TOUCH).filter(|d| *d < best.map_or(limit.min(REACH), |b| b.1)) {
                 best = Some((*id, d));
             }
+        }
+        // The one in the other hand stops the laser, and has nothing to take.
+        let sleeve = self.held(1 - hand).and_then(|id| meets(&self.all[&id].body, at.0, way, 0.0)).filter(|d| *d < best.map_or(limit, |b| b.1));
+        if sleeve.is_some() {
+            best = None;
+        }
+        // The list is in front of what lies behind it.
+        if let Some(l) = &mut self.leaf
+            && let Some((d, on)) = l.meets(hand, at).filter(|m| m.0 < sleeve.or(best.map(|b| b.1)).unwrap_or(limit))
+        {
+            if l.point(on, self.now) {
+                self.feel.push(Feel::Hover(hand));
+            }
+            return Some(d);
+        }
+        if sleeve.is_some() {
+            return sleeve;
         }
         let (id, d) = best?;
         self.aimed[hand] = Some(id);
@@ -644,6 +772,7 @@ impl Records {
             self.release(hand);
             self.aimed[hand] = None;
         }
+        self.leaf = None;
     }
 
     // ---- drawing
@@ -709,13 +838,13 @@ fn glide(at: Vec3, rot: Quat, turn: Vec3, floor: f32) -> Vec3 {
     (now - at).with_y(0.0)
 }
 
-/// How far along the ray it is met; 0 if the start is as good as on it.
-fn meets(b: &Body, from: Vec3, way: Vec3) -> Option<f32> {
+/// How far along the ray it is met; 0 if the start is nearer to it than `touch`.
+fn meets(b: &Body, from: Vec3, way: Vec3, touch: f32) -> Option<f32> {
     let inv = b.rot.inverse();
     let (o, d) = (inv * (from - b.pos), inv * way);
     // Seen from the side it is very thin.
     let half = Vec3::new(HALF, HALF, HALF_THICK + 0.002);
-    if (o.abs() - half).max(Vec3::ZERO).length() < TOUCH {
+    if (o.abs() - half).max(Vec3::ZERO).length() < touch {
         return Some(0.0);
     }
     let (mut near, mut far) = (0.0f32, f32::INFINITY);
@@ -852,6 +981,78 @@ mod tests {
     }
 
     #[test]
+    fn a_held_record_that_is_looked_at_shows_its_tracks() {
+        let mut g = Rig::new(8);
+        g.r.summon(3, None);
+        g.until(Rig::lies);
+        let id = *g.r.all.keys().last().unwrap();
+        g.aim_at(id);
+        let id = g.r.aimed[1].unwrap();
+        assert!(g.r.grip(1, g.hand));
+        // Low in the hand nothing opens.
+        g.hand = (Vec3::new(0.2, 0.7, -0.2), Quat::IDENTITY);
+        (0..120).for_each(|_| g.frame());
+        assert!(g.r.tracks().is_none());
+        // Before the eyes it does, after a moment.
+        g.hand = (HEAD.0 + Vec3::new(0.0, -0.2, -0.35), Quat::IDENTITY);
+        (0..30).for_each(|_| g.frame());
+        assert!(g.r.tracks().is_none(), "not at once");
+        g.until(|r| matches!(r.tracks(), Some((Tracks { songs: Songs::Here(_), .. }, _, a)) if a == 1.0));
+        (0..30).for_each(|_| g.frame());
+        let (view, (pos, rot), _) = g.r.tracks().unwrap();
+        let sleeve = g.r.all[&id].body.pos;
+        assert!(pos.x > sleeve.x + 0.2 && (rot * Vec3::Z).dot((HEAD.0 - pos).normalize()) > 0.8, "at the right, towards the eyes");
+        assert!(view.songs.scrolls() && view.title == g.r.all[&id].album.title);
+
+        // The other hand picks one; the one that holds it can't.
+        let from = Vec3::new(-0.2, 1.3, -0.1);
+        let aim = |on: On, first: usize| {
+            let at = pos + rot * view.songs.center(first, on).extend(0.0);
+            (from, Quat::from_rotation_arc(Vec3::NEG_Z, (at - from).normalize()))
+        };
+        let third = aim(On::Line(2), 0);
+        assert!(g.r.point(1, third, 9.0).is_none() && !g.r.on_tracks(1) && !g.r.press(1));
+        assert!(g.r.point(0, third, 9.0).is_some() && g.r.on_tracks(0) && !g.r.aims(0));
+        assert!(g.r.press(0));
+        let wanted = g.r.leaf.as_ref().unwrap().track(2).unwrap();
+        assert_eq!(g.r.tracks().unwrap().0.waits, Some(wanted));
+        g.until(|r| matches!(&r.link, Link::Here(n) if n.playing && n.track == wanted));
+        g.frame();
+        assert_eq!((g.r.tracks().unwrap().0.now, g.r.tracks().unwrap().0.waits), (Some((wanted, true)), None));
+        // Once more: a pause.
+        g.r.point(0, third, 9.0);
+        assert!(g.r.press(0));
+        g.until(|r| matches!(&r.link, Link::Here(n) if n.paused));
+
+        // Its laser ends on the sleeve, and takes nothing there.
+        let way = (sleeve - from).normalize();
+        let d = g.r.point(0, (from, Quat::from_rotation_arc(Vec3::NEG_Z, way)), 9.0).unwrap();
+        assert!((d - from.distance(sleeve)).abs() < 0.02 && !g.r.aims(0) && !g.r.on_tracks(0));
+
+        // The stick and the strip scroll it, and it stays while the laser is on it.
+        g.r.point(0, third, 9.0);
+        g.frame();
+        assert!(g.r.stick(0, (0.0, -1.0)) && !g.r.stick(1, (0.0, -1.0)));
+        assert_eq!(g.r.leaf.as_ref().unwrap().first, 1);
+        g.r.stick(0, (0.0, 0.0));
+        let strip = aim(On::Strip(true), 0);
+        for _ in 0..90 {
+            g.r.point(0, strip, 9.0);
+            g.frame();
+        }
+        assert_eq!(g.r.leaf.as_ref().unwrap().first, 2, "the end");
+
+        // Looking away closes it, and letting go too.
+        g.hand = (Vec3::new(0.3, 0.6, 0.3), Quat::IDENTITY);
+        g.until(|r| r.tracks().is_none());
+        g.hand = (HEAD.0 + Vec3::new(0.0, -0.2, -0.35), Quat::IDENTITY);
+        g.until(|r| r.tracks().is_some());
+        g.r.release(1);
+        (0..20).for_each(|_| g.frame());
+        assert!(g.r.leaf.is_none());
+    }
+
+    #[test]
     fn an_album_comes_by_its_name() {
         let mut g = Rig::new(30);
         g.r.summon_album("Album 17 by Artist 17").unwrap();
@@ -939,9 +1140,10 @@ mod tests {
     #[test]
     fn a_ray_meets_a_record() {
         let b = Body::new(Vec3::new(0.0, 0.0, -1.0), Quat::IDENTITY, Vec2::splat(HALF), State::Resting);
-        let d = meets(&b, Vec3::ZERO, Vec3::NEG_Z).unwrap();
+        let d = meets(&b, Vec3::ZERO, Vec3::NEG_Z, TOUCH).unwrap();
         assert!((d - 1.0).abs() < 0.01);
-        assert!(meets(&b, Vec3::ZERO, Vec3::X).is_none() && meets(&b, Vec3::new(0.3, 0.0, 0.0), Vec3::NEG_Z).is_none());
-        assert_eq!(meets(&b, Vec3::new(0.0, 0.0, -0.96), Vec3::X), Some(0.0));
+        assert!(meets(&b, Vec3::ZERO, Vec3::X, TOUCH).is_none() && meets(&b, Vec3::new(0.3, 0.0, 0.0), Vec3::NEG_Z, TOUCH).is_none());
+        assert_eq!(meets(&b, Vec3::new(0.0, 0.0, -0.96), Vec3::X, TOUCH), Some(0.0));
+        assert_eq!(meets(&b, Vec3::new(0.0, 0.0, -0.96), Vec3::X, 0.0), None);
     }
 }

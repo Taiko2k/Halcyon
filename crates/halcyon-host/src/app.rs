@@ -1314,6 +1314,11 @@ fn run_inner(
                     crate::records::Change::Gone(id) => record_layer.remove(id),
                 }
             }
+            for (hand, input) in hands.iter_mut().enumerate() {
+                if files.records.stick(hand, input.stick) {
+                    input.stick = (0.0, 0.0);
+                }
+            }
             if let Some(app) = files.records.open.take()
                 && let Some(l) = &link
             {
@@ -3558,7 +3563,7 @@ fn run_inner(
         files.set_curve(curve_radius);
         mpanels.set_views(eye_extent, views.map(|v| v.fov));
         mpanels.dashboard_curve = dashboard_module.map(|id| (id, curve_radius));
-        mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && windows_on, now_i)?;
+        mpanels.sync(&fact(&rt), &vkc, &retained, &frames, &mut ui, over_game, capture_now, render && (windows_on || records_on && files.records.tracks().is_some()), now_i)?;
         let mut screens = files.take_screens();
         if let (Some(module), Some((mark, shown))) = (dashboard_module, files.preview_film()) {
             let on = (module, crate::files::browser::PREVIEW);
@@ -3706,7 +3711,7 @@ fn run_inner(
                     mpanels.covers(&mut scene.covers, OCCLUDER_BEHIND);
                 }
                 let eyes = [to_vec3(views[0].pose.position), to_vec3(views[1].pose.position)];
-                let objects = if visible { mpanels.objects(layers::eye_midpoint(&views)) } else { Vec::new() };
+                let objects = if visible || records_on { mpanels.objects(layers::eye_midpoint(&views)) } else { Vec::new() };
                 let models = if visible { files.models() } else { Vec::new() };
                 let records = if records_on { files.records.drawn() } else { Vec::new() };
                 record_layer.prepare(&vkc, cmd)?;
@@ -3784,7 +3789,7 @@ fn run_inner(
                             u.cam_pos[i] = pos.extend(1.0);
                         }
                         lasers.update_uniforms(&u);
-                        let objects = if visible { mpanels.objects(pos) } else { Vec::new() };
+                        let objects = if visible || records_on { mpanels.objects(pos) } else { Vec::new() };
                         let models = if visible { files.models() } else { Vec::new() };
                         let records = if records_on { files.records.drawn() } else { Vec::new() };
                         lasers.prepare_objects(cmd, &objects);
@@ -4195,6 +4200,9 @@ fn build_layers<'a>(
         mpanels.layers(&mut ls, main_window);
         orbs.layers(&mut ls);
         layers::sort_back_to_front(&mut ls, head);
+    } else {
+        // The tracks of a record.
+        mpanels.layers(&mut ls, None);
     }
     ls.push(Layer::Projection { color: laser_color, depth: None, blend: true });
     if windows_on {

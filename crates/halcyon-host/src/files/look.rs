@@ -16,6 +16,7 @@ pub(super) mod records;
 mod menu;
 pub mod player;
 pub mod text;
+pub mod tracks;
 pub mod unpack;
 
 use std::collections::HashMap;

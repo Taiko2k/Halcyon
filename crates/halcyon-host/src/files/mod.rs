@@ -126,6 +126,8 @@ const PANELS: u32 = NUMBER + 1;
 const SPOKEN: u64 = u64::MAX;
 /// The reason beside a wire that is refused: no object has the number 0.
 const TAG: PanelId = PanelId(0);
+/// The tracks of a held record.
+pub const TRACKS: PanelId = PanelId(1);
 /// Each object is three layers for the runtime; with more objects the oldest one leaves.
 const MAX_OBJECTS: usize = 12;
 /// While the desktop drag goes on.
@@ -677,6 +679,8 @@ pub struct Files {
     spacing: spacing::Spacing,
     /// The reason that stands beside a wire's end, with its scale.
     tag: Option<(Side, f32)>,
+    /// The tracks as they were drawn last.
+    tracks: Option<look::tracks::Tracks>,
     /// The open menu and its object.
     menu: Option<(u32, Menu)>,
     /// When the held thumbstick goes on in it.
@@ -806,6 +810,7 @@ impl Files {
             meets: [None, None],
             spacing: Default::default(),
             tag: None,
+            tracks: None,
             menu: None,
             repeat: [0.0; 2],
             writing: None,
@@ -1686,7 +1691,7 @@ impl Files {
 
     /// The hand holds, points at or drags from an object.
     pub fn engaged(&self, hand: usize) -> bool {
-        self.carries(hand) || self.records.aims(hand) || self.grip[hand].is_some() || self.on_node[hand].is_some() || self.on_tile[hand].is_some() || self.on_part[hand].is_some() || self.node.as_ref().is_some_and(|n| n.hand == hand)
+        self.carries(hand) || self.records.aims(hand) || self.records.on_tracks(hand) || self.grip[hand].is_some() || self.on_node[hand].is_some() || self.on_tile[hand].is_some() || self.on_part[hand].is_some() || self.node.as_ref().is_some_and(|n| n.hand == hand)
     }
 
     /// The grip button went down; true if it took an object.
@@ -2252,6 +2257,9 @@ impl Files {
     /// The trigger went down with the hand at a menu or a three-dot button; true if it was.
     pub fn press(&mut self, hand: usize) -> bool {
         self.clicked = hand;
+        if self.records.press(hand) {
+            return true;
+        }
         let on = self.on_part[hand];
         // Anywhere else it closes the menu of a file in the file manager, and does what it does there.
         // A name is typed on a keyboard that is pressed too.
@@ -2894,8 +2902,9 @@ impl Files {
             o.stack = Some(stack);
         }
         let shown: Vec<PanelId> = retained.panels.keys().filter(|k| k.0 == MODULE).map(|k| k.1).collect();
-        out.panels.extend(shown.into_iter().filter(|p| *p != TAG && !self.objects.contains_key(&(p.0 / PANELS))).map(|id| PanelUpdate::Remove { id }));
+        out.panels.extend(shown.into_iter().filter(|p| *p != TAG && *p != TRACKS && !self.objects.contains_key(&(p.0 / PANELS))).map(|id| PanelUpdate::Remove { id }));
         self.sync_tag(&mut out, eye);
+        self.sync_tracks(&mut out, &mut opacity);
         for problem in retained.apply(MODULE, false, out).1 {
             log::error!("[files] {problem}");
         }
@@ -2904,6 +2913,26 @@ impl Files {
 }
 
 impl Files {
+    fn sync_tracks(&mut self, out: &mut Output, opacity: &mut HashMap<PanelId, f32>) {
+        let Some((new, (pos, rot), alpha)) = self.records.tracks() else {
+            if self.tracks.take().is_some() {
+                out.panels.push(PanelUpdate::Remove { id: TRACKS });
+            }
+            return;
+        };
+        if alpha < 1.0 {
+            opacity.insert(TRACKS, alpha);
+        }
+        let placement = Placement::Stage(proto_pose(pos, rot));
+        out.panels.push(if self.tracks.as_ref() == Some(&new) {
+            PanelUpdate::Place { id: TRACKS, placement }
+        } else {
+            let display = self.look.tracks(&new);
+            PanelUpdate::Set { id: TRACKS, desc: PanelDesc { width_m: look::width_m(&display), placement, display, interactive: false, accepts: Vec::new() } }
+        });
+        self.tracks = Some(new);
+    }
+
     fn sync_tag(&mut self, out: &mut Output, eye: Vec3) {
         let refusal = self.refusal().map(|(why, at)| (why.to_owned(), at));
         let Some((why, at)) = refusal else {

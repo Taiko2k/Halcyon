@@ -22,6 +22,8 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const MOST_BYTES: u64 = 256 << 20;
 const COVER_BYTES: u64 = 12 << 20;
 const COVER_THREADS: usize = 2;
+/// An album with more tracks ends there.
+const MOST_SONGS: usize = 300;
 
 /// Artist and title, in small letters.
 pub type Which = (String, String);
@@ -45,6 +47,20 @@ impl Album {
     pub fn is(&self, artist: &str, title: &str) -> bool {
         self.key() == (artist.to_lowercase(), title.to_lowercase())
     }
+}
+
+/// A track of an album.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    /// As its file has it: it may be empty.
+    pub number: String,
+    /// s; 0 if it isn't known.
+    pub length: f32,
+    pub track: i64,
+    /// In the playlist of its album.
+    pub position: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,6 +104,9 @@ enum Do {
     /// ms.
     Seek(u32),
     Start(Album),
+    /// One track of it.
+    StartSong(Album, i64),
+    Songs { record: u32, album: Album },
     /// Out of this playlist, or all.
     Draw(usize, Option<String>, HashSet<Which>),
     Find { number: u64, words: String },
@@ -95,12 +114,16 @@ enum Do {
 
 #[derive(Clone)]
 pub enum Told {
+    /// This track didn't start.
+    Refused(i64),
     Link(Link),
     /// Id and name of each.
     Playlists(Vec<(String, String)>),
     /// As many as there are, up to what was asked for; none if there are none.
     Drawn(Vec<Album>),
     Found { number: u64, album: Option<Album> },
+    /// The tracks of a record's album, in their order. None: they can't be had.
+    Songs { record: u32, songs: Option<Vec<Song>> },
     /// None: it has no cover.
     Cover { record: u32, side: u32, cover: Option<Cover> },
     /// Of what plays.
@@ -160,6 +183,16 @@ impl Tauon {
 
     pub fn start(&self, album: Album) {
         self.order(Do::Start(album));
+    }
+
+    /// This track of the album.
+    pub fn start_song(&self, album: Album, track: i64) {
+        self.order(Do::StartSong(album, track));
+    }
+
+    /// What is on this record.
+    pub fn songs(&self, record: u32, album: Album) {
+        self.order(Do::Songs { record, album });
     }
 
     /// So many random albums, of this playlist or of all, but none of these, which are there already.
@@ -258,9 +291,18 @@ struct Track {
     id: i64,
     #[serde(deserialize_with = "lenient")]
     position: i64,
+    /// The same for all tracks of an album that follow each other.
+    #[serde(deserialize_with = "lenient")]
+    album_id: i64,
+    #[serde(deserialize_with = "lenient")]
+    track_number: String,
 }
 
 impl Track {
+    fn song(self) -> Song {
+        Song { title: self.title, artist: self.artist, number: self.track_number, length: (self.duration / 1000.0).max(0.0) as f32, track: self.id, position: self.position }
+    }
+
     fn album(&self, playlist: &str) -> Album {
         let artist = if self.album_artist.is_empty() { &self.artist } else { &self.album_artist };
         Album { title: self.album.clone(), artist: artist.clone(), playlist: playlist.into(), position: self.position, track: self.id }
@@ -423,6 +465,16 @@ impl Worker {
             }),
             Do::Seek(ms) => self.web.tell(&format!("seek/{ms}")),
             Do::Start(a) => self.start(a),
+            Do::StartSong(a, track) => {
+                if self.start_song(a, track).is_err() {
+                    self.tell(Told::Refused(track));
+                }
+                return;
+            }
+            Do::Songs { record, album } => {
+                let songs = self.locate(album).and_then(|a| self.songs(&a)).ok();
+                return self.tell(Told::Songs { record, songs });
+            }
             Do::Draw(count, playlist, there) => {
                 let drawn = self.draw(count, playlist, &there, inc);
                 let none_left = !there.is_empty() && drawn.as_ref().is_ok_and(Vec::is_empty);
@@ -492,18 +544,46 @@ impl Worker {
         Ok(out.into_iter().map(|i| all[i].clone()).collect())
     }
 
+    fn track_at(&self, playlist: &str, position: i64) -> Result<Track, Fault> {
+        self.web.read(&format!("trackposition/{playlist}/{position}"), TIMEOUT)
+    }
+
     /// Its place in the playlist may be another one by now.
+    fn locate(&mut self, a: Album) -> Result<Album, Fault> {
+        if plain(&a.playlist) && self.track_at(&a.playlist, a.position).is_ok_and(|t| t.album(&a.playlist).key() == a.key()) {
+            return Ok(a);
+        }
+        self.library = None;
+        let inc = self.web.read::<Status>("status", TIMEOUT)?.inc;
+        // In the playlist it came from, if it is still there.
+        self.albums(inc)?.iter().filter(|b| b.key() == a.key()).min_by_key(|b| b.playlist != a.playlist).cloned().ok_or(Fault::Odd)
+    }
+
     fn start(&mut self, a: Album) -> Result<(), Fault> {
-        let fits = |web: &Web, a: &Album| plain(&a.playlist) && web.read::<Track>(&format!("trackposition/{}/{}", a.playlist, a.position), TIMEOUT).is_ok_and(|t| t.album(&a.playlist).key() == a.key());
-        let a = if fits(&self.web, &a) {
-            a
-        } else {
-            self.library = None;
-            let inc = self.web.read::<Status>("status", TIMEOUT)?.inc;
-            // In the playlist it came from, if it is still there.
-            self.albums(inc)?.iter().filter(|b| b.key() == a.key()).min_by_key(|b| b.playlist != a.playlist).cloned().ok_or(Fault::Odd)?
-        };
+        let a = self.locate(a)?;
         self.web.tell(&format!("start/{}/{}", a.playlist, a.position))
+    }
+
+    fn start_song(&mut self, a: Album, track: i64) -> Result<(), Fault> {
+        let a = self.locate(a)?;
+        let at = self.songs(&a)?.iter().find(|s| s.track == track).ok_or(Fault::Odd)?.position;
+        self.web.tell(&format!("start/{}/{at}", a.playlist))
+    }
+
+    /// From its first track on, as long as they belong to it. One by one: the list of a whole
+    /// playlist can have many thousands.
+    fn songs(&self, a: &Album) -> Result<Vec<Song>, Fault> {
+        let first = self.track_at(&a.playlist, a.position)?;
+        let (album, title) = (first.album_id, first.album.clone());
+        let mut all = vec![first.song()];
+        // After the last one of the playlist there is no answer.
+        while all.len() < MOST_SONGS
+            && let Ok(t) = self.track_at(&a.playlist, a.position + all.len() as i64)
+            && (t.album_id, &t.album) == (album, &title)
+        {
+            all.push(t.song());
+        }
+        Ok(all)
     }
 }
 
@@ -606,8 +686,18 @@ pub(crate) mod fake {
         pub asked: mpsc::Receiver<String>,
     }
 
-    fn track(n: i64, position: i64) -> String {
-        format!(r#"{{"title":"Track {n}","artist":"Someone {n}","album":"Album {n}","album_artist":"Artist {n}","duration":200000,"id":{n},"position":{position},"album_id":{n},"track_number":"1","can_download":true,"has_lyrics":false}}"#)
+    /// How many tracks each album has. The first has the number of the album, the others
+    /// that number and 10000 more each.
+    pub const SONGS: i64 = 12;
+
+    fn track(id: i64, position: i64) -> String {
+        let (n, k) = (id % 10000, id / 10000);
+        let title = if k == 0 { format!("Track {n}") } else { format!("Track {n}, part {}", k + 1) };
+        format!(r#"{{"title":"{title}","artist":"Someone {n}","album":"Album {n}","album_artist":"Artist {n}","duration":200000,"id":{id},"position":{position},"album_id":{n},"track_number":"{}","can_download":true,"has_lyrics":false}}"#, k + 1)
+    }
+
+    fn id_at(position: i64) -> i64 {
+        position / 100 + position % 100 * 10000
     }
 
     pub fn start(albums: i64) -> Fake {
@@ -633,14 +723,20 @@ pub(crate) mod fake {
                 let body: Vec<u8> = match parts[..] {
                     ["status"] => {
                         let id: i64 = playing["id"].parse().unwrap();
-                        format!(r#"{{"status":"{}","inc":1,"id":{id},"title":"Track {id}","artist":"Someone {id}","album":"Album {id}","progress":61500,"volume":50,"playlist":"11","position":0,"track":{}}}"#, playing["status"], track(id, 0)).into()
+                        let n = id % 10000;
+                        format!(r#"{{"status":"{}","inc":1,"id":{id},"title":"Track {n}","artist":"Someone {n}","album":"Album {n}","progress":61500,"volume":50,"playlist":"11","position":0,"track":{}}}"#, playing["status"], track(id, 0)).into()
                     }
                     ["playlists"] => r#"{"playlists":[{"name":"One","id":"11","count":9},{"name":"Two","id":"22","count":9}]}"#.into(),
                     // Each playlist has the same albums.
-                    ["albums", _] => format!(r#"{{"albums":[{}]}}"#, (1..=albums).map(|n| track(n, n * 10)).collect::<Vec<_>>().join(",")).into(),
-                    ["trackposition", _, p] => track(p.parse::<i64>().unwrap() / 10, p.parse().unwrap()).into(),
+                    ["albums", _] => format!(r#"{{"albums":[{}]}}"#, (1..=albums).map(|n| track(n, n * 100)).collect::<Vec<_>>().join(",")).into(),
+                    ["trackposition", _, p] => {
+                        let p: i64 = p.parse().unwrap();
+                        // What follows is another album.
+                        let id = if p % 100 < SONGS { id_at(p) } else { p / 100 + 1 };
+                        track(id, p).into()
+                    }
                     ["start", _, p] => {
-                        playing = HashMap::from([("status", "playing".to_string()), ("id", (p.parse::<i64>().unwrap() / 10).to_string())]);
+                        playing = HashMap::from([("status", "playing".to_string()), ("id", id_at(p.parse().unwrap()).to_string())]);
                         "{}".into()
                     }
                     ["pause"] => {
@@ -719,6 +815,16 @@ mod tests {
         assert!(fake.asked.try_iter().any(|p| p == format!("start/11/{}", drawn[0].position)));
         t.key(Key::Pause);
         until(&t, |s| matches!(s, Told::Link(Link::Here(n)) if n.paused).then_some(()));
+
+        // What is on it, and one of its tracks.
+        t.songs(8, drawn[1].clone());
+        let songs = until(&t, |s| if let Told::Songs { record: 8, songs } = s { songs } else { None });
+        assert_eq!(songs.len() as i64, fake::SONGS);
+        assert!(songs[0].track == drawn[1].track && songs[2].title.ends_with("part 3") && (songs[2].number.as_str(), songs[2].length) == ("3", 200.0));
+        t.start_song(drawn[1].clone(), songs[2].track);
+        until(&t, |s| matches!(s, Told::Link(Link::Here(n)) if n.playing && n.track == songs[2].track).then_some(()));
+        t.start_song(drawn[1].clone(), 7_777_777);
+        until(&t, |s| matches!(s, Told::Refused(7_777_777)).then_some(()));
 
         t.cover(5, 2, 64, false);
         t.cover(6, 3, 64, false);
