@@ -12,7 +12,7 @@ use crate::files::look::tracks::{Line, On, SHOWN, Songs};
 type Pose = (Vec3, Quat);
 
 /// It opens after the record was looked at for so long, s; and sooner once it was open.
-const DWELL: f32 = 0.6;
+const DWELL: f32 = 0.4;
 const AGAIN: f32 = 0.25;
 /// From when on after the grip the record has arrived in the hand, s.
 const ARRIVED: f64 = 0.25;
