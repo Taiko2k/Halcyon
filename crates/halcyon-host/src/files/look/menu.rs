@@ -16,6 +16,8 @@ use super::{DARK, EDGE, ERROR, INK, Kind, LIT, LIT_PALE, LIVE, Look, PALE, PX, R
 const STEM: f32 = 13.0;
 const PAD: f32 = 7.0;
 const ROW: f32 = 28.0;
+/// Above and below choices that are not all in view: a laser on it scrolls them.
+const STRIP: f32 = 20.0;
 /// Around the line above Trash.
 const APART: f32 = 9.0;
 const TITLE: f32 = 44.0;
@@ -47,6 +49,13 @@ pub struct Rows {
     pub below: bool,
     /// The selected one's place.
     pub lit: usize,
+}
+
+impl Rows {
+    /// Above and below the choices, px.
+    fn strip(&self) -> f32 {
+        if self.first > 0 || self.below { STRIP } else { 0.0 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,7 +163,7 @@ impl Side {
             Content::Confirm { detail, .. } => (if detail.is_some() { 232.0 } else { 190.0 }, self.buttons_at() + BUTTON + 10.0),
             Content::Text { .. } => (250.0, FIELD.1 + BUTTON + 10.0),
             Content::List { settings, more, .. } => (186.0, 2.0 * PAD + self.list_row(settings.len() + more.len() - 1).1 + ROW),
-            Content::Choices { rows, picks, .. } => (if picks.hints.is_empty() { 150.0 } else { 176.0 }, 30.0 + rows.shown.len() as f32 * ROW + PAD),
+            Content::Choices { rows, picks, .. } => (if picks.hints.is_empty() { 150.0 } else { 176.0 }, 30.0 + rows.shown.len() as f32 * ROW + PAD.max(rows.strip()) + rows.strip()),
             // About as wide as its text.
             Content::Refused(why) => (44.0 + 7.2 * why.chars().count() as f32, 30.0),
             Content::Asks { buttons, .. } => (232.0, self.buttons_at() + buttons.len() as f32 * (BUTTON + 6.0) + 6.0),
@@ -228,7 +237,7 @@ impl Side {
                 (rows.first..rows.first + rows.shown.len()).contains(&i).then(|| row(PAD, i - rows.first))
             }
             Content::List { settings, more, .. } => (i < settings.len() + more.len()).then(|| row(PAD + self.list_row(i).1, 0)),
-            Content::Choices { rows, .. } => (rows.first..rows.first + rows.shown.len()).contains(&i).then(|| row(30.0, i - rows.first)),
+            Content::Choices { rows, .. } => (rows.first..rows.first + rows.shown.len()).contains(&i).then(|| row(30.0 + rows.strip(), i - rows.first)),
             Content::Confirm { .. } | Content::Text { .. } => {
                 let top = self.buttons_at();
                 let b = (w - 2.0 * 10.0 - 8.0) * 0.5;
@@ -255,6 +264,24 @@ impl Side {
     pub fn part_at(&self, at: Vec2) -> Option<usize> {
         let p = Vec2::new(at.x, -at.y) / EM * PX + self.size() * 0.5;
         self.parts().find(|(_, r)| p.x >= r.x && p.x < r.right() && p.y >= r.y && p.y < r.bottom()).map(|(i, _)| i)
+    }
+
+    /// It is on the strip that scrolls the choices, and that down.
+    pub fn scroll_at(&self, at: Vec2) -> Option<bool> {
+        let Content::Choices { rows, .. } = &self.content else { return None };
+        let p = Vec2::new(at.x, -at.y) / EM * PX + self.size() * 0.5;
+        if rows.strip() == 0.0 || p.x < STEM || p.x > self.size().x {
+            return None;
+        }
+        let end = 30.0 + STRIP + rows.shown.len() as f32 * ROW;
+        if (30.0..30.0 + STRIP).contains(&p.y) { Some(false) } else { (end..=end + STRIP).contains(&p.y).then_some(true) }
+    }
+
+    /// The middle of such a strip.
+    #[cfg(test)]
+    pub fn strip_center(&self, down: bool) -> Vec2 {
+        let y = if down { self.size().y - STRIP * 0.5 } else { 30.0 + STRIP * 0.5 };
+        Vec2::new(STEM * 0.5, self.size().y * 0.5 - y) / PX * EM
     }
 
     /// The middle of a part, like the point of [`Self::part_at`].
@@ -422,16 +449,18 @@ impl Look {
     /// Arrow heads where there is more.
     fn heads(&mut self, s: &Side, rows: &Rows, size: Vec2, out: &mut Vec<Primitive>) {
         let x = STEM + (size.x - STEM) * 0.5;
+        // In the middle of its strip, if there is one.
+        let off = if matches!(s.content, Content::Choices { .. }) { STRIP * 0.5 } else { 1.0 };
         let mut head = |y: f32, up: f32| {
             for side in [-5.0, 5.0] {
                 out.push(Primitive::Line { from: [x, y - up], to: [x + side, y + up], width: 1.6, color: LIT });
             }
         };
         if let Some(top) = s.part(rows.first).filter(|_| rows.first > 0) {
-            head(top.y - 1.0, 1.6);
+            head(top.y - off, 1.6);
         }
         if let Some(last) = s.part(rows.first + rows.shown.len().saturating_sub(1)).filter(|_| rows.below) {
-            head(last.bottom() + 1.0, -1.6);
+            head(last.bottom() + off, -1.6);
         }
     }
 
@@ -572,7 +601,13 @@ mod tests {
         assert_eq!(s.parts().map(|p| p.0).collect::<Vec<_>>(), [4, 5, 6, 7, 8, 9, 14]);
         assert!(s.lit_height() > ROW / PX * EM);
         m.second = Some(Default::default());
-        assert_eq!(check(Side::second(&m, Kind::Image, &at, "a").unwrap()).parts().count(), CHOICES);
+        let s = check(Side::second(&m, Kind::Image, &at, "a").unwrap());
+        assert_eq!(s.parts().count(), CHOICES);
+        for down in [false, true] {
+            let at = s.strip_center(down);
+            assert_eq!((s.scroll_at(at), s.part_at(at)), (Some(down), None));
+        }
+        assert!(s.parts().all(|(i, _)| s.scroll_at(s.center(i).unwrap()).is_none()));
     }
 
     fn settings() -> Vec<Setting> {

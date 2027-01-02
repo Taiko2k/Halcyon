@@ -151,6 +151,8 @@ const THIN_GAP_EM: f32 = 0.4;
 
 /// The thumbstick held up or down in the menu goes on after this time, and then this often, s.
 const REPEAT: [f64; 2] = [0.45, 0.13];
+/// A laser on the edge of a long list scrolls it after this time, s, and then as often.
+const EDGE_REST: f64 = 0.25;
 /// A menu fades in, s.
 const FADE: f64 = 0.12;
 /// How long a context menu stays open without input.
@@ -241,6 +243,8 @@ enum Part {
     Item(usize),
     /// In the second panel.
     Answer(usize),
+    /// Below a long list in there (true), or above it: resting there scrolls it.
+    Scroll(bool),
     /// On a gizmo itself.
     Button(usize),
     /// The frame of the crop gizmo.
@@ -1528,7 +1532,7 @@ impl Files {
             let limit = if o.menu_proxy { f32::INFINITY } else { limit };
             for (k, (side, center, _)) in o.beside(Some(m)).into_iter().enumerate().filter_map(|(k, s)| Some((k, s?))) {
                 if let Some((d, on)) = o.body.beside(at, center, side.half_m(), self.eye).filter(|h| h.0 <= limit) {
-                    let part = side.part_at(on).map_or(Part::Blank, if k == 0 { Part::Item } else { Part::Answer });
+                    let part = side.part_at(on).map(if k == 0 { Part::Item } else { Part::Answer }).or_else(|| side.scroll_at(on).map(Part::Scroll)).unwrap_or(Part::Blank);
                     found.push(((*id, part), d));
                 }
             }
@@ -1587,6 +1591,17 @@ impl Files {
                 // Along the bar of a player each percent is a button.
                 let along = matches!((self.before.0[hand], part), (Some((was, Part::Button(a))), Part::Button(b)) if was == id && a >= look::records::SEEK && b >= look::records::SEEK);
                 if moved && !along {
+                    self.feel.push(Feel::Hover(hand));
+                }
+                if matches!(part, Part::Scroll(_)) {
+                    self.repeat[hand] = self.now + EDGE_REST;
+                }
+            } else if let Part::Scroll(down) = part
+                && self.flicked[hand].1 == 0
+                && self.now >= self.repeat[hand]
+            {
+                self.repeat[hand] = self.now + REPEAT[1];
+                if self.scroll_menu(id, true, if down { 1 } else { -1 }) == Some(true) {
                     self.feel.push(Feel::Hover(hand));
                 }
             }
@@ -1886,6 +1901,19 @@ impl Files {
                         return true;
                     }
                     self.repeat[hand] = self.now + REPEAT[usize::from(!begins)];
+                    // With the laser on a list the rows move below it: a selection that moved away
+                    // from it would only jump back.
+                    let second = match self.before.0[hand] {
+                        Some((of, Part::Answer(_) | Part::Scroll(_))) if of == id => Some(true),
+                        Some((of, Part::Item(_))) if of == id && self.menu.as_ref().is_some_and(|m| m.1.second.is_none()) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(moved) = second.and_then(|second| self.scroll_menu(id, second, -isize::from(y))) {
+                        if moved {
+                            self.feel.push(Feel::Click(hand));
+                        }
+                        return true;
+                    }
                     if y == 1 { Key::Up } else { Key::Down }
                 }
                 _ => return true,
@@ -2076,6 +2104,13 @@ impl Files {
         }
     }
 
+    /// Scrolls a list that a laser is on. None: it is not that long.
+    fn scroll_menu(&mut self, id: u32, second: bool, by: isize) -> Option<bool> {
+        let (_, m) = self.menu.as_mut().filter(|m| m.0 == id)?;
+        m.interacted = self.now;
+        m.scroll(second, by)
+    }
+
     fn menu_key(&mut self, hand: usize, id: u32, key: Key) {
         let now = self.now;
         if let Some((_, m)) = self.menu.as_mut().filter(|m| m.0 == id) {
@@ -2263,6 +2298,13 @@ impl Files {
             (Part::Item(i), Some((_, m))) => {
                 let outcome = m.press_item(i, now);
                 self.follow_up(hand, id, outcome);
+            }
+            // A whole page, but for one row.
+            (Part::Scroll(down), _) => {
+                let page = menu::CHOICES as isize - 1;
+                self.repeat[hand] = now + REPEAT[0];
+                let moved = self.scroll_menu(id, true, if down { page } else { -page }) == Some(true);
+                self.feel.push(if moved { Feel::Click(hand) } else { Feel::Refuse(hand) });
             }
             (Part::Answer(i), Some((_, m))) => {
                 m.hover_answer(i);
@@ -2733,7 +2775,7 @@ impl Files {
             let dots = round(Part::Dots, menu.is_some_and(|m| m.settings.is_none()));
             let tile = self.on_tile.iter().flatten().find(|t| t.0 == id).map(|t| t.1);
             let out_of_it: Vec<&Path> = held.iter().filter(|h| h.0 == id).map(|h| h.1.as_path()).collect();
-            let lit = [0, 1].into_iter().any(|h| self.grip[h] == Some(id) && !matches!(self.on_part[h], Some((_, Part::Item(_) | Part::Answer(_))) | Some((_, Part::Crop(crop::Handle { x: 1 | -1, .. } | crop::Handle { y: 1 | -1, .. })))));
+            let lit = [0, 1].into_iter().any(|h| self.grip[h] == Some(id) && !matches!(self.on_part[h], Some((_, Part::Item(_) | Part::Answer(_) | Part::Scroll(_))) | Some((_, Part::Crop(crop::Handle { x: 1 | -1, .. } | crop::Handle { y: 1 | -1, .. })))));
             let mut page = o.page(tile, &out_of_it);
             if let Some(p) = &mut page {
                 p.drag = self.tile_drag.as_ref().filter(|d| d.folder == id).map(|d| d.at);
@@ -3386,6 +3428,50 @@ mod tests {
         assert!(r.files.menu.is_none());
         r.files.sync(&mut retained, HEAD.unwrap(), r.now);
         assert_eq!(retained.panels.len(), 3);
+    }
+
+    #[test]
+    fn a_laser_scrolls_a_long_list() {
+        let mut r = Rig::with_object();
+        r.run(&[], 1);
+        let choices = (0..30).map(|i| menu::Choice { id: i.to_string(), label: format!("List {i}") }).collect();
+        let panel = menu::Panel::Choices { title: "From".into(), choices, picks: menu::Picks::default() };
+        r.files.menu = Some((1, Menu::alone(0, panel, None, 0, r.now)));
+        let place = |r: &Rig| r.files.menu.as_ref().unwrap().1.second.map(|p| (p.at, p.first)).unwrap();
+        let strip = |r: &Rig, down: bool| {
+            let o = &r.files.objects[&1];
+            let (side, center, _) = o.beside(r.files.menu.as_ref().map(|m| &m.1))[1].take().unwrap();
+            o.body.place(center + side.strip_center(down).extend(0.0), r.files.eye)
+        };
+        // The stick moves the rows, and the laser that moves on the same row changes nothing.
+        let row = r.files.aim_menu(0, true, Some(3)).unwrap();
+        r.point(row);
+        r.run(&[], 1);
+        for n in 1..=3 {
+            r.files.stick(0, (0.0, -1.0));
+            r.files.stick(0, (0.0, 0.0));
+            for shift in [0.0, 0.001] {
+                r.point(row + Vec3::Y * shift);
+                assert_eq!(place(&r), (3 + n, n));
+                r.run(&[], 1);
+            }
+        }
+        // Resting on the strip scrolls, to the end and back, without the stick.
+        for (down, first) in [(true, 22), (false, 0)] {
+            let at = strip(&r, down);
+            r.point(at);
+            assert_eq!(r.files.on_part[0], Some((1, Part::Scroll(down))));
+            for _ in 0..900 {
+                r.run(&[], 1);
+                r.point(at);
+            }
+            assert_eq!(place(&r).1, first);
+        }
+        // A press goes a page on, and chooses nothing.
+        let at = strip(&r, true);
+        r.point(at);
+        assert!(r.files.press(0));
+        assert_eq!(place(&r).1, 7);
     }
 
     #[test]

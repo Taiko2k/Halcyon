@@ -208,6 +208,18 @@ impl Place {
         }
         moved
     }
+
+    /// Moves what is shown by so many rows. The selection stays where it is on the panel, so
+    /// under a laser that is on it.
+    fn scroll(&mut self, by: isize, scrolled: usize, rows: usize) -> bool {
+        let first = self.first.saturating_add_signed(by).min(scrolled.saturating_sub(rows));
+        let moved = first != self.first;
+        if self.at < scrolled {
+            self.at = self.at - self.first + first;
+        }
+        self.first = first;
+        moved
+    }
 }
 
 pub struct Menu {
@@ -473,6 +485,18 @@ impl Menu {
         self.place.go(at, count, scrolled, ROWS)
     }
 
+    /// Scrolls the list that a laser is on, the second panel's or the menu's, by so many rows.
+    /// None: all of it is in view.
+    pub fn scroll(&mut self, second: bool, by: isize) -> Option<bool> {
+        let (count, rows) = if second { (self.answers(), CHOICES) } else { (self.scrolled(), ROWS) };
+        // All settings are shown.
+        if count <= rows || !second && self.settings.is_some() {
+            return None;
+        }
+        let place = if second { self.second.as_mut()? } else { &mut self.place };
+        Some(place.scroll(by, count, rows))
+    }
+
     pub fn hover_answer(&mut self, at: usize) -> bool {
         let answers = self.answers();
         self.second.as_mut().is_some_and(|p| p.go(at, answers, answers, CHOICES))
@@ -607,5 +631,13 @@ mod tests {
             m.key(Key::Up, 0.0);
         }
         assert_eq!(m.place, Place::default());
+        // Under a laser the rows move, and the selection stays below it.
+        m.hover_item(3);
+        assert_eq!((m.scroll(false, 1), m.place), (Some(true), Place { at: 4, first: 1 }));
+        assert_eq!((m.scroll(false, 100), m.place), (Some(true), Place { at: 11, first: 8 }));
+        assert_eq!((m.scroll(false, 1), m.place), (Some(false), Place { at: 11, first: 8 }));
+        assert_eq!((m.scroll(false, -100), m.place), (Some(true), Place { at: 3, first: 0 }));
+        m.hover_item(14);
+        assert_eq!((m.scroll(false, 1), m.place), (Some(true), Place { at: 14, first: 1 }), "Trash is no part of it");
     }
 }
